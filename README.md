@@ -1,4 +1,6 @@
-# E33 Access
+# Painted Access: For Those Who Come After
+
+Painted Access for short.
 
 A screen reader accessibility mod for **Clair Obscur: Expedition 33**, aimed at blind players.
 
@@ -18,11 +20,11 @@ The mod is a single DLL named `version.dll`, placed next to the game exe in
 `version.dll` call through to the system copy. It does not need UE4SS, and it does not
 conflict with UE4SS mods.
 
-To uninstall, delete `version.dll`, `prism.dll` and the `e33access*` files from that folder.
+To uninstall, delete `version.dll`, `prism.dll` and the `paintedaccess*` files from that folder.
 
 ## Log
 
-Everything the mod speaks is written to `e33access.log` next to the DLL, in
+Everything the mod speaks is written to `paintedaccess.log` next to the DLL, in
 `Sandfall\Binaries\Win64\`. If something sounds wrong, that file is what to send.
 
 ## Supported game builds

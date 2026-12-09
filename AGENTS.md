@@ -1,4 +1,4 @@
-# AGENTS.md: rules for anyone (human or agent) working on E33 Access
+# AGENTS.md: rules for anyone (human or agent) working on Painted Access
 
 ## Project shape
 
@@ -76,7 +76,7 @@ the game belongs there and gets a doctest.
 ## Testing in game
 
 - Do not launch or drive the game unless the user has said the computer is free. By default,
-  ask them to run it and then read `e33access.log`.
+  ask them to run it and then read `paintedaccess.log`.
 
 ## Traps and lessons
 

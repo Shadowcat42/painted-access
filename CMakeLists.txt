@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
-project(e33access LANGUAGES C CXX ASM_MASM)
+project(paintedaccess LANGUAGES C CXX ASM_MASM)
 
 if(NOT MSVC)
-    message(FATAL_ERROR "E33 Access builds with MSVC only (Visual Studio 2022 Build Tools).")
+    message(FATAL_ERROR "Painted Access builds with MSVC only (Visual Studio 2022 Build Tools).")
 endif()
 
 set(CMAKE_CXX_STANDARD 20)
@@ -49,7 +49,7 @@ target_include_directories(minhook PUBLIC third_party/minhook/include)
 target_compile_options(minhook PRIVATE /W3 /utf-8)
 
 # ---- The mod: built as version.dll so the game loads it ----
-add_library(e33access SHARED
+add_library(paintedaccess SHARED
     src/loader/dllmain.cpp
     src/loader/version_proxy.cpp
     src/loader/version_proxy.asm
@@ -66,8 +66,8 @@ add_library(e33access SHARED
     src/ui/bindings.cpp
     src/input/input.cpp
 )
-set_target_properties(e33access PROPERTIES OUTPUT_NAME version)
-target_link_libraries(e33access PRIVATE e33core minhook)
+set_target_properties(paintedaccess PROPERTIES OUTPUT_NAME version)
+target_link_libraries(paintedaccess PRIVATE e33core minhook)
 
 # ---- Dev tool: speech without the game ----
 add_executable(speech_test tools/speech_test.cpp src/log.cpp src/speech/speech.cpp)

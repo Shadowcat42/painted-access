@@ -9,10 +9,10 @@ $logs = Join-Path $root 'logs'
 New-Item -ItemType Directory -Force $logs | Out-Null
 
 # Keep the previous run's log in the repo before a new run overwrites it.
-$gameLog = Join-Path $gameBin 'e33access.log'
+$gameLog = Join-Path $gameBin 'paintedaccess.log'
 if (Test-Path $gameLog) {
-    Copy-Item $gameLog (Join-Path $logs 'e33access.log') -Force
-    Write-Output "Copied last game log to $logs\e33access.log"
+    Copy-Item $gameLog (Join-Path $logs 'paintedaccess.log') -Force
+    Write-Output "Copied last game log to $logs\paintedaccess.log"
 }
 if ($LogOnly) { return }
 

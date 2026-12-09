@@ -15,7 +15,7 @@ int wmain(int argc, wchar_t** argv) {
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     const fs::path exe_dir = fs::path(self).parent_path();
     const fs::path prism_dir = argc > 1 ? fs::path(argv[1]) : exe_dir / L"../../third_party/prism";
-    std::string text = "E33 Access speech test.";
+    std::string text = "Painted Access speech test.";
     if (argc > 2) {
         const int n = WideCharToMultiByte(CP_UTF8, 0, argv[2], -1, nullptr, 0, nullptr, nullptr);
         text.resize(n > 0 ? n - 1 : 0);

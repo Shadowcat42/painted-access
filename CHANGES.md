@@ -4,6 +4,10 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- The mod is now called **Painted Access: For Those Who Come After** (Painted Access for short).
+  Its files are `paintedaccess.ini` and `paintedaccess.log`; an existing `e33access.ini` is renamed
+  on first start, so settings carry over. The old `e33access.log` can be deleted.
+
 - Mod commands respond faster: they were picked up on the readers' 100 ms poll, adding up to a
   tenth of a second; they now run about every frame.
 
@@ -64,7 +68,7 @@ Player-facing changes, newest first.
 
 - Mod commands. Hold Share (about 150 ms) and press a button; a quick tap of Share still pauses.
   The D-pad is left alone. Keyboard keys do the same without holding anything. Share plus
-  Options, or F1, speaks every binding. All of it can be changed in `e33access.ini`, written next
+  Options, or F1, speaks every binding. All of it can be changed in `paintedaccess.ini`, written next
   to the mod on first start, including what each button is called (PlayStation names by default,
   Xbox names or your own words if you prefer).
 - Navigation (untested): a scanner of nearby people, objects, exits and enemies, read with

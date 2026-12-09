@@ -349,7 +349,7 @@ Config parse_config(std::string_view text) {
 std::string default_config_text() {
     const Config d = default_config();
     std::string s =
-        "# E33 Access settings. Lines starting with # are comments.\n"
+        "# Painted Access settings. Lines starting with # are comments.\n"
         "# Delete this file to get the defaults back; the mod writes a fresh one at the next start.\n"
         "\n"
         "[controller]\n"

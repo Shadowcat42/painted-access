@@ -1,7 +1,7 @@
 # The game's default input bindings
 
 Dumped from the game's Enhanced Input mapping contexts at run time (2026-12-07, build 2025-12-01;
-the `[input]` lines in `e33access.log`). Menu navigation (D-pad/stick to move, Cross/Circle to confirm
+the `[input]` lines in `paintedaccess.log`). Menu navigation (D-pad/stick to move, Cross/Circle to confirm
 and back, L1/R1 for tabs) is CommonUI's own input data, not in these contexts.
 
 ## Controller (PlayStation names; engine key name in brackets), outside debug and photo mode
@@ -28,7 +28,7 @@ and back, L1/R1 for tabs) is CommonUI's own input data, not in these contexts.
 **Mod button (decided):** hold Create/Share for about 150 ms to enter the mod layer; a shorter tap is
 passed to the game as a normal press (pause). The D-pad stays entirely free.
 
-## Mod commands (defaults; change them in `e33access.ini`)
+## Mod commands (defaults; change them in `paintedaccess.ini`)
 
 | Command | Controller (hold Share, then) | Keyboard |
 |---|---|---|

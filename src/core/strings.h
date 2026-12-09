@@ -9,14 +9,14 @@
 
 namespace e33::strings {
 
-inline constexpr std::string_view mod_loaded = "E33 Access loaded.";
+inline constexpr std::string_view mod_loaded = "Painted Access loaded.";
 inline constexpr std::string_view unsupported_build =
-    "E33 Access does not recognise this game version, so it is turned off. Check for a mod update.";
+    "Painted Access does not recognise this game version, so it is turned off. Check for a mod update.";
 inline constexpr std::string_view speech_reset = "Speech reset.";
 inline constexpr std::string_view engine_failed =
-    "E33 Access could not attach to the game's menus. Speech is on, but menus will not be read.";
+    "Painted Access could not attach to the game's menus. Speech is on, but menus will not be read.";
 inline constexpr std::string_view engine_fault =
-    "E33 Access hit an error and stopped reading menus until the game restarts.";
+    "Painted Access hit an error and stopped reading menus until the game restarts.";
 
 // Roles, appended after a control's label.
 inline constexpr std::string_view role_button = "button";
@@ -85,7 +85,7 @@ inline constexpr std::string_view no_statuses = "No status effects";
 inline constexpr std::string_view no_fighters = "No one to review.";
 
 // ---- Controller and mod commands ----
-// Button names by preset, in core::Button order. Players can rename any button in e33access.ini.
+// Button names by preset, in core::Button order. Players can rename any button in paintedaccess.ini.
 inline constexpr std::array<std::string_view, 20> playstation_buttons = {
     "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "L3", "R3",
     "Share", "Options", "D-pad up", "D-pad down", "D-pad left", "D-pad right",

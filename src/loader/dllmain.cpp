@@ -133,10 +133,15 @@ DWORD WINAPI watch_foreground(LPVOID) {
     return 0;
 }
 
-// e33access.ini next to the mod. A missing file is written with the defaults, so players can
+// paintedaccess.ini next to the mod. A missing file is written with the defaults, so players can
 // find and edit it; a broken line is skipped and logged, never fatal.
 e33::core::Config load_config(const std::filesystem::path& dir) {
-    const auto path = dir / L"e33access.ini";
+    const auto path = dir / L"paintedaccess.ini";
+    // Settings from before the rename (the mod was called E33 Access) carry over.
+    if (std::error_code ec; !std::filesystem::exists(path, ec)) {
+        const auto old_path = dir / L"e33access.ini";
+        if (std::filesystem::exists(old_path, ec)) std::filesystem::rename(old_path, path, ec);
+    }
     std::string text;
     if (std::ifstream in{path, std::ios::binary}) {
         std::stringstream ss;
@@ -170,8 +175,8 @@ void load_dev_tools(const std::filesystem::path& dir) {
 DWORD WINAPI main_thread(LPVOID) {
     using namespace e33;
     const auto dir = module_dir(g_self);
-    log::init(dir / L"e33access.log");
-    log::info("E33 Access starting; mod folder {}", dir.string());
+    log::init(dir / L"paintedaccess.log");
+    log::info("Painted Access starting; mod folder {}", dir.string());
 
     const ExeId id = read_exe_id();
     log::info("game exe: timestamp 0x{:08X}, image size 0x{:X}", id.timestamp, id.size_of_image);
