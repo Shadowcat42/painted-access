@@ -1,0 +1,114 @@
+#include "ui/widgets.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+#include <format>
+
+#include "core/message.h"
+#include "core/strings.h"
+
+namespace e33::ui {
+
+bool hidden(Obj w) {
+    const auto v = engine::byte_prop(w, "Visibility");
+    return v && (*v == 1 || *v == 2);
+}
+
+Obj owning_user_widget(Obj w) {
+    Obj tree = engine::outer(w);
+    if (!tree || engine::class_name(tree) != "WidgetTree") return {};
+    return engine::outer(tree);
+}
+
+Obj ancestor_of_class(Obj w, std::string_view cls, int max_depth) {
+    Obj o = w;
+    for (int i = 0; i < max_depth && o; ++i, o = engine::outer(o)) {
+        if (engine::is_a(o, cls)) return o;
+    }
+    return {};
+}
+
+Obj parent_panel(Obj w) { return engine::obj_prop(engine::obj_prop(w, "Slot"), "Parent"); }
+
+std::vector<Obj> panel_children(Obj panel) {
+    std::vector<Obj> out;
+    for (Obj slot : engine::obj_array_prop(panel, "Slots")) {
+        if (Obj c = engine::obj_prop(slot, "Content")) out.push_back(c);
+    }
+    return out;
+}
+
+namespace {
+void collect_text(Obj w, std::vector<std::string>& out, int depth) {
+    if (!w || depth > 16 || hidden(w)) return;
+    if (engine::is_a(w, "WBP_HeadingText_C") || engine::is_a(w, "WBP_WrappingText_C")) {
+        if (auto t = engine::text_prop(w, "ContentText")) out.push_back(*t);
+        return;
+    }
+    if (engine::is_a(w, "TextBlock") || engine::is_a(w, "RichTextBlock")) {
+        if (auto t = engine::text_prop(w, "Text")) out.push_back(*t);
+        return;
+    }
+    if (engine::is_a(w, "UserWidget")) {
+        collect_text(engine::obj_prop(engine::obj_prop(w, "WidgetTree"), "RootWidget"), out, depth + 1);
+        return;
+    }
+    if (engine::is_a(w, "PanelWidget")) {
+        for (Obj c : panel_children(w)) collect_text(c, out, depth + 1);
+    }
+}
+}  // namespace
+
+std::string text_of(Obj w) {
+    std::vector<std::string> parts;
+    collect_text(w, parts, 0);
+    core::MessageBuilder mb;
+    for (const auto& p : parts) mb.add(p);
+    return mb.build();
+}
+
+std::string text_of_prop(Obj owner, std::string_view prop) {
+    if (Obj w = engine::obj_prop(owner, prop)) return text_of(w);
+    return engine::text_prop(owner, prop).value_or("");
+}
+
+namespace {
+// Where a canvas panel child sits on screen: (top, left) of its slot's offsets.
+std::pair<double, double> canvas_position(Obj child) {
+    const auto offsets = engine::struct_field(engine::struct_prop(engine::obj_prop(child, "Slot"), "LayoutData"), "Offsets");
+    return {engine::number_field(offsets, "Top").value_or(0), engine::number_field(offsets, "Left").value_or(0)};
+}
+}  // namespace
+
+std::string position_of(Obj item) {
+    Obj panel = parent_panel(item);
+    if (!panel) return {};
+    const std::string cls = engine::class_name(item);
+    std::vector<Obj> peers;
+    for (Obj c : panel_children(panel)) {
+        if (!hidden(c) && engine::class_name(c) == cls) peers.push_back(c);
+    }
+    // Boxes lay children out in order; a canvas places them by coordinates, so its child order
+    // can differ from what's on screen; so can a grid's.
+    if (engine::is_a(panel, "CanvasPanel")) {
+        std::stable_sort(peers.begin(), peers.end(), [](Obj a, Obj b) { return canvas_position(a) < canvas_position(b); });
+    } else if (engine::is_a(panel, "GridPanel") || engine::is_a(panel, "UniformGridPanel")) {
+        // Grids place children by row and column (the pause menu, where Photo Mode is added last).
+        auto cell = [](Obj c) {
+            Obj slot = engine::obj_prop(c, "Slot");
+            return std::pair{engine::int_prop(slot, "Row").value_or(0), engine::int_prop(slot, "Column").value_or(0)};
+        };
+        std::stable_sort(peers.begin(), peers.end(), [&](Obj a, Obj b) { return cell(a) < cell(b); });
+    }
+    const auto it = std::find(peers.begin(), peers.end(), item);
+    if (it == peers.end() || peers.size() < 2) return {};
+    return strings::position(static_cast<int>(it - peers.begin()), static_cast<int>(peers.size()));
+}
+
+std::string format_number(double v) {
+    if (std::fabs(v - std::round(v)) < 1e-6) return std::format("{}", static_cast<long long>(std::llround(v)));
+    return std::format("{:.2f}", v);
+}
+
+}  // namespace e33::ui

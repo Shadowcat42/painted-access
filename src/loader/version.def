@@ -1,0 +1,19 @@
+LIBRARY version
+EXPORTS
+    GetFileVersionInfoA = e33_proxy_GetFileVersionInfoA
+    GetFileVersionInfoByHandle = e33_proxy_GetFileVersionInfoByHandle
+    GetFileVersionInfoExA = e33_proxy_GetFileVersionInfoExA
+    GetFileVersionInfoExW = e33_proxy_GetFileVersionInfoExW
+    GetFileVersionInfoSizeA = e33_proxy_GetFileVersionInfoSizeA
+    GetFileVersionInfoSizeExA = e33_proxy_GetFileVersionInfoSizeExA
+    GetFileVersionInfoSizeExW = e33_proxy_GetFileVersionInfoSizeExW
+    GetFileVersionInfoSizeW = e33_proxy_GetFileVersionInfoSizeW
+    GetFileVersionInfoW = e33_proxy_GetFileVersionInfoW
+    VerFindFileA = e33_proxy_VerFindFileA
+    VerFindFileW = e33_proxy_VerFindFileW
+    VerInstallFileA = e33_proxy_VerInstallFileA
+    VerInstallFileW = e33_proxy_VerInstallFileW
+    VerLanguageNameA = e33_proxy_VerLanguageNameA
+    VerLanguageNameW = e33_proxy_VerLanguageNameW
+    VerQueryValueA = e33_proxy_VerQueryValueA
+    VerQueryValueW = e33_proxy_VerQueryValueW

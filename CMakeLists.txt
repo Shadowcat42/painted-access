@@ -1,0 +1,74 @@
+cmake_minimum_required(VERSION 3.22)
+project(e33access LANGUAGES C CXX ASM_MASM)
+
+if(NOT MSVC)
+    message(FATAL_ERROR "E33 Access builds with MSVC only (Visual Studio 2022 Build Tools).")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Static CRT: players need no Visual C++ redistributable.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# /EHa (not /EHsc): the engine layer's SEH guard catches access violations, and /EHa makes those
+# unwind C++ destructors (locks, strings) on the way out.
+string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/W4;/permissive-;/utf-8;/EHa>")
+add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+
+# ---- Pure core: no Windows, no engine. Unit-tested. ----
+add_library(e33core STATIC
+    src/core/text.cpp
+    src/core/message.cpp
+    src/core/announce_gate.cpp
+    src/core/config.cpp
+    src/core/pad_filter.cpp
+    src/core/nav_math.cpp
+)
+target_include_directories(e33core PUBLIC src)
+
+# ---- Unit tests (doctest, vendored single header) ----
+add_executable(e33core_tests
+    tests/test_main.cpp
+    tests/test_text.cpp
+    tests/test_announce_gate.cpp
+    tests/test_input.cpp
+)
+target_include_directories(e33core_tests PRIVATE third_party/doctest)
+target_link_libraries(e33core_tests PRIVATE e33core)
+add_custom_target(check COMMAND e33core_tests DEPENDS e33core_tests USES_TERMINAL)
+
+# ---- MinHook (vendored, BSD-2) ----
+add_library(minhook STATIC
+    third_party/minhook/src/buffer.c
+    third_party/minhook/src/hook.c
+    third_party/minhook/src/trampoline.c
+    third_party/minhook/src/hde/hde64.c
+)
+target_include_directories(minhook PUBLIC third_party/minhook/include)
+target_compile_options(minhook PRIVATE /W3 /utf-8)
+
+# ---- The mod: built as version.dll so the game loads it ----
+add_library(e33access SHARED
+    src/loader/dllmain.cpp
+    src/loader/version_proxy.cpp
+    src/loader/version_proxy.asm
+    src/loader/version.def
+    src/log.cpp
+    src/speech/speech.cpp
+    src/engine/engine.cpp
+    src/ui/ui.cpp
+    src/ui/widgets.cpp
+    src/ui/focus.cpp
+    src/ui/screens.cpp
+    src/ui/battle.cpp
+    src/ui/nav.cpp
+    src/ui/bindings.cpp
+    src/input/input.cpp
+)
+set_target_properties(e33access PROPERTIES OUTPUT_NAME version)
+target_link_libraries(e33access PRIVATE e33core minhook)
+
+# ---- Dev tool: speech without the game ----
+add_executable(speech_test tools/speech_test.cpp src/log.cpp src/speech/speech.cpp)
+target_include_directories(speech_test PRIVATE src)

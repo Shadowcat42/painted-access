@@ -1,0 +1,906 @@
+#include "engine/engine.h"
+
+#include <windows.h>
+
+#include <MinHook.h>
+
+#include <atomic>
+#include <cstring>
+#include <mutex>
+#include <unordered_map>
+
+#include "log.h"
+
+namespace e33::engine {
+
+namespace {
+
+// ---- Memory layout (UE 5.4; checked against the Dumper-7 SDK for build 2025-12-01) ----
+namespace L {
+constexpr size_t obj_index = 0x0C;            // UObjectBase::InternalIndex
+constexpr size_t obj_class = 0x10;            // UObjectBase::ClassPrivate
+constexpr size_t obj_name = 0x18;             // UObjectBase::NamePrivate (FName, 8 bytes)
+constexpr size_t obj_outer = 0x20;            // UObjectBase::OuterPrivate
+constexpr size_t struct_super = 0x40;         // UStruct::SuperStruct
+constexpr size_t struct_children = 0x48;      // UStruct::Children (UField*: functions)
+constexpr size_t field_next = 0x28;           // UField::Next
+constexpr size_t struct_child_props = 0x50;   // UStruct::ChildProperties (FField*)
+constexpr size_t struct_size = 0x58;          // UStruct::PropertiesSize
+constexpr size_t ffield_class = 0x08;         // FField::ClassPrivate (FFieldClass*, whose Name is at 0)
+constexpr size_t ffield_next = 0x18;          // FField::Next
+constexpr size_t ffield_name = 0x20;          // FField::NamePrivate
+constexpr size_t fprop_element_size = 0x34;   // FProperty::ElementSize
+constexpr size_t fprop_offset = 0x44;         // FProperty::Offset_Internal
+constexpr size_t fbool_byte_offset = 0x71;    // FBoolProperty::ByteOffset
+constexpr size_t fbool_field_mask = 0x73;     // FBoolProperty::FieldMask
+constexpr size_t farray_inner = 0x78;         // FArrayProperty::Inner
+constexpr size_t item_size = 0x18;            // sizeof(FUObjectItem); Object is at 0
+constexpr int32_t elements_per_chunk = 0x10000;
+}  // namespace L
+
+template <class T>
+T rd(const void* base, size_t off) {
+    T v;
+    std::memcpy(&v, static_cast<const char*>(base) + off, sizeof v);
+    return v;
+}
+
+struct ObjArray {
+    uint8_t** chunks;
+    uint8_t pad[8];
+    int32_t max_elements;
+    int32_t num_elements;
+    int32_t max_chunks;
+    int32_t num_chunks;
+};
+
+struct FString {
+    wchar_t* data;
+    int32_t num;  // includes the terminating null when non-empty
+    int32_t max;
+};
+
+template <class T>
+struct TArray {
+    T* data;
+    int32_t num;
+    int32_t max;
+};
+
+using AppendStringFn = void (*)(const uint64_t* name, FString& out);
+using ProcessEventFn = void (*)(void* self, void* fn, void* parms);
+
+uintptr_t g_base = 0;
+uint32_t g_gworld = 0;
+ObjArray* g_objects = nullptr;
+AppendStringFn g_append = nullptr;
+ProcessEventFn g_real_pe = nullptr;
+void* g_pe_target = nullptr;
+DWORD g_game_thread = 0;
+
+std::unordered_map<std::string, int> g_watch_names;
+std::unordered_map<void*, int> g_fn_events;  // UFunction* -> event id, or -1
+EventHandler g_event = nullptr;
+TickHandler g_tick = nullptr;
+unsigned g_tick_ms = 100;
+ULONGLONG g_last_tick = 0;
+void (*g_fault)() = nullptr;
+std::atomic<bool> g_faulted{false};
+thread_local bool t_busy = false;
+
+std::string narrow(const wchar_t* s, int len) {
+    if (!s || len <= 0) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, s, len, nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s, len, out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+int fstring_len(const FString& s) {
+    if (!s.data || s.num <= 0) return 0;
+    return static_cast<int>(wcsnlen(s.data, static_cast<size_t>(s.num)));
+}
+
+// ---- Names ----
+std::mutex g_name_mutex;  // install() scans names from the mod thread
+std::unordered_map<uint64_t, std::string> g_names;
+
+const std::string& fname(uint64_t key) {
+    {
+        std::lock_guard lock(g_name_mutex);
+        if (auto it = g_names.find(key); it != g_names.end()) return it->second;
+    }
+    // AppendString writes into our stack buffer as long as the name fits, which every name does.
+    wchar_t buf[1024];
+    FString s{buf, 0, 1024};
+    g_append(&key, s);
+    std::string str = narrow(buf, fstring_len(s));
+    std::lock_guard lock(g_name_mutex);
+    return g_names.emplace(key, std::move(str)).first->second;
+}
+
+const std::string& obj_name(const void* o) { return fname(rd<uint64_t>(o, L::obj_name)); }
+void* class_of_raw(const void* o) { return rd<void*>(o, L::obj_class); }
+
+uint8_t* item_for(int32_t index) {
+    if (index < 0 || index >= g_objects->num_elements) return nullptr;
+    const int32_t chunk = index / L::elements_per_chunk;
+    if (chunk >= g_objects->num_chunks) return nullptr;
+    uint8_t* c = g_objects->chunks[chunk];
+    if (!c) return nullptr;
+    return c + static_cast<size_t>(index % L::elements_per_chunk) * L::item_size;
+}
+
+// ---- Classes and properties (game thread only) ----
+std::unordered_map<void*, std::vector<std::string>> g_class_chains;
+
+const std::vector<std::string>& class_chain(void* cls) {
+    auto [it, fresh] = g_class_chains.try_emplace(cls);
+    if (fresh) {
+        for (void* s = cls; s; s = rd<void*>(s, L::struct_super)) it->second.push_back(obj_name(s));
+    }
+    return it->second;
+}
+
+struct Prop {
+    void* field = nullptr;
+    std::string type;  // FFieldClass name: "TextProperty", "ObjectProperty", ...
+    int32_t offset = 0;
+    int32_t element_size = 0;
+};
+
+Prop describe(void* field) {
+    Prop p;
+    p.field = field;
+    p.type = fname(rd<uint64_t>(rd<void*>(field, L::ffield_class), 0));
+    p.offset = rd<int32_t>(field, L::fprop_offset);
+    p.element_size = rd<int32_t>(field, L::fprop_element_size);
+    return p;
+}
+
+template <class Fn>
+void for_each_field(void* strct, Fn&& fn) {
+    for (void* s = strct; s; s = rd<void*>(s, L::struct_super)) {
+        for (void* f = rd<void*>(s, L::struct_child_props); f; f = rd<void*>(f, L::ffield_next)) {
+            if (!fn(f)) return;
+        }
+    }
+}
+
+std::unordered_map<void*, std::unordered_map<std::string, Prop>> g_props;
+
+const Prop* find_prop(void* strct, std::string_view name) {
+    auto& per_class = g_props[strct];
+    std::string key(name);
+    if (auto it = per_class.find(key); it != per_class.end()) return it->second.field ? &it->second : nullptr;
+    Prop found;
+    for_each_field(strct, [&](void* f) {
+        if (fname(rd<uint64_t>(f, L::ffield_name)) != name) return true;
+        found = describe(f);
+        return false;
+    });
+    auto& slot = per_class.emplace(std::move(key), std::move(found)).first->second;
+    return slot.field ? &slot : nullptr;
+}
+
+const Prop* typed_prop(Obj o, std::string_view name, std::initializer_list<std::string_view> types) {
+    if (!o) return nullptr;
+    const Prop* p = find_prop(class_of_raw(o.p), name);
+    if (!p) return nullptr;
+    for (auto t : types) {
+        if (p->type == t) return p;
+    }
+    return nullptr;
+}
+
+const char* at(Obj o, const Prop* p) { return static_cast<const char*>(o.p) + p->offset; }
+
+// ---- FText to string, through UKismetTextLibrary::Conv_TextToString ----
+// The engine's FText internals change between versions; calling the library function is stable.
+// The return FString lives in our parameter buffer and is move-assigned on each call, which frees
+// the previous result, so at most one string is ever held.
+struct TextConv {
+    void* cdo = nullptr;
+    void* fn = nullptr;
+    int32_t in_off = -1;
+    int32_t ret_off = -1;
+    std::vector<uint8_t> parms;
+} g_conv;
+
+std::string text_to_string(const void* ftext) {
+    if (!g_conv.fn || !rd<void*>(ftext, 0)) return {};
+    uint8_t* parms = g_conv.parms.data();
+    std::memcpy(parms + g_conv.in_off, ftext, 0x10);
+    g_real_pe(g_conv.cdo, g_conv.fn, parms);
+    std::memset(parms + g_conv.in_off, 0, 0x10);  // we never took a reference
+    const auto& ret = *reinterpret_cast<const FString*>(parms + g_conv.ret_off);
+    return narrow(ret.data, fstring_len(ret));
+}
+
+// ---- SEH guard: a fault in our code must never take the game down ----
+using GuardedBody = void (*)(void*);
+bool seh_call(GuardedBody body, void* ctx, DWORD* code) {
+    __try {
+        body(ctx);
+        return true;
+    } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void fault(DWORD code, const char* where) {
+    if (g_faulted.exchange(true)) return;
+    log::error("engine: fault 0x{:08X} in {}; menu reading is off until the game restarts", code, where);
+    if (g_fault) g_fault();
+}
+
+// ---- The ProcessEvent hook ----
+int classify(void* fn) {
+    if (auto it = g_fn_events.find(fn); it != g_fn_events.end()) return it->second;
+    const std::string& n = obj_name(fn);
+    int id = -1;
+    if (auto w = g_watch_names.find(n); w != g_watch_names.end()) id = w->second;
+    // Discovery aid: log the first call of every game-made (Blueprint) function, and of engine
+    // functions about focus or navigation, so a play session maps what passes through the hook.
+    void* owner = rd<void*>(fn, L::obj_outer);
+    const std::string& owner_name = owner ? obj_name(owner) : n;
+    const bool game_made = owner_name.ends_with("_C");
+    if (game_made || n.find("Focus") != std::string::npos || n.find("Navigat") != std::string::npos) {
+        log::write("pe", std::format("first call {}.{}{}", owner_name, n, id >= 0 ? " (watched)" : ""));
+    }
+    g_fn_events.emplace(fn, id);
+    return id;
+}
+
+struct PeCall {
+    void* self;
+    void* fn;
+};
+
+// Our work runs inside the game's frame, so a slow handler stalls the game: a button pressed and
+// released during the stall is never seen. Log any handler call over 4 ms (at most one line per
+// second, with the worst since the last line).
+double g_slow_worst_ms = 0;
+const char* g_slow_worst_what = "";
+ULONGLONG g_slow_last_log = 0;
+
+double ms_since(const LARGE_INTEGER& t0) {
+    LARGE_INTEGER t1, f;
+    QueryPerformanceCounter(&t1);
+    QueryPerformanceFrequency(&f);
+    return static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 / static_cast<double>(f.QuadPart);
+}
+
+int g_slow_count = 0;
+
+void note_duration(double ms, const char* what) {
+    if (ms < 4.0) return;
+    ++g_slow_count;
+    if (ms > g_slow_worst_ms) {
+        g_slow_worst_ms = ms;
+        g_slow_worst_what = what;
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (now - g_slow_last_log >= 1000) {
+        g_slow_last_log = now;
+        log::write("perf", std::format("slow handler: {:.1f} ms in {} ({} slow calls since the last line)",
+                                       g_slow_worst_ms, g_slow_worst_what, g_slow_count));
+        g_slow_worst_ms = 0;
+        g_slow_count = 0;
+    }
+}
+
+void on_process_event(void* ctx) {
+    const auto& c = *static_cast<PeCall*>(ctx);
+    const int id = classify(c.fn);
+    LARGE_INTEGER t0;
+    if (id >= 0 && g_event) {
+        QueryPerformanceCounter(&t0);
+        g_event(Obj{c.self}, id);
+        static const char* kNames[] = {"event", "focus event", "activation event", "deactivation event"};
+        note_duration(ms_since(t0), id >= 0 && id < 4 ? kNames[id] : "event");
+    }
+    if (g_tick) {
+        const ULONGLONG now = GetTickCount64();
+        if (now - g_last_tick >= g_tick_ms) {
+            g_last_tick = now;
+            QueryPerformanceCounter(&t0);
+            g_tick();
+            note_duration(ms_since(t0), "tick");
+        }
+    }
+}
+
+void detour(void* self, void* fn, void* parms) {
+    g_real_pe(self, fn, parms);
+    if (t_busy || GetCurrentThreadId() != g_game_thread || g_faulted.load(std::memory_order_relaxed)) return;
+    t_busy = true;
+    PeCall c{self, fn};
+    DWORD code = 0;
+    if (!seh_call(on_process_event, &c, &code)) fault(code, "ProcessEvent handler");
+    t_busy = false;
+}
+
+// ---- install ----
+struct ScanResult {
+    void* conv_fn = nullptr;
+    int32_t objects = 0;
+};
+
+void scan_objects(void* ctx) {
+    auto& r = *static_cast<ScanResult*>(ctx);
+    const int32_t n = g_objects->num_elements;
+    for (int32_t i = 0; i < n && !r.conv_fn; ++i) {
+        uint8_t* it = item_for(i);
+        void* o = it ? rd<void*>(it, 0) : nullptr;
+        if (!o) continue;
+        ++r.objects;
+        if (obj_name(o) != "Conv_TextToString") continue;
+        void* owner = rd<void*>(o, L::obj_outer);
+        if (owner && obj_name(owner) == "KismetTextLibrary") r.conv_fn = o;
+    }
+}
+
+bool setup_text_conv(void* fn) {
+    void* cls = rd<void*>(fn, L::obj_outer);
+    g_conv.cdo = cls ? rd<void*>(cls, 0x110) : nullptr;  // UClass::ClassDefaultObject
+    for_each_field(fn, [&](void* f) {
+        const std::string& n = fname(rd<uint64_t>(f, L::ffield_name));
+        if (n == "InText") g_conv.in_off = rd<int32_t>(f, L::fprop_offset);
+        if (n == "ReturnValue") g_conv.ret_off = rd<int32_t>(f, L::fprop_offset);
+        return true;
+    });
+    const int32_t size = rd<int32_t>(fn, L::struct_size);
+    if (!g_conv.cdo || g_conv.in_off < 0 || g_conv.ret_off < 0 || size < 0x20 || size > 0x100) {
+        log::error("engine: Conv_TextToString has an unexpected shape (cdo {}, in {}, ret {}, size {})",
+                   g_conv.cdo != nullptr, g_conv.in_off, g_conv.ret_off, size);
+        return false;
+    }
+    g_conv.parms.assign(static_cast<size_t>(size), 0);
+    g_conv.fn = fn;
+    return true;
+}
+
+}  // namespace
+
+// ---- Public API ----
+
+Ref ref(Obj o) { return o ? Ref{rd<int32_t>(o.p, L::obj_index), o.p} : Ref{}; }
+
+Obj resolve(Ref r) {
+    if (!r.p) return {};
+    uint8_t* it = item_for(r.index);
+    if (!it || rd<void*>(it, 0) != r.p) return {};
+    if (rd<int32_t>(r.p, L::obj_index) != r.index) return {};
+    return Obj{r.p};
+}
+
+std::string name(Obj o) { return o ? obj_name(o.p) : std::string(); }
+std::string class_name(Obj o) { return o ? obj_name(class_of_raw(o.p)) : std::string(); }
+Obj outer(Obj o) { return o ? Obj{rd<void*>(o.p, L::obj_outer)} : Obj{}; }
+
+bool is_a(Obj o, std::string_view cls) {
+    if (!o) return false;
+    for (const auto& n : class_chain(class_of_raw(o.p))) {
+        if (n == cls) return true;
+    }
+    return false;
+}
+
+Obj obj_prop(Obj o, std::string_view prop) {
+    const Prop* p = typed_prop(o, prop, {"ObjectProperty"});
+    return p ? Obj{rd<void*>(at(o, p), 0)} : Obj{};
+}
+
+std::optional<std::string> text_prop(Obj o, std::string_view prop) {
+    const Prop* p = typed_prop(o, prop, {"TextProperty"});
+    if (!p) return std::nullopt;
+    return text_to_string(at(o, p));
+}
+
+std::optional<int32_t> int_prop(Obj o, std::string_view prop) {
+    const Prop* p = typed_prop(o, prop, {"IntProperty"});
+    if (!p) return std::nullopt;
+    return rd<int32_t>(at(o, p), 0);
+}
+
+std::optional<int64_t> int64_prop(Obj o, std::string_view prop) {
+    const Prop* p = typed_prop(o, prop, {"Int64Property"});
+    if (!p) return std::nullopt;
+    return rd<int64_t>(at(o, p), 0);
+}
+
+std::optional<double> number_prop(Obj o, std::string_view prop) {
+    const Prop* p = typed_prop(o, prop, {"DoubleProperty", "FloatProperty"});
+    if (!p) return std::nullopt;
+    if (p->type == "FloatProperty") return static_cast<double>(rd<float>(at(o, p), 0));
+    return rd<double>(at(o, p), 0);
+}
+
+std::optional<bool> bool_prop(Obj o, std::string_view prop) {
+    const Prop* p = typed_prop(o, prop, {"BoolProperty"});
+    if (!p) return std::nullopt;
+    const auto byte_off = rd<uint8_t>(p->field, L::fbool_byte_offset);
+    const auto mask = rd<uint8_t>(p->field, L::fbool_field_mask);
+    return (rd<uint8_t>(at(o, p), byte_off) & mask) != 0;
+}
+
+std::optional<uint8_t> byte_prop(Obj o, std::string_view prop) {
+    const Prop* p = typed_prop(o, prop, {"ByteProperty", "EnumProperty"});
+    if (!p || p->element_size != 1) return std::nullopt;
+    return rd<uint8_t>(at(o, p), 0);
+}
+
+namespace {
+template <class Fn>
+void for_each_array_element(Obj o, std::string_view prop, std::string_view inner_type, Fn&& fn) {
+    const Prop* p = typed_prop(o, prop, {"ArrayProperty"});
+    if (!p) return;
+    void* inner = rd<void*>(p->field, L::farray_inner);
+    if (!inner) return;
+    const Prop in = describe(inner);
+    if (in.type != inner_type || in.element_size <= 0) return;
+    const auto arr = rd<TArray<uint8_t>>(at(o, p), 0);
+    if (!arr.data || arr.num <= 0 || arr.num > 4096) return;
+    for (int32_t i = 0; i < arr.num; ++i) fn(arr.data + static_cast<size_t>(i) * in.element_size);
+}
+}  // namespace
+
+std::vector<Obj> obj_array_prop(Obj o, std::string_view prop) {
+    std::vector<Obj> out;
+    for_each_array_element(o, prop, "ObjectProperty", [&](const uint8_t* e) { out.push_back(Obj{rd<void*>(e, 0)}); });
+    return out;
+}
+
+std::vector<std::string> text_array_prop(Obj o, std::string_view prop) {
+    std::vector<std::string> out;
+    for_each_array_element(o, prop, "TextProperty", [&](const uint8_t* e) { out.push_back(text_to_string(e)); });
+    return out;
+}
+
+namespace {
+std::unordered_map<void*, std::unordered_map<std::string, void*>> g_functions;
+
+void* find_function(void* cls, std::string_view name) {
+    auto& per_class = g_functions[cls];
+    std::string key(name);
+    if (auto it = per_class.find(key); it != per_class.end()) return it->second;
+    void* found = nullptr;
+    for (void* s = cls; s && !found; s = rd<void*>(s, L::struct_super)) {
+        for (void* f = rd<void*>(s, L::struct_children); f; f = rd<void*>(f, L::field_next)) {
+            if (obj_name(f) == name) {
+                found = f;
+                break;
+            }
+        }
+    }
+    per_class.emplace(std::move(key), found);
+    return found;
+}
+
+constexpr uint64_t kCpfParm = 0x80;
+constexpr uint64_t kCpfOutParm = 0x100;
+constexpr uint64_t kCpfReturnParm = 0x400;
+constexpr size_t kPropFlags = 0x38;  // FProperty::PropertyFlags
+
+// True if the function takes any input (a parameter that isn't an output or the return value).
+// Blueprint functions also list their local variables as properties; those aren't parameters.
+bool has_inputs(void* fn) {
+    for (void* f = rd<void*>(fn, L::struct_child_props); f; f = rd<void*>(f, L::ffield_next)) {
+        const auto flags = rd<uint64_t>(f, kPropFlags);
+        if ((flags & kCpfParm) && !(flags & (kCpfOutParm | kCpfReturnParm))) return true;
+    }
+    return false;
+}
+}  // namespace
+
+// The helpers below call functions whose parameters are all outputs, through Call.
+namespace {
+std::optional<Call> output_only_call(Obj o, std::string_view fn) {
+    Call c(o, fn);
+    if (!c || c.takes_inputs() || !c.invoke()) return std::nullopt;
+    return c;
+}
+}  // namespace
+
+bool call(Obj o, std::string_view fn) { return output_only_call(o, fn).has_value(); }
+
+Obj call_obj(Obj o, std::string_view fn) {
+    auto c = output_only_call(o, fn);
+    return c ? c->obj() : Obj{};
+}
+
+std::optional<double> call_number(Obj o, std::string_view fn, std::string_view out_param) {
+    auto c = output_only_call(o, fn);
+    return c ? c->number(out_param) : std::nullopt;
+}
+
+namespace {
+template <class Fn>
+void for_each_object_of_class(std::string_view cls, Fn&& fn) {
+    const int32_t n = g_objects->num_elements;
+    for (int32_t i = 0; i < n; ++i) {
+        uint8_t* it = item_for(i);
+        void* o = it ? rd<void*>(it, 0) : nullptr;
+        if (!o) continue;
+        void* c = class_of_raw(o);
+        if (!c || obj_name(c) != cls) continue;
+        if (obj_name(o).starts_with("Default__")) continue;
+        if (!fn(Obj{o})) return;
+    }
+}
+}  // namespace
+
+Obj find_object_of_class(std::string_view cls) {
+    Obj found;
+    for_each_object_of_class(cls, [&](Obj o) {
+        found = o;
+        return false;
+    });
+    return found;
+}
+
+std::vector<Obj> find_objects_of_class(std::string_view cls) {
+    std::vector<Obj> out;
+    for_each_object_of_class(cls, [&](Obj o) {
+        out.push_back(o);
+        return true;
+    });
+    return out;
+}
+
+std::optional<std::string> name_prop(Obj o, std::string_view prop) {
+    const Prop* p = typed_prop(o, prop, {"NameProperty"});
+    if (!p) return std::nullopt;
+    return fname(rd<uint64_t>(at(o, p), 0));
+}
+
+namespace {
+constexpr size_t kStructPropStruct = 0x70;  // FStructProperty::Struct
+
+const Prop* struct_member(StructRef s, std::string_view field, std::string_view type) {
+    if (!s) return nullptr;
+    const Prop* p = find_prop(s.type, field);
+    if (!p) {
+        // Blueprint (user-defined) structs suffix each field: "EnhancedInputAction_2_8E70...".
+        std::string full;
+        for_each_field(s.type, [&](void* f) {
+            const std::string& n = fname(rd<uint64_t>(f, L::ffield_name));
+            if (n.size() > field.size() && n.starts_with(field) && n[field.size()] == '_') {
+                full = n;
+                return false;
+            }
+            return true;
+        });
+        if (!full.empty()) p = find_prop(s.type, full);
+    }
+    return p && p->type == type ? p : nullptr;
+}
+}  // namespace
+
+std::vector<StructRef> struct_array_prop(Obj o, std::string_view prop) {
+    std::vector<StructRef> out;
+    const Prop* p = typed_prop(o, prop, {"ArrayProperty"});
+    if (!p) return out;
+    void* inner = rd<void*>(p->field, L::farray_inner);
+    if (!inner) return out;
+    const Prop in = describe(inner);
+    if (in.type != "StructProperty" || in.element_size <= 0) return out;
+    void* type = rd<void*>(inner, kStructPropStruct);
+    const auto arr = rd<TArray<uint8_t>>(at(o, p), 0);
+    if (!arr.data || arr.num <= 0 || arr.num > 8192) return out;
+    for (int32_t i = 0; i < arr.num; ++i) out.push_back({arr.data + static_cast<size_t>(i) * in.element_size, type});
+    return out;
+}
+
+StructRef struct_prop(Obj o, std::string_view prop) {
+    const Prop* p = typed_prop(o, prop, {"StructProperty"});
+    if (!p) return {};
+    return {at(o, p), rd<void*>(p->field, kStructPropStruct)};
+}
+
+std::optional<double> number_field(StructRef s, std::string_view field) {
+    if (const Prop* p = struct_member(s, field, "DoubleProperty")) return rd<double>(static_cast<const char*>(s.data) + p->offset, 0);
+    if (const Prop* p = struct_member(s, field, "FloatProperty"))
+        return static_cast<double>(rd<float>(static_cast<const char*>(s.data) + p->offset, 0));
+    return std::nullopt;
+}
+
+StructRef struct_field(StructRef s, std::string_view field) {
+    const Prop* p = struct_member(s, field, "StructProperty");
+    if (!p) return {};
+    return {static_cast<const char*>(s.data) + p->offset, rd<void*>(p->field, kStructPropStruct)};
+}
+
+Obj obj_field(StructRef s, std::string_view field) {
+    const Prop* p = struct_member(s, field, "ObjectProperty");
+    return p ? Obj{rd<void*>(static_cast<const char*>(s.data) + p->offset, 0)} : Obj{};
+}
+
+std::optional<std::string> name_field(StructRef s, std::string_view field) {
+    const Prop* p = struct_member(s, field, "NameProperty");
+    if (!p) return std::nullopt;
+    return fname(rd<uint64_t>(static_cast<const char*>(s.data) + p->offset, 0));
+}
+
+std::optional<std::string> prop_name_pointing_at(Obj owner, Obj target) {
+    if (!owner || !target) return std::nullopt;
+    std::optional<std::string> found;
+    for_each_field(class_of_raw(owner.p), [&](void* f) {
+        const Prop p = describe(f);
+        if (p.type == "ObjectProperty" && rd<void*>(static_cast<const char*>(owner.p) + p.offset, 0) == target.p) {
+            found = fname(rd<uint64_t>(f, L::ffield_name));
+            return false;
+        }
+        return true;
+    });
+    return found;
+}
+
+// ---- World, classes, calls with arguments ----
+
+Obj world() { return g_base && g_gworld ? Obj{*reinterpret_cast<void**>(g_base + g_gworld)} : Obj{}; }
+
+Obj class_of(Obj o) { return o ? Obj{class_of_raw(o.p)} : Obj{}; }
+
+void for_each_object(bool (*fn)(Obj o, void* ctx), void* ctx) {
+    const int32_t n = g_objects->num_elements;
+    for (int32_t i = 0; i < n; ++i) {
+        uint8_t* it = item_for(i);
+        void* o = it ? rd<void*>(it, 0) : nullptr;
+        if (o && !fn(Obj{o}, ctx)) return;
+    }
+}
+
+namespace {
+std::unordered_map<std::string, void*> g_classes;
+
+bool is_class_object(void* o) {
+    const std::string& cn = obj_name(class_of_raw(o));
+    return cn == "Class" || cn == "BlueprintGeneratedClass" || cn == "WidgetBlueprintGeneratedClass";
+}
+}  // namespace
+
+Obj find_class(std::string_view name) {
+    std::string key(name);
+    if (auto it = g_classes.find(key); it != g_classes.end()) return Obj{it->second};
+    void* found = nullptr;
+    const int32_t n = g_objects->num_elements;
+    for (int32_t i = 0; i < n && !found; ++i) {
+        uint8_t* it = item_for(i);
+        void* o = it ? rd<void*>(it, 0) : nullptr;
+        if (o && obj_name(o) == name && is_class_object(o)) found = o;
+    }
+    if (found) g_classes.emplace(std::move(key), found);  // a class not loaded yet may load later
+    return Obj{found};
+}
+
+std::optional<Vec3> vector_field(StructRef s) {
+    auto x = number_field(s, "X"), y = number_field(s, "Y"), z = number_field(s, "Z");
+    if (!x || !y || !z) return std::nullopt;
+    return Vec3{*x, *y, *z};
+}
+
+std::vector<std::pair<std::string, std::string>> text_props(Obj o) {
+    std::vector<std::pair<std::string, std::string>> out;
+    if (!o) return out;
+    for_each_field(class_of_raw(o.p), [&](void* f) {
+        const Prop p = describe(f);
+        if (p.type == "TextProperty") {
+            out.emplace_back(fname(rd<uint64_t>(f, L::ffield_name)), text_to_string(at(o, &p)));
+        }
+        return true;
+    });
+    return out;
+}
+
+namespace {
+constexpr size_t kStructPropStructOff = 0x70;  // FStructProperty::Struct
+
+std::string struct_name_of(void* field) {
+    void* st = rd<void*>(field, kStructPropStructOff);
+    return st ? obj_name(st) : std::string();
+}
+
+bool supported_param(void* field) {
+    const Prop p = describe(field);
+    if (p.type == "ObjectProperty" || p.type == "ClassProperty" || p.type == "DoubleProperty" ||
+        p.type == "FloatProperty" || p.type == "IntProperty" || p.type == "BoolProperty" || p.type == "ByteProperty") {
+        return true;
+    }
+    if (p.type == "EnumProperty") return p.element_size <= 8;
+    if (p.type == "StructProperty") {
+        const std::string n = struct_name_of(field);
+        return n == "Vector" || n == "Rotator";
+    }
+    return false;
+}
+}  // namespace
+
+Call::Call(Obj target, std::string_view function_name) : target_(target) {
+    if (target) fn_ = find_function(class_of_raw(target.p), function_name);
+    prepare();
+}
+
+bool Call::takes_inputs() const { return fn_ && has_inputs(fn_); }
+
+Call Call::on_class(std::string_view class_name, std::string_view function_name) {
+    Call c;
+    Obj cls = find_class(class_name);
+    if (cls) {
+        c.target_ = Obj{rd<void*>(cls.p, 0x110)};  // UClass::ClassDefaultObject
+        if (c.target_) c.fn_ = find_function(cls.p, function_name);
+    }
+    c.prepare();
+    return c;
+}
+
+void Call::prepare() {
+    if (!fn_) return;
+    const int32_t size = rd<int32_t>(fn_, L::struct_size);
+    bool ok = size >= 0 && size <= 0x10000;  // includes a Blueprint function's locals
+    for (void* f = rd<void*>(fn_, L::struct_child_props); ok && f; f = rd<void*>(f, L::ffield_next)) {
+        if (!(rd<uint64_t>(f, kPropFlags) & kCpfParm)) continue;  // a Blueprint local variable: the engine sets it up
+        if (!supported_param(f)) {
+            log::warn("engine: {} has a parameter Call can't pass ({} {})", obj_name(fn_),
+                      describe(f).type, fname(rd<uint64_t>(f, L::ffield_name)));
+            ok = false;
+        }
+    }
+    if (!ok) {
+        fn_ = nullptr;
+        return;
+    }
+    parms_.assign(static_cast<size_t>(size) + 16, 0);
+}
+
+void* Call::param(std::string_view name, std::initializer_list<std::string_view> types, void** field) const {
+    if (!fn_) return nullptr;
+    const Prop* p = find_prop(fn_, name);
+    if (!p) return nullptr;
+    bool match = false;
+    for (auto t : types) match = match || p->type == t;
+    if (!match) return nullptr;
+    if (field) *field = p->field;
+    return const_cast<uint8_t*>(parms_.data()) + p->offset;
+}
+
+Call& Call::obj_arg(std::string_view name, Obj v) {
+    if (void* at = param(name, {"ObjectProperty", "ClassProperty"})) std::memcpy(at, &v.p, sizeof v.p);
+    else bad_arg_ = true;
+    return *this;
+}
+
+Call& Call::number_arg(std::string_view name, double v) {
+    void* field = nullptr;
+    void* at = param(name, {"DoubleProperty", "FloatProperty", "IntProperty", "ByteProperty"}, &field);
+    if (!at) {
+        bad_arg_ = true;
+        return *this;
+    }
+    const std::string& t = describe(field).type;
+    if (t == "DoubleProperty") std::memcpy(at, &v, sizeof v);
+    else if (t == "FloatProperty") { const auto f = static_cast<float>(v); std::memcpy(at, &f, sizeof f); }
+    else if (t == "IntProperty") { const auto i = static_cast<int32_t>(v); std::memcpy(at, &i, sizeof i); }
+    else { const auto b = static_cast<uint8_t>(v); std::memcpy(at, &b, sizeof b); }
+    return *this;
+}
+
+Call& Call::bool_arg(std::string_view name, bool v) {
+    void* field = nullptr;
+    auto* at = static_cast<uint8_t*>(param(name, {"BoolProperty"}, &field));
+    if (!at) {
+        bad_arg_ = true;
+        return *this;
+    }
+    const auto off = rd<uint8_t>(field, L::fbool_byte_offset);
+    const auto mask = rd<uint8_t>(field, L::fbool_field_mask);
+    if (v) at[off] |= mask;
+    else at[off] &= static_cast<uint8_t>(~mask);
+    return *this;
+}
+
+Call& Call::vec_arg(std::string_view name, const Vec3& v) {
+    void* field = nullptr;
+    void* at = param(name, {"StructProperty"}, &field);
+    if (!at || struct_name_of(field) != "Vector") {
+        bad_arg_ = true;
+        return *this;
+    }
+    const double d[3] = {v.x, v.y, v.z};
+    std::memcpy(at, d, sizeof d);
+    return *this;
+}
+
+bool Call::invoke() {
+    if (!fn_ || bad_arg_ || !target_) return false;
+    g_real_pe(target_.p, fn_, parms_.data());
+    return true;
+}
+
+Obj Call::obj(std::string_view name) const {
+    const void* at = param(name, {"ObjectProperty", "ClassProperty"});
+    return at ? Obj{rd<void*>(at, 0)} : Obj{};
+}
+
+std::optional<double> Call::number(std::string_view name) const {
+    void* field = nullptr;
+    const void* at = param(name, {"DoubleProperty", "FloatProperty", "IntProperty", "ByteProperty"}, &field);
+    if (!at) return std::nullopt;
+    const std::string& t = describe(field).type;
+    if (t == "DoubleProperty") return rd<double>(at, 0);
+    if (t == "FloatProperty") return static_cast<double>(rd<float>(at, 0));
+    if (t == "IntProperty") return static_cast<double>(rd<int32_t>(at, 0));
+    return static_cast<double>(rd<uint8_t>(at, 0));
+}
+
+std::optional<bool> Call::boolean(std::string_view name) const {
+    void* field = nullptr;
+    const auto* at = static_cast<const uint8_t*>(param(name, {"BoolProperty"}, &field));
+    if (!at) return std::nullopt;
+    return (at[rd<uint8_t>(field, L::fbool_byte_offset)] & rd<uint8_t>(field, L::fbool_field_mask)) != 0;
+}
+
+std::optional<Vec3> Call::vec(std::string_view name) const {
+    void* field = nullptr;
+    const void* at = param(name, {"StructProperty"}, &field);
+    if (!at || struct_name_of(field) != "Vector") return std::nullopt;
+    return Vec3{rd<double>(at, 0), rd<double>(at, 8), rd<double>(at, 16)};
+}
+
+void watch_function(std::string_view function_name, int event_id) { g_watch_names[std::string(function_name)] = event_id; }
+void set_event_handler(EventHandler h) { g_event = h; }
+void set_tick_handler(TickHandler h, unsigned interval_ms) {
+    g_tick = h;
+    g_tick_ms = interval_ms;
+}
+void set_fault_handler(void (*h)()) { g_fault = h; }
+
+InstallResult install(const Addresses& a, uint32_t game_thread) {
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    g_base = base;
+    g_gworld = a.gworld;
+    g_objects = reinterpret_cast<ObjArray*>(base + a.gobjects);
+    g_append = reinterpret_cast<AppendStringFn>(base + a.append_string);
+    g_pe_target = reinterpret_cast<void*>(base + a.process_event);
+    g_game_thread = game_thread;
+
+    if (g_objects->num_elements < 0 || g_objects->num_elements > g_objects->max_elements || !g_objects->chunks) {
+        log::error("engine: object array looks wrong ({} of {}); not hooking", g_objects->num_elements,
+                   g_objects->max_elements);
+        return InstallResult::Failed;
+    }
+
+    // Early in startup (splash screen) only CoreUObject's few thousand objects exist; the engine
+    // module, which owns KismetTextLibrary, loads later.
+    const ULONGLONG t0 = GetTickCount64();
+    ScanResult scan;
+    DWORD code = 0;
+    if (!seh_call(scan_objects, &scan, &code)) {
+        log::warn("engine: fault 0x{:08X} while scanning objects; will retry", code);
+        return InstallResult::NotReady;
+    }
+    if (!scan.conv_fn) return InstallResult::NotReady;
+    log::info("engine: found Conv_TextToString after scanning {} objects in {} ms", scan.objects, GetTickCount64() - t0);
+    if (!setup_text_conv(scan.conv_fn)) return InstallResult::Failed;
+
+    // The input layer may have initialised MinHook first.
+    if (const MH_STATUS st = MH_Initialize(); st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) {
+        log::error("engine: MinHook failed to initialise");
+        return InstallResult::Failed;
+    }
+    if (MH_CreateHook(g_pe_target, reinterpret_cast<void*>(&detour), reinterpret_cast<void**>(&g_real_pe)) != MH_OK ||
+        MH_EnableHook(g_pe_target) != MH_OK) {
+        log::error("engine: could not hook ProcessEvent");
+        return InstallResult::Failed;
+    }
+    log::info("engine: ProcessEvent hooked; game thread {}", game_thread);
+    return InstallResult::Ok;
+}
+
+void uninstall() {
+    if (g_pe_target) MH_DisableHook(g_pe_target);
+    MH_Uninitialize();
+}
+
+}  // namespace e33::engine

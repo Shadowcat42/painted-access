@@ -1,0 +1,8 @@
+/build/
+/logs/
+/out/
+*.user
+.vs/
+# Generated per game build; large. Regenerate with Dumper-7 (see AGENTS.md).
+/sdk/*/
+!/sdk/README.md
