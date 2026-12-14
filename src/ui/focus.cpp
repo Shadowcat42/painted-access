@@ -131,20 +131,42 @@ Description describe(Obj button) {
 // WBP_ModalPopup_C: title, message, and the labels of whichever response buttons are shown.
 // Its buttons answer to key bindings rather than taking focus, so the whole dialog is read when
 // it opens.
+// The dialog's buttons. With a controller the game makes them unfocusable and shows a button
+// prompt beside each instead (WBP_ModalPopup.SetupInputMethod): each is pressed directly, so the
+// prompts are read with the labels. The buttons come from the game's DT_CommonUIActionComposite
+// rows CommonUI_Navigation_Modal_*: Confirm Cross, HoldConfirm Cross held for 1 s, Swap Triangle,
+// Back (Cancel) Circle. With keyboard and mouse the buttons take focus and focus reads them.
+std::string modal_buttons(Obj modal) {
+    const auto shown = [&](const char* w) { Obj o = engine::obj_prop(modal, w); return o && !hidden(o); };
+    const bool pad = shown("ConfirmActionBinding") || shown("CancelActionBinding");
+    struct Stem { const char* name; const char* key; bool hold; };
+    static constexpr Stem kStems[] = {{"Confirm", "Gamepad_FaceButton_Bottom", false},
+                                      {"HoldConfirm", "Gamepad_FaceButton_Bottom", true},
+                                      {"Swap", "Gamepad_FaceButton_Top", false},
+                                      {"Cancel", "Gamepad_FaceButton_Right", false}};
+    std::string out;
+    for (const Stem& s : kStems) {
+        Obj button = engine::obj_prop(modal, std::string(s.name) + "Button");
+        if (!button || hidden(button)) continue;
+        std::string label = text_of(engine::obj_prop(modal, std::string(s.name) + "TextBlock"));
+        if (label.empty()) label = text_of(button);
+        if (pad) {
+            const std::string key = bindings::for_key(s.key);
+            if (!key.empty()) label = strings::binding(s.hold ? strings::hold(key) : key, label);
+        }
+        if (!out.empty()) out += pad ? ". " : ", ";
+        out += label;
+    }
+    return out;
+}
+
 std::string describe_modal(Obj modal) {
     core::MessageBuilder mb;
     std::string title = text_of(engine::obj_prop(modal, "PopupTitle"));
     if (title.empty()) title = engine::text_prop(modal, "PopupTitleText").value_or("");
     std::string message = text_of(engine::obj_prop(modal, "PopupMessage"));
     if (message.empty()) message = engine::text_prop(modal, "PopupMessageText").value_or("");
-    mb.add(title).add(strings::role_dialog).add(message);
-    for (const char* stem : {"Confirm", "HoldConfirm", "Swap", "Cancel"}) {
-        Obj button = engine::obj_prop(modal, std::string(stem) + "Button");
-        if (!button || hidden(button)) continue;
-        std::string label = text_of(engine::obj_prop(modal, std::string(stem) + "TextBlock"));
-        if (label.empty()) label = text_of(button);
-        mb.add(label);
-    }
+    mb.add(title).add(message).add(modal_buttons(modal));
     return mb.build();
 }
 
@@ -153,6 +175,10 @@ std::string describe_modal(Obj modal) {
 core::AnnounceGate g_gate;
 engine::Ref g_selector;
 std::string g_focus_id;
+// The control focused when a dialog opened. The game gives focus back to it when the dialog
+// closes (after a confirm too, as the screen closes), and it was read just before: so that
+// return is silent. Cleared once it happens, or when another screen opens.
+std::string g_return_id;
 std::optional<double> g_last_key;
 std::string g_page;  // settings category last announced
 std::chrono::steady_clock::time_point g_context_spoken_at{};
@@ -163,7 +189,7 @@ engine::Ref g_rescue_screen;
 std::chrono::steady_clock::time_point g_rescue_at{};
 
 void say(const std::optional<core::Utterance>& u) {
-    if (u) speech::speak(u->text, u->interrupt);
+    if (u) speech::speak(u->text);  // a focus move follows a press, so speech decides it interrupts
 }
 
 void rescue_focus() {
@@ -178,15 +204,29 @@ void rescue_focus() {
 
 }  // namespace
 
-void speak_context(std::string_view text) {
+// A new screen, dialog or game event: resets the focus gate so the next focus move reads in full.
+// Interrupting is decided by speech::speak (right after a press); `urgent` always interrupts.
+void speak_context(std::string_view text, bool urgent) {
     if (text.empty()) return;
     g_gate.reset();
     g_selector = {};
     g_context_spoken_at = std::chrono::steady_clock::now();
-    speech::speak(text, true);
+    speech::speak(text, urgent);
 }
 
 namespace focus {
+
+// The player switched between keyboard and controller with a dialog open: the game swaps its
+// buttons for prompts (or back), so say the prompts. On keyboard, focus reads the buttons itself.
+void on_modal_input_changed(Obj modal) {
+    if (!engine::is_a(modal, "WBP_ModalPopup_C")) return;
+    Obj confirm = engine::obj_prop(modal, "ConfirmActionBinding");
+    Obj cancel = engine::obj_prop(modal, "CancelActionBinding");
+    const bool pad = (confirm && !hidden(confirm)) || (cancel && !hidden(cancel));
+    const std::string text = modal_buttons(modal);
+    log::write("dialog", std::format("input method changed ({}): {}", pad ? "controller" : "keyboard", text));
+    if (pad) speech::speak(text);
+}
 
 void on_activated(Obj self) {
     if (engine::is_a(self, "WBP_MM_TitleScreen_C")) {
@@ -194,10 +234,16 @@ void on_activated(Obj self) {
         g_rescue_screen = engine::ref(self);
         g_rescue_at = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     }
-    if (!engine::is_a(self, "WBP_ModalPopup_C")) return;
+    if (!engine::is_a(self, "WBP_ModalPopup_C")) {
+        g_return_id.clear();
+        return;
+    }
     const std::string text = describe_modal(self);
     log::write("dialog", text);
-    speak_context(text);
+    if (!g_focus_id.empty()) g_return_id = g_focus_id;
+    // A confirmation dialog stops the game until it's answered, so it cuts off whatever was being
+    // said (the player's call, 2026-12-14; they had first asked for dialogs to queue).
+    speak_context(text, true);
 }
 
 void on_focus_received(Obj self) {
@@ -215,6 +261,11 @@ void on_focus_received(Obj self) {
     g_selector = engine::ref(d.selector);
     g_last_key = d.selector ? value_key(d.selector) : std::nullopt;
     auto u = g_gate.on_focus(g_focus_id, d.text, d.value);
+    if (!g_return_id.empty() && g_focus_id == g_return_id) {
+        g_return_id.clear();
+        log::write("focus", "back from a dialog: not repeated");
+        u.reset();
+    }
     // Switching settings tabs moves focus straight to the new page's first row, so the category
     // name is spoken with the first row focused on a new page.
     if (u && !d.page.empty() && d.page != g_page && u->text == d.text) {

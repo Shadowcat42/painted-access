@@ -6,6 +6,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "audio/audio.h"
 #include "core/game_versions.h"
 #include "core/strings.h"
 #include "core/config.h"
@@ -183,6 +184,7 @@ DWORD WINAPI main_thread(LPVOID) {
 
     speech::init(dir);
     const core::Config config = load_config(dir);
+    audio::init(dir, config.nav.cue_volume / 100.0);
 
     const auto build = core::find_build(id.timestamp, id.size_of_image);
     if (!build) {
@@ -197,7 +199,7 @@ DWORD WINAPI main_thread(LPVOID) {
 
     // Attach once the engine has loaded its classes: retry every half second for up to 3 minutes.
     input::install(config);
-    ui::register_with_engine(config);
+    ui::register_with_engine(config, dir / L"paintedaccess.ini");
     const engine::Addresses addresses{build->gobjects, build->append_string, build->process_event, build->gworld};
     auto result = engine::InstallResult::NotReady;
     for (int i = 0; i < 360 && result == engine::InstallResult::NotReady; ++i) {

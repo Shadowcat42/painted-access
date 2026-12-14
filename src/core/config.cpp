@@ -17,13 +17,13 @@ static_assert(strings::xbox_buttons.size() == kButtonCount);
 
 struct CommandDefault {
     std::string_view id;
-    Button pad;
+    std::optional<Button> pad;  // nullopt: no default chord
     std::string_view key;
     CommandContext context;
 };
 
-// Defaults. The D-pad stays free (the player decided this): only face buttons, shoulders,
-// triggers, stick clicks and Options, which are all masked from the game while the mod button is held.
+// Defaults, as the player set them up (2026-12-12). Every button pressed with the mod button held is
+// hidden from the game, the D-pad included; up and down on it stay free.
 constexpr std::array<CommandDefault, kCommandCount> kCommands{{
     {"next_item", Button::R1, "]", CommandContext::World},
     {"previous_item", Button::L1, "[", CommandContext::World},
@@ -34,9 +34,16 @@ constexpr std::array<CommandDefault, kCommandCount> kCommands{{
     {"auto_walk", Button::Triangle, "end", CommandContext::World},
     {"stop", Button::Circle, "delete", CommandContext::World},
     {"facing", Button::R3, "insert", CommandContext::World},
-    {"help", Button::Options, "f1", CommandContext::Global},
+    {"snap_camera", Button::RStickUp, "none", CommandContext::World},
+    {"snap_camera_left", Button::RStickLeft, "none", CommandContext::World},
+    {"snap_camera_right", Button::RStickRight, "none", CommandContext::World},
+    {"ledge_guard", Button::DpadUp, "f6", CommandContext::World},
+    {"objective", Button::DpadRight, "f8", CommandContext::World},
+    // Help in the world only; in battle it's the settings menu's last entry.
+    {"help", Button::DpadLeft, "f1", CommandContext::World},
+    {"settings", Button::Options, "f2", CommandContext::Global},
+    {"repeat_last", Button::DpadDown, "f3", CommandContext::Global},
     {"reset_speech", Button::L3, "f9", CommandContext::Global},
-    {"timeline", Button::Cross, "\\", CommandContext::Battle},
     // Battle review lists: right stick left/right between fighters, up/down through a fighter's lines.
     {"next_fighter", Button::RStickRight, "]", CommandContext::Battle},
     {"previous_fighter", Button::RStickLeft, "[", CommandContext::Battle},
@@ -118,6 +125,25 @@ struct Line {
 }  // namespace
 
 std::string_view command_id(Command c) { return kCommands[static_cast<size_t>(c)].id; }
+
+void apply_button_names(Config& c, ButtonNames preset) {
+    apply_preset(c, preset);
+    c.names = preset;
+}
+
+bool contexts_clash(Command a, Command b) {
+    return contexts_clash(kCommands[static_cast<size_t>(a)].context, kCommands[static_cast<size_t>(b)].context);
+}
+
+bool bindable_key(int vk) {
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return true;
+    if (vk >= 0x70 && vk <= 0x87) return true;
+    if (vk >= 0x60 && vk <= 0x69) return true;
+    for (const auto& k : kKeys) {
+        if (k.vk == vk) return true;
+    }
+    return false;
+}
 std::string_view button_id(Button b) { return kButtonIds[static_cast<size_t>(b)]; }
 
 std::optional<Button> parse_button(std::string_view name) {
@@ -227,6 +253,7 @@ Config default_config() {
 
 Config parse_config(std::string_view text) {
     Config c = default_config();
+    bool settings_in_file = false;
     std::vector<Line> lines;
     std::string section;
     int number = 0;
@@ -255,8 +282,8 @@ Config parse_config(std::string_view text) {
     for (const auto& l : lines) {
         if (l.section != "controller" || normalise(l.key) != "buttonnames") continue;
         const std::string v = normalise(l.value);
-        if (v == "playstation" || v == "ps") apply_preset(c, ButtonNames::PlayStation);
-        else if (v == "xbox") apply_preset(c, ButtonNames::Xbox);
+        if (v == "playstation" || v == "ps") apply_button_names(c, ButtonNames::PlayStation);
+        else if (v == "xbox") apply_button_names(c, ButtonNames::Xbox);
         else c.problems.push_back(std::format("line {}: button_names must be playstation or xbox", l.number));
     }
 
@@ -286,16 +313,53 @@ Config parse_config(std::string_view text) {
             } else {
                 bad(l, "unknown setting");
             }
+        } else if (l.section == "speech") {
+            if (key == "dialogue" || key == "subtitles") {
+                if (auto v = parse_bool(l.value)) (key == "dialogue" ? c.read_dialogue : c.read_subtitles) = *v;
+                else bad(l, "use true or false");
+            } else {
+                bad(l, "unknown setting");
+            }
         } else if (l.section == "combat") {
             if (key == "damage") {
                 std::string v = l.value;
                 for (auto& ch : v) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                if (v == "each") c.damage_per_hit = true;
-                else if (v == "total") c.damage_per_hit = false;
-                else bad(l, "use each or total");
+                if (v == "each") c.damage = DamageMode::Each;
+                else if (v == "total") c.damage = DamageMode::Total;
+                else if (v == "instant") c.damage = DamageMode::Instant;
+                else bad(l, "use each, total or instant");
             } else {
                 bad(l, "unknown setting");
             }
+        } else if (l.section == "navigation") {
+            auto set_number = [&](int& out, int lo, int hi) {
+                int v = 0;
+                try {
+                    v = std::stoi(l.value);
+                } catch (...) {
+                    bad(l, "not a number");
+                    return;
+                }
+                out = std::clamp(v, lo, hi);
+                if (v != out) bad(l, std::format("kept between {} and {}", lo, hi));
+            };
+            auto set_flag = [&](bool& out) {
+                if (auto v = parse_bool(l.value)) out = *v;
+                else bad(l, "use true or false");
+            };
+            auto& n = c.nav;
+            if (key == "automoves") set_flag(n.auto_moves);
+            else if (key == "ledgeguard") set_flag(n.ledge_guard);
+            else if (key == "beacon") set_flag(n.beacon);
+            else if (key == "cuevolume") set_number(n.cue_volume, 0, 100);
+            else if (key == "directions") {
+                std::string v = l.value;
+                for (auto& ch : v) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (v == "camera") n.directions = DirectionWords::Camera;
+                else if (v == "compass") n.directions = DirectionWords::Compass;
+                else bad(l, "use camera or compass");
+            }
+            else bad(l, "unknown setting");
         } else if (l.section == "buttonnames") {
             auto b = parse_button(l.key);
             if (!b) bad(l, "unknown button");
@@ -308,6 +372,7 @@ Config parse_config(std::string_view text) {
                 continue;
             }
             const auto i = static_cast<size_t>(*cmd);
+            if (*cmd == Command::Settings && l.section == "controllercommands") settings_in_file = true;
             if (l.section == "controllercommands") {
                 if (normalise(l.value) == "none" || l.value.empty()) c.pad[i].reset();
                 else if (auto b = parse_button(l.value)) c.pad[i] = *b;
@@ -321,6 +386,11 @@ Config parse_config(std::string_view text) {
             bad(l, l.section.empty() ? "setting outside a section" : "unknown section");
         }
     }
+
+    // Files from before the settings menu had help on Options, where the menu now opens: help
+    // moves to its new chord, so the menu isn't left unbound.
+    const auto help = static_cast<size_t>(Command::Help);
+    if (!settings_in_file && c.pad[help] == Button::Options) c.pad[help] = default_config().pad[help];
 
     // A chord on the mod button itself can never be pressed; two commands on one input would
     // fight. Keep the first and unbind the rest.
@@ -346,10 +416,15 @@ Config parse_config(std::string_view text) {
     return c;
 }
 
-std::string default_config_text() {
-    const Config d = default_config();
+std::string default_config_text() { return config_text(default_config()); }
+
+std::string config_text(const Config& d) {
+    const char* damage = d.damage == DamageMode::Total ? "total" : d.damage == DamageMode::Instant ? "instant" : "each";
+    const auto flag = [](bool b) { return b ? "true" : "false"; };
     std::string s =
         "# Painted Access settings. Lines starting with # are comments.\n"
+        "# The in-game settings menu (hold Select, press Start; or F2) changes these and rewrites\n"
+        "# this file, so comments of your own are not kept.\n"
         "# Delete this file to get the defaults back; the mod writes a fresh one at the next start.\n"
         "\n"
         "[controller]\n"
@@ -357,26 +432,59 @@ std::string default_config_text() {
         "# Buttons: cross circle square triangle l1 r1 l2 r2 l3 r3 share options\n"
         "#          dpad_up dpad_down dpad_left dpad_right (Xbox names a b x y lb rb lt rt ls rs back start also work)\n"
         "#          right_stick_up right_stick_down right_stick_left right_stick_right (for commands only)\n"
-        "mod_button = share\n"
+        "mod_button = " + std::string(button_id(d.mod_button)) + "\n"
         "# How long, in milliseconds, the mod button must be held before it counts as held.\n"
-        "hold_ms = 150\n"
+        "hold_ms = " + std::to_string(d.hold_ms) + "\n"
         "# Say \"mod\" when the mod button has been held long enough.\n"
-        "announce_mod_layer = false\n"
+        "announce_mod_layer = " + flag(d.announce_mod_layer) + "\n"
         "# What the mod calls the buttons when it speaks them: playstation or xbox.\n"
-        "button_names = playstation\n"
+        "button_names = " + (d.names == ButtonNames::Xbox ? "xbox" : "playstation") + "\n"
+        "\n"
+        "[speech]\n"
+        "# Read conversation boxes (who speaks and their line) as they appear.\n"
+        "dialogue = " + flag(d.read_dialogue) + "\n"
+        "# Read subtitles: lines spoken without a conversation box, in battle and cutscenes.\n"
+        "subtitles = " + flag(d.read_subtitles) + "\n"
         "\n"
         "[combat]\n"
-        "# Damage from an attack with several hits: each (every hit, as the game shows them: 2, 2, 1)\n"
-        "# or total (5).\n"
-        "damage = each\n"
+        "# Damage numbers. each: when the target's health settles, every hit together, as the game\n"
+        "# showed them (2, 2, 1). total: the same, added up (5). instant: each number the moment it\n"
+        "# appears; review the target for its health.\n"
+        "damage = " + damage + "\n"
+        "\n"
+        "[navigation]\n"
+        "# Autowalk does the jumps, climbs and traversal points itself. false: it stops before each\n"
+        "# one and tells you what to press.\n"
+        "auto_moves = " + flag(d.nav.auto_moves) + "\n"
+        "# Ledge guard: a warning sound when you walk towards a drop, and the stick held back at the edge.\n"
+        "# Keep pushing for 2 seconds to drop anyway. Also toggled by its command.\n"
+        "ledge_guard = " + flag(d.nav.ledge_guard) + "\n"
+        "# While guiding: a tick from the direction of the next turn.\n"
+        "beacon = " + flag(d.nav.beacon) + "\n"
+        "# Sound cues, navigation and battle, 0 to 100 (0 = none). Put your own in a sounds folder next\n"
+        "# to the mod (16-bit PCM): edge.wav, jump.wav, action.wav, beacon.wav, arrived.wav, and for\n"
+        "# battle parry_only.wav, dodge_only.wav, gradient.wav, jump_counter.wav, qte_window.wav,\n"
+        "# aim_tone.wav, aim_on.wav.\n"
+        "cue_volume = " + std::to_string(d.nav.cue_volume) + "\n"
+        "# How guide and the scanner say where things are. camera: relative to where the camera looks\n"
+        "# (\"ahead left\"). compass: the level's compass points, as the game's compass shows them\n"
+        "# (\"northwest\"); the snap camera command turns the camera to one.\n"
+        "directions = " + std::string(d.nav.directions == DirectionWords::Compass ? "compass" : "camera") + "\n"
         "\n"
         "[button_names]\n"
         "# Your own name for any button, for example:\n"
-        "# cross = X button\n"
-        "\n"
+        "# cross = X button\n";
+    {
+        Config preset;
+        apply_preset(preset, d.names);
+        for (size_t i = 0; i < kButtonCount; ++i) {
+            if (d.button_names[i] != preset.button_names[i]) s += std::format("{} = {}\n", kButtonIds[i], d.button_names[i]);
+        }
+    }
+    s += "\n"
         "[controller_commands]\n"
         "# Hold the mod button and press one of these. none = unbound.\n"
-        "# A battle command (timeline, fighter review) may share a button with one used outside battle.\n";
+        "# A battle command (fighter review) may share a button with one used outside battle.\n";
     for (size_t i = 0; i < kCommandCount; ++i) {
         s += std::format("{} = {}\n", kCommands[i].id, d.pad[i] ? button_id(*d.pad[i]) : "none");
     }

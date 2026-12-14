@@ -1,0 +1,38 @@
+// Non-speech sound cues for navigation and battle. Navigation's are as in The Last of Us Part II's traversal audio cues: an
+// edge warning, a jump spot, a traversal point, a beacon towards the route, arrival.
+//
+// Each cue plays sounds\<cue id>.wav from the mod's folder when that file exists (16-bit PCM, mono
+// or stereo, any rate), and a generated placeholder tone otherwise, so real sounds can be dropped
+// in later without a code change. Output through XAudio2 (part of Windows). Callable from any
+// thread; play() never blocks.
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <string_view>
+
+namespace e33::audio {
+
+// Navigation: Edge .. Arrived. Battle: the enemy's attack must be parried / dodged / gradient
+// countered (the game shows an effect on the enemy), the jump counter window, the QTE window
+// opening (the game's ring reaching its target), and free aim's tone towards a target and its
+// on-target pulse.
+enum class Cue : uint8_t {
+    Edge, Jump, Action, Beacon, Arrived,
+    ParryOnly, DodgeOnly, Gradient, JumpCounter, QteWindow, AimTone, AimOn,
+    Count
+};
+inline constexpr size_t kCueCount = static_cast<size_t>(Cue::Count);
+std::string_view cue_id(Cue c);  // the WAV file's name, without .wav
+
+// Where the sounds folder is, and the volume (0..1). The audio device opens at the first cue, so a
+// player who never uses the cues never has it opened; if it can't open, play() does nothing.
+void init(const std::filesystem::path& dll_dir, double volume);
+void set_volume(double volume);  // 0..1, from the next cue on
+
+// pan -1 (left) .. 1 (right); pitch is a frequency ratio (0.5 = an octave down, 0.25 two octaves).
+void play(Cue c, float pan = 0, float pitch = 1);
+
+void shutdown();
+
+}  // namespace e33::audio

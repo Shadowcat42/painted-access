@@ -79,7 +79,16 @@ void* g_pe_target = nullptr;
 DWORD g_game_thread = 0;
 
 std::unordered_map<std::string, int> g_watch_names;
-std::unordered_map<void*, int> g_fn_events;  // UFunction* -> event id, or -1
+// UFunction* -> event id (or -1), with the function's name and owner when it was seen. The game
+// frees functions (classes unload with levels and menus) and a new one can be made at the same
+// address: in play, a water surface's ReceiveTick landed where a widget's BP_OnActivated had been,
+// and every frame of it counted as "a screen opened", stopping auto-walk at once (2026-12-10).
+struct FnEvent {
+    uint64_t name;
+    void* outer;
+    int id;
+};
+std::unordered_map<void*, FnEvent> g_fn_events;
 EventHandler g_event = nullptr;
 TickHandler g_tick = nullptr;
 unsigned g_tick_ms = 100;
@@ -132,14 +141,37 @@ uint8_t* item_for(int32_t index) {
 }
 
 // ---- Classes and properties (game thread only) ----
-std::unordered_map<void*, std::vector<std::string>> g_class_chains;
+// Caches keyed by a class's address also keep its name and owner: classes unload with levels and
+// menus, and a different class can be made at a freed one's address (see FnEvent).
+struct Ident {
+    uint64_t name = 0;
+    void* outer = nullptr;
+    bool operator==(const Ident&) const = default;
+};
+Ident ident_of(const void* o) { return {rd<uint64_t>(o, L::obj_name), rd<void*>(o, L::obj_outer)}; }
+
+template <class T>
+struct ByClass {
+    Ident id;
+    T value{};
+};
+// The entry for `key`, emptied first if another object now lives at that address.
+template <class T>
+T& by_class(std::unordered_map<void*, ByClass<T>>& m, void* key) {
+    const Ident id = ident_of(key);
+    auto [it, fresh] = m.try_emplace(key);
+    if (fresh || !(it->second.id == id)) it->second = ByClass<T>{id, T{}};
+    return it->second.value;
+}
+
+std::unordered_map<void*, ByClass<std::vector<std::string>>> g_class_chains;
 
 const std::vector<std::string>& class_chain(void* cls) {
-    auto [it, fresh] = g_class_chains.try_emplace(cls);
-    if (fresh) {
-        for (void* s = cls; s; s = rd<void*>(s, L::struct_super)) it->second.push_back(obj_name(s));
+    auto& chain = by_class(g_class_chains, cls);
+    if (chain.empty()) {
+        for (void* s = cls; s; s = rd<void*>(s, L::struct_super)) chain.push_back(obj_name(s));
     }
-    return it->second;
+    return chain;
 }
 
 struct Prop {
@@ -167,10 +199,10 @@ void for_each_field(void* strct, Fn&& fn) {
     }
 }
 
-std::unordered_map<void*, std::unordered_map<std::string, Prop>> g_props;
+std::unordered_map<void*, ByClass<std::unordered_map<std::string, Prop>>> g_props;
 
 const Prop* find_prop(void* strct, std::string_view name) {
-    auto& per_class = g_props[strct];
+    auto& per_class = by_class(g_props, strct);
     std::string key(name);
     if (auto it = per_class.find(key); it != per_class.end()) return it->second.field ? &it->second : nullptr;
     Prop found;
@@ -236,19 +268,24 @@ void fault(DWORD code, const char* where) {
 
 // ---- The ProcessEvent hook ----
 int classify(void* fn) {
-    if (auto it = g_fn_events.find(fn); it != g_fn_events.end()) return it->second;
+    const uint64_t name_id = rd<uint64_t>(fn, L::obj_name);
+    void* outer = rd<void*>(fn, L::obj_outer);
+    if (auto it = g_fn_events.find(fn); it != g_fn_events.end()) {
+        if (it->second.name == name_id && it->second.outer == outer) return it->second.id;
+        g_fn_events.erase(it);  // another function at a freed one's address
+    }
     const std::string& n = obj_name(fn);
     int id = -1;
     if (auto w = g_watch_names.find(n); w != g_watch_names.end()) id = w->second;
     // Discovery aid: log the first call of every game-made (Blueprint) function, and of engine
     // functions about focus or navigation, so a play session maps what passes through the hook.
-    void* owner = rd<void*>(fn, L::obj_outer);
+    void* owner = outer;
     const std::string& owner_name = owner ? obj_name(owner) : n;
     const bool game_made = owner_name.ends_with("_C");
     if (game_made || n.find("Focus") != std::string::npos || n.find("Navigat") != std::string::npos) {
         log::write("pe", std::format("first call {}.{}{}", owner_name, n, id >= 0 ? " (watched)" : ""));
     }
-    g_fn_events.emplace(fn, id);
+    g_fn_events.emplace(fn, FnEvent{name_id, outer, id});
     return id;
 }
 
@@ -341,9 +378,18 @@ void scan_objects(void* ctx) {
     }
 }
 
-bool setup_text_conv(void* fn) {
+// 1 ready, 0 not yet (try again later), -1 failed.
+int setup_text_conv(void* fn) {
     void* cls = rd<void*>(fn, L::obj_outer);
     g_conv.cdo = cls ? rd<void*>(cls, 0x110) : nullptr;  // UClass::ClassDefaultObject
+    // The function can exist a moment before its class's default object does (seen once: the
+    // mod then gave up on menus for the whole session). That's startup still running: retry.
+    if (!g_conv.cdo) {
+        static bool logged = false;
+        if (!logged) log::info("engine: KismetTextLibrary has no default object yet; waiting");
+        logged = true;
+        return 0;
+    }
     for_each_field(fn, [&](void* f) {
         const std::string& n = fname(rd<uint64_t>(f, L::ffield_name));
         if (n == "InText") g_conv.in_off = rd<int32_t>(f, L::fprop_offset);
@@ -354,11 +400,11 @@ bool setup_text_conv(void* fn) {
     if (!g_conv.cdo || g_conv.in_off < 0 || g_conv.ret_off < 0 || size < 0x20 || size > 0x100) {
         log::error("engine: Conv_TextToString has an unexpected shape (cdo {}, in {}, ret {}, size {})",
                    g_conv.cdo != nullptr, g_conv.in_off, g_conv.ret_off, size);
-        return false;
+        return -1;
     }
     g_conv.parms.assign(static_cast<size_t>(size), 0);
     g_conv.fn = fn;
-    return true;
+    return 1;
 }
 
 }  // namespace
@@ -459,10 +505,10 @@ std::vector<std::string> text_array_prop(Obj o, std::string_view prop) {
 }
 
 namespace {
-std::unordered_map<void*, std::unordered_map<std::string, void*>> g_functions;
+std::unordered_map<void*, ByClass<std::unordered_map<std::string, void*>>> g_functions;
 
 void* find_function(void* cls, std::string_view name) {
-    auto& per_class = g_functions[cls];
+    auto& per_class = by_class(g_functions, cls);
     std::string key(name);
     if (auto it = per_class.find(key); it != per_class.end()) return it->second;
     void* found = nullptr;
@@ -481,6 +527,7 @@ void* find_function(void* cls, std::string_view name) {
 constexpr uint64_t kCpfParm = 0x80;
 constexpr uint64_t kCpfOutParm = 0x100;
 constexpr uint64_t kCpfReturnParm = 0x400;
+constexpr uint64_t kCpfReferenceParm = 0x8000000;  // an input passed by reference (const FText&)
 constexpr size_t kPropFlags = 0x38;  // FProperty::PropertyFlags
 
 // True if the function takes any input (a parameter that isn't an output or the return value).
@@ -617,10 +664,46 @@ Obj obj_field(StructRef s, std::string_view field) {
     return p ? Obj{rd<void*>(static_cast<const char*>(s.data) + p->offset, 0)} : Obj{};
 }
 
+std::vector<Obj> obj_array_field(StructRef s, std::string_view field) {
+    std::vector<Obj> out;
+    const Prop* p = struct_member(s, field, "ArrayProperty");
+    if (!p) return out;
+    void* inner = rd<void*>(p->field, L::farray_inner);
+    if (!inner || describe(inner).type != "ObjectProperty") return out;
+    const auto arr = rd<TArray<void*>>(static_cast<const char*>(s.data) + p->offset, 0);
+    if (!arr.data || arr.num <= 0 || arr.num > 4096) return out;
+    for (int32_t i = 0; i < arr.num; ++i) out.push_back(Obj{arr.data[i]});
+    return out;
+}
+
 std::optional<std::string> name_field(StructRef s, std::string_view field) {
     const Prop* p = struct_member(s, field, "NameProperty");
     if (!p) return std::nullopt;
     return fname(rd<uint64_t>(static_cast<const char*>(s.data) + p->offset, 0));
+}
+
+std::optional<bool> bool_field(StructRef s, std::string_view field) {
+    const Prop* p = struct_member(s, field, "BoolProperty");
+    if (!p) return std::nullopt;
+    const auto* at = static_cast<const uint8_t*>(s.data) + p->offset;
+    return (at[rd<uint8_t>(p->field, L::fbool_byte_offset)] & rd<uint8_t>(p->field, L::fbool_field_mask)) != 0;
+}
+
+namespace {
+// A TWeakObjectPtr is the object's index and serial number in the object array.
+constexpr size_t kItemSerial = 0x10;  // FUObjectItem::SerialNumber
+Obj resolve_weak(const void* p) {
+    const auto index = rd<int32_t>(p, 0), serial = rd<int32_t>(p, 4);
+    if (index <= 0 && serial == 0) return {};
+    uint8_t* it = item_for(index);
+    if (!it || serial == 0 || rd<int32_t>(it, kItemSerial) != serial) return {};
+    return Obj{rd<void*>(it, 0)};
+}
+}  // namespace
+
+Obj weak_obj_field(StructRef s, std::string_view field) {
+    const Prop* p = struct_member(s, field, "WeakObjectProperty");
+    return p ? resolve_weak(static_cast<const char*>(s.data) + p->offset) : Obj{};
 }
 
 std::optional<std::string> prop_name_pointing_at(Obj owner, Obj target) {
@@ -661,9 +744,15 @@ bool is_class_object(void* o) {
 }
 }  // namespace
 
+// A class not loaded yet may load later, so a miss isn't final; but each miss walks the whole object
+// array (20-30 ms), so the same name is looked for again at most once a minute.
+std::unordered_map<std::string, ULONGLONG> g_class_misses;
+
 Obj find_class(std::string_view name) {
     std::string key(name);
     if (auto it = g_classes.find(key); it != g_classes.end()) return Obj{it->second};
+    const ULONGLONG now = GetTickCount64();
+    if (auto it = g_class_misses.find(key); it != g_class_misses.end() && now - it->second < 60000) return {};
     void* found = nullptr;
     const int32_t n = g_objects->num_elements;
     for (int32_t i = 0; i < n && !found; ++i) {
@@ -671,7 +760,12 @@ Obj find_class(std::string_view name) {
         void* o = it ? rd<void*>(it, 0) : nullptr;
         if (o && obj_name(o) == name && is_class_object(o)) found = o;
     }
-    if (found) g_classes.emplace(std::move(key), found);  // a class not loaded yet may load later
+    if (found) {
+        g_classes.emplace(std::move(key), found);
+        g_class_misses.erase(std::string(name));
+    } else {
+        g_class_misses[std::move(key)] = now;
+    }
     return Obj{found};
 }
 
@@ -709,9 +803,17 @@ bool supported_param(void* field) {
         return true;
     }
     if (p.type == "EnumProperty") return p.element_size <= 8;
+    // All zero is a valid empty array, the name None, and a valid value of these structs.
+    if (p.type == "ArrayProperty" || p.type == "NameProperty") return true;
+    // An all-zero FText isn't a valid input, but the function can assign an output to it: only as
+    // a pure output. Its text data is never released (a small leak per call; call it rarely).
+    if (p.type == "TextProperty") {
+        const auto flags = rd<uint64_t>(field, kPropFlags);
+        return (flags & kCpfOutParm) && !(flags & kCpfReferenceParm);
+    }
     if (p.type == "StructProperty") {
         const std::string n = struct_name_of(field);
-        return n == "Vector" || n == "Rotator";
+        return n == "Vector" || n == "Rotator" || n == "LinearColor" || n == "HitResult";
     }
     return false;
 }
@@ -773,8 +875,8 @@ Call& Call::obj_arg(std::string_view name, Obj v) {
 
 Call& Call::number_arg(std::string_view name, double v) {
     void* field = nullptr;
-    void* at = param(name, {"DoubleProperty", "FloatProperty", "IntProperty", "ByteProperty"}, &field);
-    if (!at) {
+    void* at = param(name, {"DoubleProperty", "FloatProperty", "IntProperty", "ByteProperty", "EnumProperty"}, &field);
+    if (!at || (describe(field).type == "EnumProperty" && describe(field).element_size != 1)) {
         bad_arg_ = true;
         return *this;
     }
@@ -812,6 +914,79 @@ Call& Call::vec_arg(std::string_view name, const Vec3& v) {
     return *this;
 }
 
+Call& Call::rot_arg(std::string_view name, double pitch, double yaw, double roll) {
+    void* field = nullptr;
+    void* at = param(name, {"StructProperty"}, &field);
+    if (!at || struct_name_of(field) != "Rotator") {
+        bad_arg_ = true;
+        return *this;
+    }
+    const double d[3] = {pitch, yaw, roll};  // FRotator's order
+    std::memcpy(at, d, sizeof d);
+    return *this;
+}
+
+Call& Call::name_arg(std::string_view name, Obj named) {
+    void* at = param(name, {"NameProperty"});
+    if (!at || !named) {
+        bad_arg_ = true;
+        return *this;
+    }
+    const auto key = rd<uint64_t>(named.p, L::obj_name);
+    std::memcpy(at, &key, sizeof key);
+    return *this;
+}
+
+Call& Call::name_arg(std::string_view name, StructRef s, std::string_view field) {
+    void* at = param(name, {"NameProperty"});
+    const Prop* p = struct_member(s, field, "NameProperty");
+    if (!at || !p) {
+        bad_arg_ = true;
+        return *this;
+    }
+    std::memcpy(at, static_cast<const char*>(s.data) + p->offset, sizeof(uint64_t));
+    return *this;
+}
+
+Call& Call::array_arg(std::string_view name, const ArrayBuffer& b) {
+    void* at = param(name, {"ArrayProperty"});
+    if (!at) {
+        bad_arg_ = true;
+        return *this;
+    }
+    TArray<uint8_t> arr{static_cast<uint8_t*>(b.data), b.num, b.max};
+    std::memcpy(at, &arr, sizeof arr);
+    return *this;
+}
+
+StructRef Call::struct_out(std::string_view name) const {
+    void* field = nullptr;
+    const void* at = param(name, {"StructProperty"}, &field);
+    if (!at) return {};
+    return {at, rd<void*>(field, kStructPropStructOff)};
+}
+
+ArrayBuffer Call::array(std::string_view name) const {
+    const void* at = param(name, {"ArrayProperty"});
+    if (!at) return {};
+    const auto arr = rd<TArray<uint8_t>>(at, 0);
+    return {arr.data, arr.num, arr.max};
+}
+
+std::vector<Obj> Call::obj_array(std::string_view name) const {
+    std::vector<Obj> out;
+    void* field = nullptr;
+    const void* at = param(name, {"ArrayProperty"}, &field);
+    if (!at) return out;
+    void* inner = rd<void*>(field, L::farray_inner);
+    if (!inner || describe(inner).type != "ObjectProperty") return out;
+    const auto arr = rd<TArray<void*>>(at, 0);
+    if (!arr.data || arr.num <= 0 || arr.num > 100000) return out;
+    out.reserve(static_cast<size_t>(arr.num));
+    for (int32_t i = 0; i < arr.num; ++i) out.push_back(Obj{arr.data[i]});
+    return out;
+}
+
 bool Call::invoke() {
     if (!fn_ || bad_arg_ || !target_) return false;
     g_real_pe(target_.p, fn_, parms_.data());
@@ -834,6 +1009,12 @@ std::optional<double> Call::number(std::string_view name) const {
     return static_cast<double>(rd<uint8_t>(at, 0));
 }
 
+std::optional<std::string> Call::text(std::string_view name) const {
+    const void* at = param(name, {"TextProperty"});
+    if (!at || !rd<void*>(at, 0)) return std::nullopt;  // never assigned: no text data
+    return text_to_string(at);
+}
+
 std::optional<bool> Call::boolean(std::string_view name) const {
     void* field = nullptr;
     const auto* at = static_cast<const uint8_t*>(param(name, {"BoolProperty"}, &field));
@@ -846,6 +1027,121 @@ std::optional<Vec3> Call::vec(std::string_view name) const {
     const void* at = param(name, {"StructProperty"}, &field);
     if (!at || struct_name_of(field) != "Vector") return std::nullopt;
     return Vec3{rd<double>(at, 0), rd<double>(at, 8), rd<double>(at, 16)};
+}
+
+// ---- The local player ----
+
+Obj player_controller() {
+    Obj gi = obj_prop(world(), "OwningGameInstance");
+    const auto locals = obj_array_prop(gi, "LocalPlayers");
+    return locals.empty() ? Obj{} : obj_prop(locals[0], "PlayerController");
+}
+
+Obj player_pawn() {
+    Obj pc = player_controller();
+    Obj pawn = obj_prop(pc, "AcknowledgedPawn");
+    return pawn ? pawn : obj_prop(pc, "Pawn");
+}
+
+// ---- Collision queries ----
+
+namespace {
+std::optional<Hit> read_hit(const Call& c) {
+    const auto ret = c.boolean();
+    const StructRef h = c.struct_out("OutHit");
+    if (!ret || !h) return std::nullopt;
+    Hit hit;
+    hit.blocking = bool_field(h, "bBlockingHit").value_or(*ret);
+    hit.start_penetrating = bool_field(h, "bStartPenetrating").value_or(false);
+    hit.location = vector_field(struct_field(h, "Location")).value_or(Vec3{});
+    hit.impact = vector_field(struct_field(h, "ImpactPoint")).value_or(Vec3{});
+    hit.normal = vector_field(struct_field(h, "ImpactNormal")).value_or(Vec3{});
+    if (Obj comp = weak_obj_field(h, "Component")) hit.actor = outer(comp);
+    return hit;
+}
+}  // namespace
+
+Tracer::Tracer(Obj pawn) : pawn_(pawn) {
+    line_ = Call::on_class("KismetSystemLibrary", "LineTraceSingleByProfile");
+    capsule_ = Call::on_class("KismetSystemLibrary", "CapsuleTraceSingleByProfile");
+    channel_line_ = Call::on_class("KismetSystemLibrary", "LineTraceSingle");
+    pawn_class_ = find_class("Pawn");
+    body_ = struct_prop(obj_prop(pawn, "CapsuleComponent"), "BodyInstance");
+    if (body_) {
+        if (auto n = name_field(body_, "CollisionProfileName"); n && *n != "None" && *n != "Custom" && *n != "NoCollision") {
+            use_body_ = true;
+            profile_ = *n;
+        }
+    }
+    if (!use_body_) profile_ = "Pawn";
+    ok_ = pawn && line_ && capsule_ && (use_body_ || pawn_class_);
+}
+
+// The engine reads the array in place during the call (a const reference parameter) and never
+// frees it, so a vector the tracer owns serves as the TArray's buffer.
+void Tracer::ignore(const std::vector<Obj>& actors) {
+    ignored_.clear();
+    for (Obj a : actors) {
+        if (a) ignored_.push_back(a.p);
+    }
+}
+
+std::optional<Hit> Tracer::line(const Vec3& a, const Vec3& b) {
+    if (!ok_) return std::nullopt;
+    line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b).bool_arg("bIgnoreSelf", true)
+        .array_arg("ActorsToIgnore", ignored_buf());
+    if (use_body_) line_.name_arg("ProfileName", body_, "CollisionProfileName");
+    else line_.name_arg("ProfileName", pawn_class_);
+    if (!line_.invoke()) return std::nullopt;
+    return read_hit(line_);
+}
+
+// ETraceTypeQuery numbers the trace channels in order: Visibility, Camera, then the game's own trace
+// channels (DefaultEngine.ini: FluidTrace, LandScape, WorldInteractive, MouseTargeting, IKTrace,
+// Climbable, ...). So Climbable is TraceTypeQuery8, value 7. Derived from the engine's mapping
+// rule, not yet confirmed in play: the level probe logs what it hits.
+constexpr int kTraceClimbable = 7;
+
+std::optional<Hit> Tracer::climbable(const Vec3& a, const Vec3& b) {
+    if (!ok_ || !channel_line_) return std::nullopt;
+    channel_line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b)
+        .number_arg("TraceChannel", kTraceClimbable).bool_arg("bIgnoreSelf", true).array_arg("ActorsToIgnore", ignored_buf());
+    if (!channel_line_.invoke()) return std::nullopt;
+    return read_hit(channel_line_);
+}
+
+std::optional<Hit> Tracer::capsule(const Vec3& a, const Vec3& b, double radius, double half_height) {
+    if (!ok_) return std::nullopt;
+    capsule_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b)
+        .number_arg("Radius", radius).number_arg("HalfHeight", half_height).bool_arg("bIgnoreSelf", true)
+        .array_arg("ActorsToIgnore", ignored_buf());
+    if (use_body_) capsule_.name_arg("ProfileName", body_, "CollisionProfileName");
+    else capsule_.name_arg("ProfileName", pawn_class_);
+    if (!capsule_.invoke()) return std::nullopt;
+    return read_hit(capsule_);
+}
+
+namespace {
+// One kept buffer per query function, handed back each call (see ArrayBuffer).
+ArrayBuffer g_actor_buffer, g_interface_buffer;
+
+std::vector<Obj> actor_query(Obj ctx, std::string_view fn, std::string_view class_param, std::string_view cls_name, ArrayBuffer& buf) {
+    Obj cls = find_class(cls_name);
+    if (!ctx || !cls) return {};
+    Call c = Call::on_class("GameplayStatics", fn);
+    c.obj_arg("WorldContextObject", ctx).obj_arg(class_param, cls).array_arg("OutActors", buf);
+    if (!c.invoke()) return {};
+    buf = c.array("OutActors");
+    return c.obj_array("OutActors");
+}
+}  // namespace
+
+std::vector<Obj> actors_of_class(Obj ctx, std::string_view cls) {
+    return actor_query(ctx, "GetAllActorsOfClass", "ActorClass", cls, g_actor_buffer);
+}
+
+std::vector<Obj> actors_with_interface(Obj ctx, std::string_view iface) {
+    return actor_query(ctx, "GetAllActorsWithInterface", "Interface", iface, g_interface_buffer);
 }
 
 void watch_function(std::string_view function_name, int event_id) { g_watch_names[std::string(function_name)] = event_id; }
@@ -881,8 +1177,10 @@ InstallResult install(const Addresses& a, uint32_t game_thread) {
         return InstallResult::NotReady;
     }
     if (!scan.conv_fn) return InstallResult::NotReady;
+    const int conv = setup_text_conv(scan.conv_fn);
+    if (conv == 0) return InstallResult::NotReady;
     log::info("engine: found Conv_TextToString after scanning {} objects in {} ms", scan.objects, GetTickCount64() - t0);
-    if (!setup_text_conv(scan.conv_fn)) return InstallResult::Failed;
+    if (conv < 0) return InstallResult::Failed;
 
     // The input layer may have initialised MinHook first.
     if (const MH_STATUS st = MH_Initialize(); st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) {

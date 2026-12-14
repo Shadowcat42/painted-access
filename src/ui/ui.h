@@ -8,11 +8,14 @@
 // ProcessEvent (Blueprint-to-Blueprint calls).
 #pragma once
 
+#include <filesystem>
+
 #include "core/config.h"
 
 namespace e33::ui {
 
 // Registers the watched functions and handlers with the engine. Call before engine::install().
-void register_with_engine(const core::Config& config);
+// ini_path: where the settings menu saves (paintedaccess.ini).
+void register_with_engine(const core::Config& config, const std::filesystem::path& ini_path);
 
 }  // namespace e33::ui

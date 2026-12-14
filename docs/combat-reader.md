@@ -19,7 +19,7 @@ Marks: **[seen]** confirmed; **[to check]** exists, contents not yet seen in a l
 | Shield gained or lost | CurrentShieldPoints **[to check]** | WBP_CharacterShieldCounter on the portrait **[seen in SDK]** |
 | Status gained, changed, gone | buff name, stacks, turns **[to check]** | portrait StatusEffectsBox / BattleBuffBox **[seen in SDK]**; whether stacks and turns are displayed **[unknown]** |
 | Enemy break bar full / stunned | StunBreakBarCurrent/Max, IsStun **[to check]** | WBP_BreakBar exists **[seen in SDK]**; when it is shown **[unknown]** |
-| Enemy attack can't be dodged / blocked, must be jumped, gradient | IsCurrentAttack… flags **[to check]** | **[unknown]**. Leave out unless the game shows a cue. If its only cue is a sound, it's already accessible |
+| Enemy attack can't be dodged / blocked, gradient | IsCurrentAttack… flags on the stats component **[seen in Blueprints]** | an effect on the enemy (FX_Parry, FX_Dodge; gradient: explosion and screen effect) **[seen in Blueprints]**. Jumpable: no cue found. See "Timing, defense and free aim" |
 | Deaths, battle won or lost | partly done | yes |
 
 ## 2. Review lists (on demand)
@@ -71,6 +71,12 @@ The lists are rebuilt from live data on every press, so they are never stale.
 An `[combat]` ini section with on/off for each event type in section 1, plus a terse/verbose choice
 for numbers ("150 of 150 HP" vs "150").
 
+Built: `damage = each | total | instant`. each and total wait until a fighter's HP has been steady
+for 1.5 s, then say the hits (each number, or their sum). instant says each number
+within a tick (100 ms) of the HP drop, as the popup appears, and nothing more after.
+No mode repeats the health: the player reviews the fighter for it (user, 2026-12-10). Heals are said
+as "plus N" once HP settles; defeats as before. Planned for the mod's own in-game settings menu (user, 2026-12-10).
+
 ## Open questions for the player
 
 - Which events should be on by default?
@@ -91,9 +97,25 @@ for numbers ("150 of 150 HP" vs "150").
   `CriticalHit`, `Gustave_Charges`, `Break`) aren't resolved yet, and separate text pieces run
   together ("Charges 1 hit").
 
+## Victory screen (2026-12-10)
+
+`ui/results.cpp`. On opening (once the XP counter settles), the headline only: header, "1 XP",
+the no-damage bonus when shown, Chroma, and "Name Level Up" for anyone whose level-up text shows.
+While the panel is up the battle review commands review it instead: fighter left/right moves
+between sections (the headline under the screen's header, Party, the loot heading, Kills, Battle
+stats; empty ones are left out), detail up/down through a section's lines. The screen reader
+calls `summary` every tick, so only a new panel resets the review (it reset on every tick at
+first, and every press went back to Party: 2026-12-10). Kills is one number:
+the screen shows portraits with no names. Stats are read "Highest Damage 413" (no colons).
+Not checked in game yet: whether `LevelUpText` is reachable as a property of the XP bar, and
+what a party line sounds like (name, level widget, XP bar text, pictos).
+
 ## Prototype status (2026-12-08)
 
 Built: Share + right stick review (fighters left/right, details up/down; keyboard `[` `]`, Page Up/Down).
+The timeline is a buffer (the battle manager stands for it): first in the list, after the chosen
+skill's tooltip while targeting; "Timeline, <now>", then a line per coming turn. It replaced the
+timeline command (2026-12-10).
 Lines: name + HP; AP (party); shield if above 0; mechanic widget text through `gauge_words`
 (confirmed only for Gustave's Overcharge); one line per active buff by name, or "No status effects".
 Not yet: details command (status descriptions), break bar (64-bit fields), enemy HP parity check,
@@ -129,3 +151,57 @@ whether every active buff (passives from pictos?) is actually shown on the HUD.
 The buffer list is rebuilt on every press from what's on screen. While a skill, item or gradient
 wheel is open, its active column's cards come first (heading, then the card's description text a
 sentence per line), then the fighters. Opening, closing or switching column resets the position.
+
+## Timing, defense and free aim (2026-12-09, from the game's Blueprints)
+
+Read with tools/assetdump and kismet.py: BP_jRPG_Character_Battle_Base, AC_jRPG_CharacterBattleStats,
+AC_jRPG_BattleManager, WBP_HUD_QTE, BP_QTEManager, WBP_JRPG_Missed/Countered, BP_FreeAim,
+WBP_HUD_AimTarget, ST_UI_BattleMenu.
+
+**Parry and dodge window: nothing on screen.** Pressing parry or dodge starts the window
+(`StartDefensiveMove` sets DefensiveMoveImmunityStartTime/EndTime); a hit landing inside it is
+parried or dodged (`TryParryHitFromCharacter`, `TryDodgeHitFromCharacter`). The enemy-turn HUD
+(WBP_BattleInput_EnemyTurn) shows only the four defense buttons and a locked state after a press.
+Timing tells are in the enemy's animation, effects and sound. So the mod gives no timing cue.
+
+**Attack kind: shown as effects on the enemy.** `StartUndodgeableAttack` spawns FX_Parry (parry
+only), `StartUnblockableAttack` FX_Dodge (dodge only), `StartGradientAttack` an explosion plus a
+screen post-process (it also sets undodgeable). Jumpable is a flag set at the hit, with no cue.
+After a successful jump, the HUD's WBP_Battle_JumpCounterHint shows the button (with slow motion)
+while CanDoJumpCounterAttack is set. Mod: a sound on each flag's rising edge. **[to check in game:
+whether the flags rise early enough to react; whether the effects have sounds of their own]**
+
+**Defense results: popups.** WBP_JRPG_Countered "Parried" (no grades). WBP_JRPG_Missed "Dodge", or
+"Perfect" when IsPerfectDodge: the hit landed within the parry window's length of the dodge press.
+The same "Dodge" popup shows over an enemy that dodged by stats (your attack missed). Mod: speaks
+the popup's text, with the enemy's name first when it's over an enemy. ST_BATTLE_FEEDBACK_JUMP
+("Jump") exists; where it shows is not traced.
+
+**QTEs (WBP_HUD_QTE).** `StartQTE` plays a start sound and an appear animation lasting PreDuration,
+so the ring closes on its target when the window opens; then a progress bar runs for
+ValidityDuration. Results have their own sounds (UI_Battle_QTE_Miss / _Success_Regular /
+_Success_Perfect) and "Perfect!". The Accessibility option Automatic QTE shows "Auto". Mod: a tick
+on OnAppearAnimationFinished, skipped when ShouldDoAutoQTE. **[to check in game: that the tick
+lands at the window's start under the QTE slow motion]**
+
+**Free aim.**
+- Battle: the manager's UpdateFreeAimHover sets CurrentHoveredCharacterFreeAim from a camera trace;
+  hovering tints the crosshair (WBP_CrossHair.SetCrossHairTintInteract) and enlarges the enemy's
+  health bar. Per enemy, not per body part. Shooting is on while the hero's
+  BP_FreeAimShooterBattleComponent.IsAiming; shots cost AP (shown on the AP counter).
+- World: BP_FreeAim (BP_FreeAimControlComponent on the world character), IsInFreeAimMode; the
+  crosshair tints whenever FreeAimTargetData.HitActor is set. Shootable things implement
+  BPI_FreeAimTarget_World.
+- Weak points (BP_FreeAimTargetPart: Body, Head, Legs, Custom, with DamageMultiplier) are invisible
+  collision shapes, drawn only in debug. A hit on one shows only in the damage number.
+- Mod: speech on start; a steady tick plus the enemy's name while on target; otherwise a tone from
+  the nearest live enemy (or the fighter picked in the review lists), panned by its horizontal angle
+  from the camera's centre, pitched by its vertical angle, pulsing faster as it gets closer. It
+  aims at the enemy's DamagePosition (where damage numbers appear), not at weak points.
+
+**Tabled (user, 2026-12-09): aiming at parts.** A sighted player can't see weak points, but can see
+each Nevron's anatomy ("maybe the wings?") and things like the Lampmaster's lamps
+(BP_FreeAimLampmaster_External; other enemies have separate free-aim targets too, e.g. the
+Benisseur's bubble and Scavenger's floating head). Later, the picker should step through an
+enemy's visible parts, named by what they look like, without giving away damage multipliers.
+Needs per-enemy handling: each enemy's BP_FreeAimTargetPart list and external target actors.

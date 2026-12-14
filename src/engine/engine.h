@@ -72,7 +72,12 @@ StructRef struct_prop(Obj o, std::string_view prop);
 std::optional<double> number_field(StructRef s, std::string_view field);  // double or float
 StructRef struct_field(StructRef s, std::string_view field);
 Obj obj_field(StructRef s, std::string_view field);
+std::vector<Obj> obj_array_field(StructRef s, std::string_view field);  // a TArray of objects
 std::optional<std::string> name_field(StructRef s, std::string_view field);
+
+std::optional<bool> bool_field(StructRef s, std::string_view field);
+// A TWeakObjectPtr field, resolved: null if unset or the object is gone.
+Obj weak_obj_field(StructRef s, std::string_view field);
 
 // Name of the first object property on `owner` that points at `target`, if any.
 std::optional<std::string> prop_name_pointing_at(Obj owner, Obj target);
@@ -105,10 +110,19 @@ std::vector<std::pair<std::string, std::string>> text_props(Obj o);  // every FT
 // hundred thousand entries): call on demand, not every tick.
 void for_each_object(bool (*fn)(Obj o, void* ctx), void* ctx);
 
-// Calls a UFunction with arguments. Supported parameter types are plain values that need no
-// construction: numbers, bools, bytes and enums, object and class pointers, and FVector/FRotator
-// structs; a function with any other parameter makes the Call invalid (false). Arguments not set
-// stay zero (null). Static (library) functions are called through on_class.
+// A TArray an engine function fills in. Handing the same buffer back on the next call lets the engine
+// reuse its allocation (it resets the array before filling it) instead of leaking a new one each time.
+struct ArrayBuffer {
+    void* data = nullptr;
+    int32_t num = 0;
+    int32_t max = 0;
+};
+
+// Calls a UFunction with arguments. Supported parameter types are values that are valid when all
+// zero: numbers, bools, bytes and enums, object and class pointers, FNames (None), TArrays (empty),
+// FText outputs, and the structs FVector, FRotator, FLinearColor and FHitResult; a function with any other parameter
+// makes the Call invalid (false). Arguments not set stay zero (null). Static (library) functions are
+// called through on_class. A Call can be invoked again with new arguments.
 class Call {
 public:
     Call(Obj target, std::string_view function_name);
@@ -120,14 +134,23 @@ public:
     Call& number_arg(std::string_view name, double v);
     Call& bool_arg(std::string_view name, bool v);
     Call& vec_arg(std::string_view name, const Vec3& v);
+    Call& rot_arg(std::string_view name, double pitch, double yaw, double roll);  // an FRotator, degrees
+    Call& name_arg(std::string_view name, Obj named);  // an FName: the name of an existing object (a class "Pawn" gives "Pawn")
+    Call& name_arg(std::string_view name, StructRef s, std::string_view field);  // an FName copied from a struct field
+    Call& array_arg(std::string_view name, const ArrayBuffer& b);
     bool invoke();  // false if the call is invalid or an argument name was wrong
 
     Obj obj(std::string_view name = "ReturnValue") const;
     std::optional<double> number(std::string_view name = "ReturnValue") const;
     std::optional<bool> boolean(std::string_view name = "ReturnValue") const;
+    std::optional<std::string> text(std::string_view name) const;  // an FText output
     std::optional<Vec3> vec(std::string_view name = "ReturnValue") const;
+    StructRef struct_out(std::string_view name) const;     // valid while this Call lives
+    std::vector<Obj> obj_array(std::string_view name) const;
+    ArrayBuffer array(std::string_view name) const;
 
 private:
+    friend class Tracer;
     Call() = default;
     void prepare();
     void* param(std::string_view name, std::initializer_list<std::string_view> types, void** field = nullptr) const;
@@ -136,6 +159,59 @@ private:
     std::vector<uint8_t> parms_;
     bool bad_arg_ = false;
 };
+
+// ---- The local player ----
+Obj player_controller();  // GWorld -> OwningGameInstance -> LocalPlayers[0] -> PlayerController
+Obj player_pawn();        // its acknowledged (else possessed) pawn
+
+// ---- Collision queries (game thread) ----
+
+struct Hit {
+    bool blocking = false;
+    bool start_penetrating = false;  // the shape began inside something
+    Vec3 location;                   // for shapes: the shape's centre at the hit
+    Vec3 impact;                     // the contact point
+    Vec3 normal;                     // the surface's normal at the contact
+    Obj actor;                       // what was hit (its component's owner)
+};
+
+// Traces that see the world the way the player's capsule collides with it: by the capsule's own
+// collision profile (falling back to the "Pawn" profile), so walls block them and triggers don't.
+// The pawn itself is ignored. One per tick: holds the prepared calls.
+class Tracer {
+public:
+    explicit Tracer(Obj pawn);
+    explicit operator bool() const { return ok_; }
+    std::optional<Hit> line(const Vec3& a, const Vec3& b);
+    // A capsule swept from a to b (centres). a == b tests whether it fits there (start_penetrating).
+    std::optional<Hit> capsule(const Vec3& a, const Vec3& b, double radius, double half_height);
+    // A line on the game's "Climbable" trace channel (ECC_GameTraceChannel6, which its mantle check
+    // uses as WalkableSurfaceDetectionChannel): it hits only what may be mantled onto.
+    std::optional<Hit> climbable(const Vec3& a, const Vec3& b);
+    const std::string& profile() const { return profile_; }
+    // Actors every later query looks through (ActorsToIgnore), besides the pawn: the characters, so
+    // the remembered map holds only what doesn't walk off. Pass only actors valid this tick.
+    void ignore(const std::vector<Obj>& actors);
+
+private:
+    std::vector<void*> ignored_;
+    ArrayBuffer ignored_buf() const {
+        return {const_cast<void**>(ignored_.data()), static_cast<int32_t>(ignored_.size()), static_cast<int32_t>(ignored_.size())};
+    }
+    Obj pawn_;
+    StructRef body_;  // the capsule's BodyInstance, whose CollisionProfileName we pass
+    Obj pawn_class_;  // fallback profile name source
+    bool use_body_ = false;
+    bool ok_ = false;
+    std::string profile_;
+    Call line_, capsule_, channel_line_;
+};
+
+// Every actor of a class (exact class or subclasses) in the world, through the engine's actor
+// iterator, which walks only the level's actors, not the whole object array.
+std::vector<Obj> actors_of_class(Obj world_context, std::string_view class_name);
+// Every actor implementing a Blueprint interface (e.g. "BPI_CustomMoveZone_Ladder_C").
+std::vector<Obj> actors_with_interface(Obj world_context, std::string_view interface_class);
 
 // Hooks. Register watches and handlers before install().
 using EventHandler = void (*)(Obj self, int event_id);

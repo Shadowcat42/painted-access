@@ -1,5 +1,6 @@
 #include "core/nav_math.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <numbers>
@@ -32,22 +33,66 @@ double relative_bearing(double dx, double dy, double camera_yaw_deg) {
 int direction_sector(double relative_deg) { return sector8(relative_deg); }
 int compass_sector(double yaw_deg) { return sector8(yaw_deg); }
 
-int DirectionGate::update(uint64_t now_ms, double relative_deg) {
+int DirectionGate::update(uint64_t /*now_ms*/, double relative_deg) {
     const int candidate = sector8(relative_deg);
-    if (candidate == spoken_ && now_ms - spoken_at_ < kRepeatMs) return -1;
+    if (candidate == spoken_) return -1;
+    // Change only once clearly into the next slice: a bearing wobbling on an edge flipped "ahead" and
+    // "ahead right" every half second.
+    if (spoken_ >= 0 && std::fabs(wrap180(relative_deg - spoken_ * 45.0)) < 22.5 + kEdgeMarginDeg) return -1;
     spoken_ = candidate;
-    spoken_at_ = now_ms;
     return candidate;
 }
 
-std::string describe_offset(double dx, double dy, double dz, double camera_yaw_deg) {
+int snap_point(double yaw_from_north_deg, int step) {
+    const double r = wrap180(yaw_from_north_deg) / 45.0;
+    constexpr double kOn = 2.0 / 45.0;
+    if (step < 0) return static_cast<int>(std::floor(r - kOn));
+    if (step > 0) return static_cast<int>(std::ceil(r + kOn));
+    return static_cast<int>(std::lround(r));
+}
+
+bool CameraTurnWatch::update(uint64_t now_ms, double yaw_deg, uint64_t look_age_ms) {
+    if (!have_) {
+        have_ = true;
+        base_ = last_ = yaw_deg;
+        moving_ = player_ = false;
+        return false;
+    }
+    if (std::fabs(wrap180(yaw_deg - last_)) > 0.5) {
+        changed_ = now_ms;
+        moving_ = true;
+    }
+    if (moving_ && look_age_ms < kPlayerWindowMs) player_ = true;
+    last_ = yaw_deg;
+    if (!moving_ || now_ms - changed_ < kSettleMs) return false;
+    const bool report = !player_ && std::fabs(wrap180(yaw_deg - base_)) >= kMinTurnDeg;
+    base_ = yaw_deg;
+    moving_ = player_ = false;
+    return report;
+}
+
+int DistanceCountdown::update(double remaining_m) {
+    const int step = static_cast<int>(std::floor(std::max(0.0, remaining_m) / kStepM));
+    const int below = (step + 1) * kStepM;  // the multiple of 10 just above: "under 40"
+    const int above = step * kStepM;        // the one just below: "past 50"
+    if (said_ < 0) {
+        said_ = below;
+        return -1;
+    }
+    if (below < said_) return said_ = below;
+    if (above >= said_ + kStepM) return said_ = above;
+    return -1;
+}
+
+std::string describe_offset(double dx, double dy, double dz, double camera_yaw_deg, std::optional<double> compass_north) {
     const double flat_m = std::hypot(dx, dy) / 100.0;
     MessageBuilder mb;
     if (flat_m < 1.0) {
         mb.add(strings::here);
     } else {
         mb.add(strings::metres(static_cast<int>(std::lround(flat_m))));
-        mb.add(strings::directions[static_cast<size_t>(direction_sector(relative_bearing(dx, dy, camera_yaw_deg)))]);
+        if (compass_north) mb.add(strings::compass_points[static_cast<size_t>(compass_sector(relative_bearing(dx, dy, *compass_north)))]);
+        else mb.add(strings::directions[static_cast<size_t>(direction_sector(relative_bearing(dx, dy, camera_yaw_deg)))]);
     }
     if (dz > 300.0) mb.add(strings::above);
     if (dz < -300.0) mb.add(strings::below);
@@ -79,7 +124,7 @@ std::string readable_name(std::string_view raw) {
     auto noise = [](std::string t) {
         for (char& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return t == "bp" || t == "jrpg" || t == "npc" || t == "npcs" || t == "sm" || t == "sk" || t == "gpe" ||
-               t == "abp" || t == "dialog" || t == "dialogue" || t == "empty" || t == "character" || t == "camp" || t == "pawn";
+               t == "abp" || t == "jrpgnpcdialog" || t == "dialog" || t == "dialogue" || t == "empty" || t == "character" || t == "camp" || t == "pawn";
     };
     std::vector<std::string> kept;
     for (auto& t : tokens) {

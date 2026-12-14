@@ -19,10 +19,11 @@
 | Folder | May touch | Purpose |
 |---|---|---|
 | `src/loader/` | everything | DLL entry, `version.dll` forwarding, version gate, startup order |
-| `src/ui/` | engine, input, core, speech | readers: `ui.cpp` dispatch and mod commands, `widgets` helpers, `focus` (menus, dialogs), `screens` (text that appears by itself), `battle`, `nav` (world scanner, guided walking, auto-walk) |
+| `src/ui/` | engine, input, core, speech | readers: `ui.cpp` dispatch and mod commands, `widgets` helpers, `focus` (menus, dialogs), `screens` (text that appears by itself), `battle`, `nav` (world scanner, nav commands), `nav_route` (the mod's own map and routes, guided walking, auto-walk with traversal moves, ledge guard; see docs/navigation.md) |
 | `src/input/` | Win32, MinHook, core, speech | the mod's own input: XInputGetState hook (mod button and chords, hidden from the game), keyboard polling; commands queued for the game thread |
 | `src/engine/` | Win32, MinHook | **the only code that knows Unreal's memory layout** |
-| `src/speech/` | Win32, Prism | `speech::speak(utf8, interrupt)` |
+| `src/audio/` | Win32, XAudio2 | navigation cue sounds: placeholder tones or `sounds/<cue>.wav`, pan and pitch |
+| `src/speech/` | Win32, Prism | `speech::speak(utf8, urgent)` |
 | `src/core/` | the standard library only | pure logic, unit-tested in `tests/` |
 | `src/log.*` | the standard library only | the log file; usable from every layer |
 
@@ -34,8 +35,10 @@ the game belongs there and gets a doctest.
 - **Parity with sighted players.** Speak only what the game shows on screen (or plays as sound).
   Hidden engine data stays hidden: internal flags, invisible actors and trigger zones, numbers the
   HUD doesn't display. Directions to things a sighted player can see are fine; they stand in for eyesight.
-  Kept exception until the nav overhaul: the scanner lists trigger zones and hidden actors, because
+  Kept exception for now (the user's call): the scanner lists trigger zones and hidden actors, because
   some triggers start dialogue a sighted player walks through naturally and a guided player could miss.
+  The objective command is the intended replacement: like TLOU Part II's navigation assistance, it
+  points only at the nearest live story point, standing in for what level design shows a sighted player.
 - Game text is spoken verbatim, apart from removing rich-text markup.
 - All wording the mod writes itself lives in `src/core/strings.h`. Never inline an English
   string anywhere else.
@@ -43,6 +46,11 @@ the game belongs there and gets a doctest.
   Everything else queues.
 - Every spoken line is logged: `[speak]` for queued lines, `[speak!]` for interrupting ones.
 - Never say the same line twice for a single focus move (see `core/announce_gate`).
+- **Say only what's new and useful.** No filler or role words the content already makes clear
+  (a dialog's question and its Confirm/Cancel prompts need no "dialog"), and no re-reading what
+  was just said (focus returning to the item that was focused when a dialog opened is silent).
+  Before adding a word, label or re-announcement, ask whether the player learns anything from it;
+  if unsure, leave it out. The user can ask for more.
 
 ## Engine rules
 
@@ -99,20 +107,54 @@ the game belongs there and gets a doctest.
   before writing custom readers for every screen.
 - **The navmesh only covers patches of the player's walkable area** (it's built for AI). In
   Lumière's opening it gave 0-point or 4 m stub routes toward a target 70 m away, and following
-  the stub stranded the player where pointing straight had worked. The guide follows a route only
-  when it ends within 3 m of the target. Real routing for the player will need something else
-  (traces against collision, or the game's own traversal points).
+  the stub stranded the player where pointing straight had worked. So the mod no longer uses it: routes come from its own
+  map, built from collision traces and the game's traversal points (docs/navigation.md).
 - **A battle manager can outlive its battle.** After the Sophie duel, the old
   AC_jRPG_BattleManager_C object still resolved, with an empty enemy list, and the mime fight
   that followed was never read: the mod only searched when it had no manager. It now searches on
   every battle HUD activation and takes the manager that has enemies.
+- **Never key a cache by an object's address alone.** Functions and classes are freed when levels
+  and menus unload, and a new one can be made at the same address. A water surface's ReceiveTick
+  took a widget's BP_OnActivated address and every frame counted as "a screen opened", stopping
+  auto-walk at once (2026-12-10). Keep the name and owner with the entry and check them on each
+  hit (`FnEvent`, `by_class` in engine.cpp), or key by name.
 - **Never walk the object array in play.** find_object(s)_of_class and for_each_object visit
   every UObject (20-30 ms, a dropped frame, and lost parries). Reach objects by path from the
   world/player, or take them from the ProcessEvent hook (watch_function: e.g. the battle manager
-  announces itself). The one allowed scan: bindings, once per session. The scanner still walks it
-  on demand (known, to fix in the nav overhaul).
+  announces itself). The one allowed scan: bindings, once per session. The scanner lists actors through
+  `engine::actors_of_class` (GetAllActorsOfClass); it walks the array only if that call fails,
+  and logs a warning when it does. `engine::find_class` also walks the
+  array when a class isn't loaded, so a miss is cached for a minute.
+- **Array out-parameters (`engine::ArrayBuffer`) are reused, not freed.** The engine allocates the
+  TArray's memory with its own allocator, which the mod can't free; `actors_of_class` and
+  `actors_with_interface` keep one buffer each, so the engine reuses that allocation.
+- **Settings are for player preferences only.** Don't add ini switches for how something works
+  internally, or to keep an old system alongside its replacement: replace it.
+- **Every setting is in the settings menu** (core/settings_menu.cpp, a pure model with tests;
+  ui.cpp applies and saves). A new setting gets a Config field, a line in `config_text` (the ini
+  is rewritten from it), an item in the menu, and live apply in `apply_settings` (ui.cpp): no
+  setting may need a restart. Module `set_config` functions are called again on every change,
+  so they must not reset state (see route::set_config).
+- **Injected buttons are added after the mod's own filter** (input.cpp), so the mod button and
+  chords never see them, and the player's stick always wins over auto-walk.
 - **UE4SS is disabled** (2026-12-08): its loader is `Sandfall\Binaries\Win64\dwmapi.dll.ue4ss-off`.
   It had been left running since the exploration phase, with the E33Explore Lua script calling
   FindAllOf("Widget") plus two UFunction calls per widget every 250 ms on the game thread. That
   stalled every input, game and mod alike, and survived turning our mod off. Rename it back to
   `dwmapi.dll` only for a deliberate exploration session, and disable it again afterwards.
+- **Interrupting is decided in speech::speak, not by callers.** The first line within 50 ms of a
+  player press (input layer calls speech::note_press) interrupts; everything else queues. Pass
+  urgent=true only for a fault, the speech reset, confirmation dialogs (they stop the game until
+  answered) and each new conversation line (so skipping through keeps up): the player's call,
+  2026-12-14.
+- **Read the game's logic before asking for a test.** `tools/assetdump` exports any asset with its
+  Blueprint bytecode, and `kismet.py` prints it as pseudo-code (see its README). Use it to answer
+  "when does X show / hide / get called" before guessing from the SDK dump or adding diagnostics.
+- **Prefer events to polling.** With the scripts readable, find the game event that marks the
+  moment (a widget filled, an animation finished) and hook it, rather than polling and waiting for
+  text to settle. First confirm in a log that the event passes through the ProcessEvent hook:
+  calls a Blueprint makes inside its own script don't (the title card's SetTitleParameters never
+  did; its PreConstruct did). Poll only when there's no such event, and keep anything a poll calls
+  free of side effects (the victory screen's review was reset on every poll, 2026-12-10). Much of
+  the mod predates the asset dump (2026-12-09): its polling, settle timers and guesses are worth
+  re-checking against the scripts whenever that code is touched.

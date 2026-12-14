@@ -1,0 +1,1629 @@
+// Routes on the mod's own map, the moves along them, navigation sound cues, the
+// ledge guard, and the [navprobe] measurements. See docs/navigation.md.
+//
+// The map: core::NavGrid, sampled through collision traces that use the player capsule's own
+// collision profile (engine::Tracer). The route: core::Planner, run a couple of milliseconds per
+// frame until done. The game's own traversal points (short jumps, grapple points, ropes, ladders) are
+// links in the map. Guide mode names each move ahead of time; auto-walk performs it (auto_moves).
+//
+// Not yet tested in the game: docs/navigation.md has the checklist. The probes only log.
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <format>
+#include <numbers>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "audio/audio.h"
+#include "core/ledge_guard.h"
+#include "core/level_north.h"
+#include "core/message.h"
+#include "core/nav_math.h"
+#include "core/navgrid.h"
+#include "core/strings.h"
+#include "input/input.h"
+#include "log.h"
+#include "speech/speech.h"
+#include "ui/modules.h"
+
+namespace e33::ui::route {
+
+namespace {
+
+using engine::Vec3;
+using core::Move;
+using core::P3;
+using Clock = std::chrono::steady_clock;
+
+core::Config g_cfg;
+
+P3 p3(const Vec3& v) { return {v.x, v.y, v.z}; }
+
+uint64_t now_ms() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+}
+
+double flat(const Vec3& a, const P3& b) { return std::hypot(b.x - a.x, b.y - a.y); }
+double flat(const P3& a, const P3& b) { return core::flat_distance(a, b); }
+
+std::optional<Vec3> component_location(Obj c) {
+    engine::Call k(c, "K2_GetComponentLocation");
+    if (k && k.invoke()) return k.vec();
+    return std::nullopt;
+}
+
+// ---- The player ----
+
+struct Me {
+    Obj pawn, controller, movement;
+    Vec3 pos;   // the capsule's centre
+    Vec3 feet;  // the bottom of the capsule
+    double yaw = 0;  // what the game's movement follows (movement_yaw): the camera, or its saved facing
+    double half_height = 90, radius = 35;
+    Vec3 velocity;
+    bool falling = false;
+    bool custom = false;  // a ladder, climb, rope, grapple or short jump is moving us
+};
+
+std::optional<bool> call_bool(Obj o, std::string_view fn) {
+    engine::Call c(o, fn);
+    if (!c || c.takes_inputs() || !c.invoke()) return std::nullopt;
+    return c.boolean();
+}
+
+// The game's option: sprint while R2 is held (default), or a press starts it. Read at each route's
+// start, since it can change in the options menu. Unreadable: the default.
+bool g_sprint_hold = true;
+
+void read_sprint_mode() {
+    engine::Call c = engine::Call::on_class("GameUserSettings", "GetGameUserSettings");
+    Obj settings = c && c.invoke() ? c.obj() : Obj{};
+    const auto hold = settings ? call_bool(settings, "GetEnableHoldInputToSprint") : std::nullopt;
+    if (!hold) log::write("nav", "sprint option not readable; assuming hold to sprint");
+    else if (*hold != g_sprint_hold) log::write("nav", std::format("sprint option: {}", *hold ? "hold" : "press"));
+    g_sprint_hold = hold.value_or(true);
+}
+
+std::optional<Me> me() {
+    Me m;
+    m.pawn = engine::player_pawn();
+    if (!m.pawn) return std::nullopt;
+    m.controller = engine::player_controller();
+    engine::Call loc(m.pawn, "K2_GetActorLocation");
+    if (!loc.invoke()) return std::nullopt;
+    const auto pos = loc.vec();
+    if (!pos) return std::nullopt;
+    m.pos = *pos;
+    Obj cap = engine::obj_prop(m.pawn, "CapsuleComponent");
+    m.half_height = engine::call_number(cap, "GetScaledCapsuleHalfHeight", "ReturnValue").value_or(90);
+    m.radius = engine::call_number(cap, "GetScaledCapsuleRadius", "ReturnValue").value_or(35);
+    m.feet = {m.pos.x, m.pos.y, m.pos.z - m.half_height};
+    m.yaw = movement_yaw(m.pawn, m.controller);
+    m.movement = engine::obj_prop(m.pawn, "CharacterMovement");
+    engine::Call vel(m.pawn, "GetVelocity");
+    if (vel.invoke()) m.velocity = vel.vec().value_or(Vec3{});
+    m.falling = call_bool(m.movement, "IsFalling").value_or(false);
+    m.custom = engine::bool_prop(m.pawn, "IsUsingShortJump").value_or(false) ||
+               engine::bool_prop(m.pawn, "IsClimbing").value_or(false) ||
+               call_bool(m.pawn, "IsInCustomMovement").value_or(false);
+    return m;
+}
+
+double speed(const Me& m) { return std::hypot(m.velocity.x, m.velocity.y); }
+
+// Camera-relative bearing to a point, degrees, right positive.
+double bearing_to(const Me& m, const P3& p) { return core::relative_bearing(p.x - m.feet.x, p.y - m.feet.y, m.yaw); }
+
+// [navigation] directions = compass: directions are spoken as the level's compass points. Sound
+// pans stay camera-relative either way, since that's how the stick moves.
+bool compass() { return g_cfg.nav.directions == core::DirectionWords::Compass; }
+
+// Bearing to a point for the spoken word: from the level's north in compass words, else camera-relative.
+double word_bearing(const Me& m, const P3& p) {
+    return compass() ? core::relative_bearing(p.x - m.feet.x, p.y - m.feet.y, north_yaw()) : bearing_to(m, p);
+}
+
+// Left stick (x right, y forward) pointing at a world direction given as a camera-relative bearing.
+void stick_towards(double bearing_deg, double scale = 1.0) {
+    const double rad = bearing_deg * std::numbers::pi / 180.0;
+    input::set_walk_stick(true, static_cast<float>(std::sin(rad) * scale), static_cast<float>(std::cos(rad) * scale));
+}
+
+// ---- Movement values ----
+
+core::MoveLimits read_limits(const Me& m) {
+    core::MoveLimits l;
+    Obj cm = m.movement;
+    l.step_height = engine::number_prop(cm, "MaxStepHeight").value_or(l.step_height);
+    l.walkable_floor_z = engine::number_prop(cm, "WalkableFloorZ").value_or(l.walkable_floor_z);
+    l.jump_z_velocity = engine::number_prop(cm, "JumpZVelocity").value_or(l.jump_z_velocity);
+    l.jump_hold_time = engine::number_prop(m.pawn, "JumpMaxHoldTime").value_or(l.jump_hold_time);
+    l.gravity_while_jumping = engine::bool_prop(cm, "bApplyGravityWhileJumping").value_or(l.gravity_while_jumping);
+    if (auto g = engine::call_number(cm, "GetGravityZ", "ReturnValue"); g && *g < 0) l.gravity = -*g;
+    // Speeds from the game's movement table (MovementModelTable_SF, row Normal, VelocityDirection,
+    // Standing: walk 175, run 350, sprint 720), all three matched in play. Reading the pawn's
+    // CurrentMovementSettings never worked (the old defaults 375 and 600 showed in every log).
+    // The top speed with the stick over is read live: story sections can hold the player to a walk
+    // (175 in Lumière's opening, both by hand and in auto-walk). Above 500 it's a sprint: keep 350.
+    l.run_speed = 350;
+    l.sprint_speed = 720;
+    if (auto v = engine::number_prop(cm, "MaxWalkSpeed"); v && *v > 50 && *v < 500) l.run_speed = *v;
+    // Air control: this game has it at full strength (1.0) with MaxAcceleration 600, which fits the
+    // measured standing jumps (1.26-1.28 m against 1.31 m).
+    l.air_accel = engine::number_prop(cm, "MaxAcceleration").value_or(0) * engine::number_prop(cm, "AirControl").value_or(0);
+    const auto mantle = engine::struct_prop(engine::obj_prop(m.pawn, "MantleComponent"), "GroundedTraceSettings");
+    // Mantling from a jump uses its own range, measured from where the character is in the air.
+    if (const auto air = engine::struct_prop(engine::obj_prop(m.pawn, "MantleComponent"), "FallingTraceSettings")) {
+        l.air_mantle_min = engine::number_field(air, "MinLedgeHeight").value_or(0);
+        l.air_mantle_max = engine::number_field(air, "MaxLedgeHeight").value_or(0);
+    }
+    if (auto v = engine::number_field(mantle, "MinLedgeHeight"); v && *v > 0) l.mantle_min = *v;
+    if (auto v = engine::number_field(mantle, "MaxLedgeHeight"); v && *v > 0) l.mantle_max = *v;
+    // Climbs above jump height go only onto climbable ledges (see WorldOracle::climbable): six
+    // auto-walk climbs at 188-197 cm failed in play, and the game's mantle only grabs those.
+    l.capsule_radius = m.radius;
+    l.capsule_half_height = m.half_height;
+    Obj detector = engine::obj_prop(m.pawn, "BP_FallDetectorComponent");
+    if (auto v = engine::number_prop(detector, "KillDistance"); v && *v > 0) l.kill_fall = *v;
+    if (auto v = engine::number_prop(detector, "KillTime"); v && *v > 0) l.kill_time = *v;
+    if (!engine::bool_prop(detector, "EnableKillDetection").value_or(true)) l.kill_fall = l.kill_time = 0;
+    return l;
+}
+
+std::string describe(const core::MoveLimits& l) {
+    return std::format("step {:.0f}, walkable normal z {:.2f}, jump z velocity {:.0f} held up to {:.2f} s{}, gravity {:.0f}, run {:.0f}, sprint {:.0f}, "
+                       "mantle {:.0f}-{:.0f} (in the air {:.0f}-{:.0f}, so climbs up to {:.0f}), capsule r {:.0f} half height {:.0f}, kill fall {:.0f}; jump apex {:.0f}, "
+                       "reach run {:.0f} sprint {:.0f} standing {:.0f}, air control {:.0f} cm/s2",
+                       l.step_height, l.walkable_floor_z, l.jump_z_velocity, l.jump_hold_time,
+                       l.gravity_while_jumping ? "" : " without gravity", l.gravity, l.run_speed, l.sprint_speed,
+                       l.mantle_min, l.mantle_max, l.air_mantle_min, l.air_mantle_max, core::climb_max(l), l.capsule_radius, l.capsule_half_height, l.kill_fall, core::jump_apex(l),
+                       core::jump_reach(l, l.run_speed, 0).value_or(0), core::jump_reach(l, l.sprint_speed, 0).value_or(0),
+                       core::stand_jump_reach(l, 0).value_or(0), l.air_accel);
+}
+
+// ---- The world, as the map sees it ----
+
+bool is_pawn(Obj a) { return a && engine::is_a(a, "Pawn"); }
+
+// ---- People ----
+// Characters walk off, so the remembered map must not hold them: every trace looks through them
+// (a companion standing on a walkway was stored as a wall, and routes "jumped" a gap that was flat
+// ground, Lumière 2026-12-14). Routes still go round where they stand when planned (people_cost).
+// The list is gathered at most once a second and kept as references, checked each tick.
+std::vector<engine::Ref> g_people;
+uint64_t g_people_at = 0;
+
+std::vector<Obj> people(const Me& m) {
+    const uint64_t now = now_ms();
+    if (now - g_people_at > 1000 || g_people_at == 0) {
+        g_people_at = now;
+        g_people.clear();
+        for (Obj a : engine::actors_of_class(m.pawn, "Character")) {
+            if (a != m.pawn) g_people.push_back(engine::ref(a));
+        }
+        static size_t logged = static_cast<size_t>(-1);
+        if (logged == static_cast<size_t>(-1) || g_people.size() > logged + 10 || g_people.size() + 10 < logged) {
+            logged = g_people.size();
+            log::write("nav", std::format("people looked through by traces: {}", logged));
+        }
+    }
+    std::vector<Obj> out;
+    out.reserve(g_people.size());
+    for (const auto& r : g_people) {
+        if (Obj a = engine::resolve(r)) out.push_back(a);
+    }
+    return out;
+}
+
+engine::Tracer tracer(const Me& m) {
+    engine::Tracer t(m.pawn);
+    t.ignore(people(m));
+    return t;
+}
+
+// Floors and line checks through the engine's traces, within a time budget.
+class Probe final : public core::WorldOracle {
+public:
+    Probe(engine::Tracer& t, const core::MoveLimits& l, Clock::time_point deadline) : t_(t), l_(l), deadline_(deadline) {}
+
+    std::vector<double> floors(double x, double y, double top, double bottom) override {
+        std::vector<double> out;
+        double z = top;
+        for (int layer = 0; layer < 5 && z > bottom; ++layer) {
+            ++queries;
+            const auto hit = t_.line({x, y, z}, {x, y, bottom});
+            if (!hit || !hit->blocking) break;
+            const double fz = hit->impact.z;
+            // Something standing there (a companion, an NPC): look past it. Below a surface the next
+            // trace starts inside the object, and a trace that starts inside a solid "hits" right
+            // there: step further down past it instead of testing a floor that isn't one (it was
+            // two wasted traces per 20 cm under every prop).
+            if (hit->start_penetrating) {
+                z -= 60;
+                continue;
+            }
+            z = fz - 20;
+            if (is_pawn(hit->actor) || hit->normal.z < l_.walkable_floor_z) continue;
+            // The body's room, from a step up to head height: anything lower is stepped onto, as
+            // the character does. Tested from 5 cm up, a 15 cm curb beside the cell rejected a
+            // street, and routes "dropped" through it to a hollow below (Lumière, 2026-12-12).
+            const double half = l_.capsule_half_height - l_.step_height / 2;
+            const Vec3 c{x, y, fz + l_.step_height + half + 5};
+            ++queries;
+            const double r = l_.capsule_radius * 0.9;
+            const auto fit = t_.capsule(c, c, r, half);
+            if (fit && !fit->blocking) out.push_back(fz);
+            else if (fit && room_nearby(*fit, c, r, half)) out.push_back(fz);
+        }
+        return out;
+    }
+
+    // The body didn't fit at the cell's centre: try it moved 20 cm, away from what it touched (or
+    // each way along the axes when the touch has no direction). Standing against a wall puts the
+    // centre of the 50 cm cell closer to the wall than the body's radius, and the cell was lost
+    // (invisible wall boxes along walkways, Lumière 2026-12-14). A slot too narrow for the body
+    // still fails every way. Only blocked cells pay for these traces.
+    bool room_nearby(const engine::Hit& touch, const Vec3& c, double r, double half) {
+        std::vector<std::pair<double, double>> dirs;
+        const double nl = std::hypot(touch.normal.x, touch.normal.y);
+        if (nl > 0.5) dirs.push_back({touch.normal.x / nl, touch.normal.y / nl});
+        else dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (const auto& [dx, dy] : dirs) {
+            ++queries;
+            const Vec3 at{c.x + dx * 20, c.y + dy * 20, c.z};
+            const auto again = t_.capsule(at, at, r, half);
+            if (again && !again->blocking) return true;
+        }
+        return false;
+    }
+
+    bool clear(const P3& a, const P3& b) override {
+        ++queries;
+        const auto hit = t_.line({a.x, a.y, a.z}, {b.x, b.y, b.z});
+        return !hit || !hit->blocking || is_pawn(hit->actor);
+    }
+
+    bool climbable(const P3& a, const P3& b) override {
+        ++queries;
+        const auto hit = t_.climbable({a.x, a.y, a.z}, {b.x, b.y, b.z});
+        return hit && hit->blocking;
+    }
+
+    bool sweep(const P3& a, const P3& b, double radius, double half_height) override {
+        ++queries;
+        const auto hit = t_.capsule({a.x, a.y, a.z}, {b.x, b.y, b.z}, radius, half_height);
+        return !hit || !hit->blocking || is_pawn(hit->actor);
+    }
+
+    bool out_of_time() override { return Clock::now() >= deadline_; }
+
+    int queries = 0;
+
+private:
+    engine::Tracer& t_;
+    const core::MoveLimits& l_;
+    Clock::time_point deadline_;
+};
+
+// ---- The game's own traversal points ----
+
+struct LinkInfo {
+    engine::Ref actor;
+    core::Link link;
+};
+
+std::vector<LinkInfo> g_links;
+uint64_t g_links_at = 0;
+
+void add_link(std::vector<LinkInfo>& out, Obj actor, Move m, const Vec3& from, const Vec3& to, double radius = 100) {
+    core::Link l;
+    l.from = p3(from);
+    l.to = p3(to);
+    l.move = m;
+    l.radius = radius;
+    l.id = static_cast<int>(out.size());
+    out.push_back({engine::ref(actor), l});
+}
+
+std::optional<Vec3> out_vec(Obj o, std::string_view fn, std::string_view param, Obj character = {}) {
+    engine::Call c(o, fn);
+    if (!c) return std::nullopt;
+    if (character) c.obj_arg("Character", character);
+    if (!c.invoke()) return std::nullopt;
+    return c.vec(param);
+}
+
+void collect_links(const Me& m) {
+    std::vector<LinkInfo> out;
+    for (Obj a : engine::actors_of_class(m.pawn, "BP_ShortJumper_C")) {
+        const auto from = component_location(engine::obj_prop(a, "Box"));
+        const auto to = component_location(engine::obj_prop(a, "JumpLandingLocationArrow"));
+        if (from && to) add_link(out, a, Move::ShortJump, *from, *to);
+    }
+    for (Obj a : engine::actors_of_class(m.pawn, "BP_GrapplePoint_C")) {
+        // Usable from anywhere in its interaction range; the landing spot is where it takes you.
+        Obj range = engine::obj_prop(a, "InteractionRange");
+        const auto centre = component_location(range);
+        const auto to = component_location(engine::obj_prop(a, "LandingSpot"));
+        const double r = engine::call_number(range, "GetScaledSphereRadius", "ReturnValue").value_or(300);
+        if (centre && to) add_link(out, a, Move::Grapple, *centre, *to, std::max(100.0, r * 0.8));
+    }
+    for (Obj a : engine::actors_of_class(m.pawn, "BP_GPE_Rope_C")) {
+        const auto top = component_location(engine::obj_prop(a, "TopInteractionPromptLocation"));
+        const auto bottom = component_location(engine::obj_prop(a, "BottomInteractionPromptLocation"));
+        if (!top || !bottom) {
+            log::write("nav", std::format("rope {}: ends not readable", engine::name(a)));
+            continue;
+        }
+        // The game's rope (IsInteractionAvailable): once activated, usable from either end; still
+        // rolled up, usable only from an end it can be activated from. CanBeActivatedFrom* isn't
+        // "usable from": Lumière's cliff rope has both off (it's let down by the story) and the
+        // mod left it out, so routes never went down it (2026-12-11).
+        Obj act = engine::obj_prop(a, "BP_GPE_InternalActivationComponent");
+        engine::Call c(act, "IsActivated");
+        const bool activated = c && c.invoke() && c.boolean().value_or(false);
+        const bool from_bottom = activated || engine::bool_prop(a, "CanBeActivatedFromBottom").value_or(false);
+        const bool from_top = activated || engine::bool_prop(a, "CanBeActivatedFromTop").value_or(false);
+        if (from_bottom) add_link(out, a, Move::Rope, *bottom, *top);
+        if (from_top) add_link(out, a, Move::Rope, *top, *bottom);
+        if (!from_bottom && !from_top) {
+            static std::string said;  // once per rope, not every re-read
+            if (said != engine::name(a)) {
+                said = engine::name(a);
+                log::write("nav", std::format("rope {}: not activated, and not by the player", said));
+            }
+        }
+    }
+    for (Obj a : engine::actors_with_interface(m.pawn, "BPI_CustomMoveZone_Ladder_C")) {
+        const auto bottom = out_vec(a, "GetBottomEnterLocation", "Bottom_Enter_Location", m.pawn);
+        const auto top = out_vec(a, "GetTopEnterLocation", "Top_Enter_Location", m.pawn);
+        if (!top || !bottom) {
+            log::write("nav", std::format("ladder {} [{}]: enter locations not readable", engine::name(a), engine::class_name(a)));
+            continue;
+        }
+        add_link(out, a, Move::Ladder, *bottom, *top);
+        add_link(out, a, Move::Ladder, *top, *bottom);
+    }
+    g_links = std::move(out);
+    // Logged when the set changes, not only its size: one link coming as another goes kept the count.
+    std::string sig;
+    for (const auto& l : g_links) sig += std::format("{} {:.0f} {:.0f};", core::move_id(l.link.move), l.link.from.x, l.link.from.y);
+    static std::string logged;
+    if (logged != sig) {
+        logged = sig;
+        log::write("nav", std::format("{} traversal links in this level", g_links.size()));
+        for (const auto& l : g_links) {
+            log::write("nav", std::format("  link {} {} [{}] {:.0f} {:.0f} {:.0f} -> {:.0f} {:.0f} {:.0f}, radius {:.0f}", l.link.id,
+                                          core::move_id(l.link.move), engine::class_name(engine::resolve(l.actor)), l.link.from.x,
+                                          l.link.from.y, l.link.from.z, l.link.to.x, l.link.to.y, l.link.to.z, l.link.radius));
+        }
+    }
+}
+
+// ---- The map ----
+
+core::NavGrid g_grid;
+
+// How long auto-walk holds Cross: the game's whole jump hold time (JumpMaxHoldTime: the longer the
+// press, up to that, the higher the jump), plus a little.
+unsigned jump_press_ms() {
+    return static_cast<unsigned>(std::lround(g_grid.settings().limits.jump_hold_time * 1000)) + 60;
+}
+engine::Ref g_map_world;
+core::Planner g_plan;
+bool g_planning = false;
+uint64_t g_plan_started = 0;
+Vec3 g_plan_feet;     // where the feet were when the search began
+int g_stale_restarts = 0;
+int g_plan_queries = 0;
+
+// A new level: a new map. Links are re-read every 10 s (doors and lifts can move them).
+void keep_map(const Me& m) {
+    Obj w = engine::world();
+    const uint64_t now = now_ms();
+    if (engine::ref(w) != g_map_world) {
+        g_map_world = engine::ref(w);
+        g_grid.clear();
+        g_links_at = 0;
+    }
+    if (now - g_links_at > 10000) {
+        g_links_at = now;
+        collect_links(m);
+        std::vector<core::Link> links;
+        for (const auto& l : g_links) links.push_back(l.link);
+        g_grid.set_links(std::move(links));
+    }
+}
+
+// ---- Cues ----
+
+void cue(audio::Cue c, float pan = 0, float pitch = 1) { audio::play(c, pan, pitch); }
+
+float pan_for(double bearing_deg) { return static_cast<float>(std::sin(bearing_deg * std::numbers::pi / 180.0)); }
+
+// The edge warning at a drop that would reset the player to a checkpoint: an octave lower (0.25
+// would be two).
+constexpr float kResetPitch = 0.5f;
+// How long to keep pushing at an edge before the ledge guard lets you drop (as in TLOU).
+constexpr uint64_t kLedgeGuardDelayMs = 2000;
+// World-sampling time the map may take per frame.
+constexpr int kMapBudgetMs = 2;
+constexpr int kWaitBudgetMs = 6;  // with no route yet
+// How long one route search may run (wall time) before it settles for the best partial route.
+constexpr uint64_t kSearchLimitMs = 15000;
+
+// ---- Route state ----
+
+enum class Act : uint8_t { None, Pressed, InMove };
+
+struct Route {
+    bool active = false;
+    bool walking = false;
+    engine::Ref target;
+    std::string name;
+    std::vector<core::Waypoint> wps;
+    size_t next = 1;
+    bool straight = false;  // no route: pointing straight at the target
+    bool partial = false;
+    bool said_none = false, said_partial = false, said_no_further = false, said_searching = false;
+    uint64_t last_plan = 0;
+    core::DirectionGate gate;
+    bool gate_compass = false;  // the gate's last word was a compass point
+    core::DistanceCountdown countdown;
+    uint64_t landed_at = 0;  // when the player was last airborne or in a traversal move
+    bool said_distance = false;  // the first direction comes with the distance
+    // The last move named ahead and at its take-off, by where it starts: a replan keeps them.
+    P3 ahead_at{1e18, 0, 0}, now_at{1e18, 0, 0};
+    uint64_t last_beacon = 0;
+    // Progress, for stuck detection.
+    P3 progress_at{};
+    uint64_t last_progress = 0;
+    int stuck = 0;
+    // Auto-moves.
+    Act act = Act::None;
+    size_t act_index = SIZE_MAX;
+    uint64_t act_at = 0;
+    int presses = 0;
+    bool saw_air = false, saw_custom = false;
+    uint64_t custom_ended = 0;
+    int failures = 0;
+    // Press-to-sprint option: whether auto-walk's press started a sprint it hasn't ended yet.
+    bool sprint_on = false;
+    uint64_t sprint_pressed = 0;
+} g_r;
+
+std::string button(core::Button b) { return std::string(g_cfg.button_name(b)); }
+
+std::string move_words(size_t i) {
+    const auto& w = g_r.wps[i];
+    const auto& from = g_r.wps[i - 1];
+    const std::string_view dir = w.pos.z > from.pos.z ? strings::going_up : strings::going_down;
+    switch (w.move) {
+        case Move::Drop: return strings::drop_down(std::max(1, static_cast<int>(std::lround(w.drop / 100))));
+        case Move::Mantle: return strings::climb_ledge(button(core::Button::Cross));
+        case Move::Jump:
+            return w.standing ? strings::stand_jump(button(core::Button::Cross), w.over) : strings::jump_gap(button(core::Button::Cross), w.over);
+        case Move::SprintJump: return strings::sprint_jump_gap(button(core::Button::R2), button(core::Button::Cross), g_sprint_hold, w.over);
+        case Move::ShortJump: return std::string(strings::jump_spot);
+        case Move::Ladder: return strings::use_point(strings::ladder, dir, button(core::Button::Square));
+        case Move::Rope: return strings::use_point(strings::rope, dir, button(core::Button::Square));
+        case Move::Grapple: return strings::use_point(strings::grapple_point, "", button(core::Button::Square));
+        default: return {};
+    }
+}
+
+audio::Cue cue_for(Move m) {
+    if (m == Move::Drop) return audio::Cue::Edge;
+    if (m == Move::Jump || m == Move::SprintJump || m == Move::Mantle) return audio::Cue::Jump;
+    return audio::Cue::Action;
+}
+
+void release_controls() {
+    input::set_walk_stick(false);
+    input::release_all_buttons();
+}
+
+void reset_act() {
+    g_r.act = Act::None;
+    g_r.act_index = SIZE_MAX;
+    g_r.presses = 0;
+    g_r.saw_air = g_r.saw_custom = false;
+    g_r.custom_ended = 0;
+    input::release_all_buttons();
+}
+
+std::optional<Vec3> target_pos(const Me& m) {
+    Obj t = engine::resolve(g_r.target);
+    return t ? nav::target_point(t, m.pos) : std::nullopt;
+}
+
+// Once per target that can't be reached: the ground as the map sees it within 4 m of the target,
+// one line per 50 cm column that has anything above the player's feet. Each surface: its height
+// above the feet, and "no room" if the capsule doesn't fit centred there (not a floor to the map),
+// "slope" if too steep, "climbable" if the game's mantle would grab it. Shows which step up the map
+// is missing.
+std::string g_area_logged;
+void log_area(const Me& m, const Vec3& target) {
+    if (g_area_logged == g_r.name) return;
+    g_area_logged = g_r.name;
+    engine::Tracer t = tracer(m);
+    if (!t) return;
+    const auto& l = g_grid.settings().limits;
+    const double cell = g_grid.settings().cell;
+    log::write("nav", std::format("area round {} (heights above the player's feet at {:.0f} {:.0f} {:.0f}):", g_r.name, m.feet.x, m.feet.y, m.feet.z));
+    int lines = 0;
+    for (int i = -8; i <= 8; ++i) {
+        for (int j = -8; j <= 8; ++j) {
+            const double x = g_grid.centre(g_grid.cell_of(target.x)) + i * cell, y = g_grid.centre(g_grid.cell_of(target.y)) + j * cell;
+            std::string row;
+            double z = m.feet.z + 600;
+            for (int layer = 0; layer < 4 && z > m.feet.z - 100; ++layer) {
+                const auto hit = t.line({x, y, z}, {x, y, m.feet.z - 100});
+                if (!hit || !hit->blocking) break;
+                const double fz = hit->impact.z;
+                if (hit->start_penetrating) {
+                    z -= 60;
+                    continue;
+                }
+                z = fz - 20;
+                if (fz < m.feet.z + 30) break;  // the ground the player is on
+                std::string what;
+                if (hit->normal.z < l.walkable_floor_z) what = " slope";
+                else {
+                    const Vec3 c{x, y, fz + l.capsule_half_height + 5};
+                    const auto fit = t.capsule(c, c, l.capsule_radius * 0.9, l.capsule_half_height);
+                    if (fit && fit->blocking) what = " no room";
+                }
+                const auto cl = t.climbable({x, y, fz + 40}, {x, y, fz - 20});
+                if (cl && cl->blocking) what += " climbable";
+                row += std::format("{}{:.0f}{}", row.empty() ? "" : ", ", fz - m.feet.z, what);
+            }
+            if (row.empty()) continue;
+            log::write("nav", std::format("  {:.0f} {:.0f}: {}", x, y, row));
+            if (++lines >= 200) return;
+        }
+    }
+}
+
+void start_plan(const Me& m, const Vec3& target) {
+    keep_map(m);
+    g_grid.set_limits(read_limits(m));
+    core::PlanRequest r;
+    r.start = p3(m.feet);
+    r.grounded = !m.falling && !m.custom;
+    r.goal = p3(target);
+    // Far enough to reach the target, with room to go round: a grapple point 96 m off was beyond the
+    // fixed 80 m, and the route stopped at that edge with "no full route" (Lumière, 2026-12-12).
+    r.max_range = std::clamp(flat(m.feet, r.goal) + 3000, r.max_range, 20000.0);
+    // A zone or a range: reached once the body is in it. Feet from (bottom - body height) to the
+    // top touch it, so that span is the goal's height. A trigger zone 3.5 m up was "unreachable"
+    // to the 2.5 m height window, and the search went through everything (13.8 s, Lumière 2026-12-11).
+    if (const auto s = nav::target_shape(engine::resolve(g_r.target))) {
+        const double body = 2 * m.half_height;
+        r.goal = {s->centre.x, s->centre.y, s->centre.z - body / 2};
+        r.goal_radius = std::max(75.0, s->radius);
+        r.goal_height = s->half_height + body / 2;
+    }
+    // Where people stand right now: gone round if there's a way. Not the one being walked to.
+    std::vector<core::P3> feet;
+    for (Obj a : people(m)) {
+        engine::Call loc(a, "K2_GetActorLocation");
+        if (!loc.invoke()) continue;
+        const auto at = loc.vec();
+        if (!at) continue;
+        const core::P3 f{at->x, at->y, at->z - 90};
+        if (flat(f, r.goal) < r.goal_radius + 150) continue;
+        if (flat(f, r.start) > r.max_range) continue;
+        feet.push_back(f);
+    }
+    g_grid.set_people(feet, 75);
+    g_plan.start(g_grid, r);
+    g_planning = true;
+    g_plan_feet = m.feet;
+    g_plan_started = now_ms();
+    g_plan_queries = 0;
+    g_r.last_plan = g_plan_started;
+}
+
+// What the floor check meets going down a column, for the log: each surface a line hits (what, how
+// high, how steep) and whether the character fits standing on it.
+std::string column_why(const Me& m, double cx, double cy, double top, double bottom) {
+    engine::Tracer t = tracer(m);
+    if (!t) return " | no traces";
+    const auto& l = g_grid.settings().limits;
+    std::string why;
+    double z = top;
+    for (int i = 0; i < 6 && z > bottom; ++i) {
+        const auto h = t.line({cx, cy, z}, {cx, cy, bottom});
+        if (!h || !h->blocking) {
+            why += " | nothing more";
+            break;
+        }
+        why += std::format(" | line hit {} at {:.0f}, normal z {:.2f}{}", engine::name(h->actor), h->impact.z, h->normal.z,
+                           h->start_penetrating ? ", started inside" : "");
+        if (h->start_penetrating) {
+            z -= 60;
+            continue;
+        }
+        // As the floor check (Probe::floors): the body's room from a step up to head height.
+        const double half = l.capsule_half_height - l.step_height / 2;
+        const Vec3 c{cx, cy, h->impact.z + l.step_height + half + 5};
+        if (const auto f = t.capsule(c, c, l.capsule_radius * 0.9, half); f && f->blocking) {
+            why += std::format(", standing there touches {}", engine::name(f->actor));
+        }
+        z = h->impact.z - 20;
+    }
+    return why;
+}
+
+// Each drop in a new route, once per place: the columns at its edge, where it lands, and 50 and
+// 100 cm further on. Guide told the player to drop 6 m at four edges in upper Lumière, each with an
+// invisible wall 1-2 m past the drop (the game puts those along real edges), so the upper floor
+// likely goes on past where the map ends it; this shows what the floor check meets there.
+void log_drops(const Me& m) {
+    static std::set<std::pair<long, long>> logged;
+    const auto& w = g_plan.route();
+    for (size_t i = 1; i < w.size(); ++i) {
+        const auto& a = w[i - 1].pos;
+        const auto& b = w[i].pos;
+        // Jumps: every 50 cm from take-off to landing, to show whether the gap the map jumped is one
+        // (false jumps in Lumière lined up with spots next to curbs and steps, 2026-12-12).
+        if (w[i].move == core::Move::Jump || w[i].move == core::Move::SprintJump) {
+            if (!logged.insert({std::lround(b.x / 50) + 1000000, std::lround(b.y / 50)}).second) continue;
+            const double len = std::hypot(b.x - a.x, b.y - a.y);
+            const int steps = std::clamp(static_cast<int>(std::lround(len / 50)), 1, 12);
+            log::write("nav", std::format("{} {:.0f} {:.0f} {:.0f} -> {:.0f} {:.0f} {:.0f}{}:", core::move_id(w[i].move), a.x, a.y, a.z, b.x, b.y, b.z,
+                                          w[i].standing ? " (standing)" : ""));
+            const double top = std::max(a.z, b.z) + 300, bottom = std::min(a.z, b.z) - 300;
+            for (int k = 0; k <= steps; ++k) {
+                const double f = static_cast<double>(k) / steps;
+                const double x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f;
+                log::write("nav", std::format("  {} {:.0f} {:.0f}{}", k == 0 ? "take-off" : k == steps ? "lands" : "gap", x, y, column_why(m, x, y, top, bottom)));
+            }
+            continue;
+        }
+        if (w[i].move != core::Move::Drop) continue;
+        if (!logged.insert({std::lround(b.x / 50), std::lround(b.y / 50)}).second) continue;
+        const double len = std::max(1.0, std::hypot(b.x - a.x, b.y - a.y));
+        const double ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+        log::write("nav", std::format("drop {:.0f} {:.0f} {:.0f} -> {:.0f} {:.0f} {:.0f}:", a.x, a.y, a.z, b.x, b.y, b.z));
+        const struct { const char* what; double x, y; } cols[] = {
+            {"edge", a.x, a.y}, {"lands", b.x, b.y}, {"+50", b.x + ux * 50, b.y + uy * 50}, {"+100", b.x + ux * 100, b.y + uy * 100}};
+        for (const auto& c : cols) {
+            log::write("nav", std::format("  {} {:.0f} {:.0f}{}", c.what, c.x, c.y, column_why(m, c.x, c.y, a.z + 300, b.z - 100)));
+        }
+    }
+}
+
+void adopt_route(const Me& m, const Vec3& target, core::PlanStatus st) {
+    std::string pts;
+    for (const auto& w : g_plan.route()) pts += std::format(" {}({:.0f} {:.0f} {:.0f})", core::move_id(w.move), w.pos.x, w.pos.y, w.pos.z);
+    log::write("nav", std::format("route {} in {} ms, {} expansions, {} world queries, {} columns mapped:{}", core::status_id(st),
+                                  now_ms() - g_plan_started, g_plan.expansions(), g_plan_queries, g_grid.column_count(), pts));
+    // Once per column: standing still, every replan would log the same lines again.
+    static uint64_t last_start_column = 0;
+    const uint64_t start_column = (static_cast<uint64_t>(static_cast<uint32_t>(g_grid.cell_of(m.feet.x))) << 32) |
+                                  static_cast<uint32_t>(g_grid.cell_of(m.feet.y));
+    if (g_plan.start_guessed() && start_column != last_start_column) {
+        last_start_column = start_column;
+        // What the map has under the feet, to find what it missed.
+        std::string fl;
+        if (const auto* c = g_grid.cached_column(g_grid.cell_of(m.feet.x), g_grid.cell_of(m.feet.y))) {
+            for (double f : *c) fl += std::format(" {:.0f}", f);
+        }
+        log::write("nav", std::format("route start: no floor mapped at the feet ({:.0f}); floors in that column:{}", m.feet.z, fl.empty() ? " none" : fl));
+        // Why: trace that column again and name what the floor check meets.
+        const double cx = g_grid.centre(g_grid.cell_of(m.feet.x)), cy = g_grid.centre(g_grid.cell_of(m.feet.y));
+        log::write("nav", std::format("route start: column {:.0f} {:.0f}{}", cx, cy, column_why(m, cx, cy, m.feet.z + 300, m.feet.z - 300)));
+    }
+    log_drops(m);
+    g_r.straight = st == core::PlanStatus::Failed || g_plan.route().size() < 2;
+    g_r.partial = st == core::PlanStatus::Partial;
+    if (g_r.straight) {
+        g_r.wps = {core::Waypoint{p3(m.feet)}, core::Waypoint{p3(target)}};
+        if (!g_r.said_none) {
+            g_r.said_none = true;
+            speech::speak(strings::route_none);
+        }
+    } else {
+        g_r.wps = g_plan.route();
+        if (g_r.partial && !g_r.said_partial) {
+            g_r.said_partial = true;
+            speech::speak(strings::route_partial);
+        }
+    }
+    g_r.next = 1;
+    reset_act();
+    // A partial route that ends where the player already is: nowhere further to go.
+    if (g_r.partial && flat(m.feet, g_r.wps.back().pos) < 150) {
+        log::write("nav", "the route can't get any closer from here");
+        if (flat(m.feet, p3(target)) < 1000) log_area(m, target);
+        // Say where the target is from here, if it's overhead or underfoot: a ledge the route
+        // couldn't find a way onto.
+        core::MessageBuilder mb;
+        mb.add(strings::route_no_further);
+        const double rise = target.z - m.feet.z;
+        if (std::fabs(rise) >= 200 && flat(m.feet, p3(target)) < 1000) {
+            mb.add(strings::target_height(static_cast<int>(std::lround(std::fabs(rise) / 100)), rise > 0));
+        }
+        if (g_r.walking) {
+            stop(mb.build());
+        } else if (!g_r.said_no_further) {
+            g_r.said_no_further = true;
+            speech::speak(mb.build());
+        }
+    }
+}
+
+void plan_frame(const Me& m, const Vec3& target) {
+    if (!g_planning) return;
+    engine::Tracer t = tracer(m);
+    if (!t) {
+        log::warn("nav: collision traces unavailable; pointing straight");
+        g_planning = false;
+        adopt_route(m, target, core::PlanStatus::Failed);
+        return;
+    }
+    // A long search (a far target, or one the map can't reach) stops after kSearchLimitMs with the best
+    // route so far. With no route yet, the player hears that it's still looking rather than silence.
+    const uint64_t searching = now_ms() - g_plan_started;
+    if (searching > kSearchLimitMs) g_plan.give_up();
+    if (searching > 2000 && g_r.wps.empty() && !g_r.said_searching) {
+        g_r.said_searching = true;
+        speech::speak(strings::route_searching);
+    }
+    // While there's no route yet the player is waiting on it, so the search gets more of each frame.
+    const int budget = g_r.wps.empty() ? kWaitBudgetMs : kMapBudgetMs;
+    Probe probe(t, g_grid.settings().limits, Clock::now() + std::chrono::milliseconds(budget));
+    const auto st = g_plan.run(probe);
+    g_plan_queries += probe.queries;
+    if (st == core::PlanStatus::Searching) return;
+    g_planning = false;
+    // The player moved on while it searched: a route from where they were is wrong from where they
+    // are. A 4.7 s search began on a ledge 90 cm up; they'd jumped off by the time guide said
+    // "drop down, about 1 metre" (Lumière 2026-12-10). Search again from here (the map is kept, so
+    // it's quicker), at most twice in a row so a player who keeps moving still gets a route.
+    const double moved = std::hypot(m.feet.x - g_plan_feet.x, m.feet.y - g_plan_feet.y), rose = m.feet.z - g_plan_feet.z;
+    if (st != core::PlanStatus::Failed && g_stale_restarts < 2 && !m.falling && !m.custom &&
+        (moved > 300 || std::fabs(rose) > g_grid.settings().limits.step_height + 15)) {
+        ++g_stale_restarts;
+        log::write("nav", std::format("route out of date: moved {:.0f} cm, {:+.0f} cm in height while searching; searching again", moved, rose));
+        start_plan(m, target);
+        return;
+    }
+    g_stale_restarts = 0;
+    adopt_route(m, target, st);
+}
+
+// Distance along the route from the player to waypoint `to` (to >= next).
+// Where guide's direction points: about 5 m along the route rather than at the next corner point.
+// Walking straight past a corner point a little to one side swung its bearing from "ahead" to
+// "ahead right" and back as the route moved on to the next point (Lumière, 2026-12-10). It stops
+// short at a turn sharper than 45 degrees and at a move (jump, climb, drop), so those still get
+// pointed at.
+P3 guide_aim(const Me& m) {
+    constexpr double kLookM = 500, kTurnDeg = 45;
+    const auto& w = g_r.wps;
+    size_t i = g_r.next;
+    double dx = w[i].pos.x - m.feet.x, dy = w[i].pos.y - m.feet.y;
+    double dist = std::hypot(dx, dy);
+    while (dist < kLookM && i + 1 < w.size() && w[i + 1].move == Move::Walk) {
+        const double lx = w[i + 1].pos.x - w[i].pos.x, ly = w[i + 1].pos.y - w[i].pos.y, len = std::hypot(lx, ly);
+        if (len < 1) {
+            ++i;
+            continue;
+        }
+        const double hl = std::hypot(dx, dy);
+        if (hl > 1) {
+            const double cosang = (dx * lx + dy * ly) / (hl * len);
+            if (cosang < std::cos(kTurnDeg * std::numbers::pi / 180.0)) break;  // a corner: point at it
+        }
+        if (dist + len >= kLookM) {
+            const double f = (kLookM - dist) / len;
+            const P3& a = w[i].pos;
+            return {a.x + lx * f, a.y + ly * f, a.z + (w[i + 1].pos.z - a.z) * f};
+        }
+        dist += len;
+        dx = lx;
+        dy = ly;
+        ++i;
+    }
+    return w[i].pos;
+}
+
+double along_route(const Me& m, size_t to) {
+    if (g_r.next >= g_r.wps.size()) return 0;
+    double d = flat(m.feet, g_r.wps[g_r.next].pos);
+    for (size_t i = g_r.next; i < to && i + 1 < g_r.wps.size(); ++i) d += flat(g_r.wps[i].pos, g_r.wps[i + 1].pos);
+    return d;
+}
+
+// Moves the route on past waypoints reached. Walking legs count as reached a little early, and as
+// passed once the player is beyond them towards the next one; a move's landing only once the move
+// is over.
+// Landed from a jump at the landing's height, level with it or past it along the jump, and not far
+// off to the side. Jumps often go further than planned (the plan assumes a short one: sprint jumps
+// planned over 2.5 m flew 4.2-4.4 m and landed fine, but were judged "landed short").
+bool landed_past(const Me& m, const P3& from, const P3& to) {
+    const double dx = to.x - from.x, dy = to.y - from.y, len = std::max(1.0, std::hypot(dx, dy));
+    const double along = ((m.feet.x - from.x) * dx + (m.feet.y - from.y) * dy) / len;
+    const double side = std::fabs((m.feet.x - from.x) * dy - (m.feet.y - from.y) * dx) / len;
+    return along > len - 120 && side < 150 && std::fabs(m.feet.z - to.z) < 120 && !m.falling && !m.custom;
+}
+
+void advance(const Me& m) {
+    auto& w = g_r.wps;
+    while (g_r.next < w.size()) {
+        const auto& t = w[g_r.next];
+        const double fd = flat(m.feet, t.pos), dz = std::fabs(m.feet.z - t.pos.z);
+        bool reached;
+        if (t.move == Move::Walk || t.move == Move::Drop) {
+            reached = fd < 75 && dz < 150;
+            if (!reached && g_r.next + 1 < w.size() && fd < 200 && dz < 150) {
+                const auto& n = w[g_r.next + 1];
+                const double dot = (m.feet.x - t.pos.x) * (n.pos.x - t.pos.x) + (m.feet.y - t.pos.y) * (n.pos.y - t.pos.y);
+                reached = dot > 0;
+            }
+            if (t.move == Move::Drop) reached = reached && !m.falling;
+        } else {
+            reached = fd < 120 && dz < 120 && !m.falling && !m.custom;
+            if (!reached && g_r.next > 0 && (t.move == Move::Jump || t.move == Move::SprintJump)) {
+                reached = landed_past(m, w[g_r.next - 1].pos, t.pos);
+            }
+        }
+        if (!reached) break;
+        if (g_r.act_index == g_r.next) reset_act();
+        ++g_r.next;
+        g_r.failures = 0;
+        g_r.stuck = 0;
+    }
+}
+
+void fail_move(const Me& m, std::string_view why) {
+    const size_t i = g_r.act_index;
+    log::write("nav", std::format("move {} failed: {}", i < g_r.wps.size() ? core::move_id(g_r.wps[i].move) : "?", why));
+    reset_act();
+    if (i > 0 && i < g_r.wps.size()) g_grid.penalize(g_r.wps[i - 1].pos, 150);
+    if (++g_r.failures >= 3) {
+        stop(strings::walk_stuck);
+        return;
+    }
+    speech::speak(strings::move_failed);
+    if (auto t = target_pos(m)) {
+        start_plan(m, *t);
+        // Hold still until the new route is in: carrying on along the old one pressed the same
+        // jump again 4.9 m past its take-off (Lumière, 2026-12-09).
+        g_r.wps.clear();
+        g_r.next = 0;
+    }
+}
+
+// Is there floor within a step, `ahead` cm ahead along (dx, dy)?
+bool floor_ahead(const Me& m, double dx, double dy, double ahead) {
+    engine::Tracer t = tracer(m);
+    if (!t) return true;
+    const double step = g_grid.settings().limits.step_height;
+    const Vec3 a{m.feet.x + dx * ahead, m.feet.y + dy * ahead, m.feet.z + step};
+    const Vec3 b{a.x, a.y, m.feet.z - step};
+    const auto hit = t.line(a, b);
+    return hit && hit->blocking;
+}
+
+const LinkInfo* link_info(int id) {
+    for (const auto& l : g_links) {
+        if (l.link.id == id) return &l;
+    }
+    return nullptr;
+}
+
+// Sprinting for auto-walk. Hold to sprint: R2 held while wanted. Press to sprint: one press starts
+// it; once it's no longer wanted, a second press ends it, but only if the character still moves at
+// sprint speed on the ground (the game may end a toggled sprint by itself, and a press then would
+// start one). Not yet tested in the game in either mode.
+void set_sprint(const Me& m, bool want, uint64_t now) {
+    if (g_sprint_hold) {
+        input::hold_button(core::Button::R2, want);
+        return;
+    }
+    if (want && !g_r.sprint_on) {
+        input::press_button(core::Button::R2, 100);
+        g_r.sprint_on = true;
+        g_r.sprint_pressed = now;
+        log::write("nav", "sprint: pressed to start (press-to-sprint option)");
+    } else if (!want && g_r.sprint_on && !m.falling && now - g_r.sprint_pressed > 400) {
+        const auto& l = g_grid.settings().limits;
+        const bool sprinting = speed(m) > (l.run_speed + l.sprint_speed) / 2;
+        if (sprinting) input::press_button(core::Button::R2, 100);
+        g_r.sprint_on = false;
+        log::write("nav", sprinting ? "sprint: pressed to end" : "sprint: had already ended");
+    }
+}
+
+// Auto-walk: one frame of the leg towards waypoint `next`.
+void walk_frame(const Me& m) {
+    auto& w = g_r.wps;
+    const auto& to = w[g_r.next];
+    const auto& from = w[g_r.next - 1];
+    const bool auto_moves = g_cfg.nav.auto_moves;
+    const uint64_t now = now_ms();
+
+    // Sprint for a sprint jump's run-up, and through it.
+    bool sprint = to.move == Move::SprintJump;
+    if (to.move == Move::Walk && g_r.next + 1 < w.size() && w[g_r.next + 1].move == Move::SprintJump && flat(m.feet, to.pos) < 600) {
+        sprint = true;
+    }
+    set_sprint(m, sprint && auto_moves, now);
+
+    if (to.move == Move::Walk || to.move == Move::Drop) {
+        stick_towards(bearing_to(m, to.pos));
+        return;
+    }
+    if (!auto_moves) {
+        // Stop at the take-off and say what to do; the player takes it from there.
+        if (flat(m.feet, from.pos) < 100) {
+            log::write("nav", std::format("auto-walk stopped for the player's own {}", core::move_id(to.move)));
+            const std::string words = move_words(g_r.next);
+            stop({});
+            speech::speak(strings::now(words));
+            return;
+        }
+        stick_towards(bearing_to(m, from.pos));
+        return;
+    }
+    if (g_r.act_index != g_r.next) {
+        reset_act();
+        g_r.act_index = g_r.next;
+        g_r.act_at = now;
+    }
+    const double dirx = to.pos.x - from.pos.x, diry = to.pos.y - from.pos.y;
+    const double len = std::max(1.0, std::hypot(dirx, diry));
+    const double ux = dirx / len, uy = diry / len;
+    const double past = (m.feet.x - from.pos.x) * ux + (m.feet.y - from.pos.y) * uy;  // along the move, from take-off
+
+    switch (to.move) {
+        case Move::Jump:
+        case Move::SprintJump: {
+            // Steer at a point a little past the landing: air control is full strength in this game,
+            // so aiming at the landing itself would brake as soon as it's passed, before the edge
+            // is cleared; past it, the steering still brakes an overshoot.
+            const P3 aim{to.pos.x + ux * 60, to.pos.y + uy * 60, to.pos.z};
+            if (g_r.act == Act::None) {
+                // Jump at the edge: when the floor ends just ahead, or a little past the take-off cell's centre.
+                const bool at_edge = m.falling || (past > -30 && (past > 35 || !floor_ahead(m, ux, uy, 45)));
+                if (!at_edge) {
+                    stick_towards(bearing_to(m, aim));
+                    if (now - g_r.act_at > 6000) fail_move(m, "never reached the take-off");
+                    return;
+                }
+                // A standing jump: stop at the edge first (braking from a run takes a few cm).
+                if (to.standing && !m.falling && speed(m) > 30) {
+                    input::set_walk_stick(true, 0, 0);
+                    if (now - g_r.act_at > 8000) fail_move(m, "couldn't stop at the edge");
+                    return;
+                }
+                stick_towards(bearing_to(m, aim));
+                {
+                    input::press_button(core::Button::Cross, jump_press_ms());
+                    g_r.act = Act::Pressed;
+                    g_r.act_at = now;
+                    log::write("nav", std::format("{}{}: jump pressed {:.0f} cm past take-off, speed {:.0f}", core::move_id(to.move),
+                                                  to.standing ? " (standing)" : "", past, speed(m)));
+                }
+                return;
+            }
+            stick_towards(bearing_to(m, aim));
+            if (m.falling) g_r.saw_air = true;
+            if (!g_r.saw_air && now - g_r.act_at > 800) fail_move(m, "no jump happened");
+            else if (g_r.saw_air && !m.falling && now - g_r.act_at > 200) {
+                // Landed. advance() moves on if it was on the landing; otherwise it missed.
+                if (!(flat(m.feet, to.pos) < 150 && std::fabs(m.feet.z - to.pos.z) < 150) && !landed_past(m, from.pos, to.pos)) {
+                    fail_move(m, std::format("landed short ({:.0f} cm from the landing, {:+.0f} cm height)", flat(m.feet, to.pos), m.feet.z - to.pos.z));
+                }
+            }
+            return;
+        }
+        case Move::Mantle: {
+            stick_towards(bearing_to(m, to.pos));
+            if (past > -80 && now - g_r.act_at > 700 && g_r.presses < 3 && !m.falling) {
+                input::press_button(core::Button::Cross, jump_press_ms());
+                ++g_r.presses;
+                g_r.act_at = now;
+                log::write("nav", std::format("mantle: jump pressed ({}), {:.0f} cm up to go", g_r.presses, to.pos.z - m.feet.z));
+            } else if (g_r.presses >= 3 && now - g_r.act_at > 1500) {
+                fail_move(m, "the ledge wasn't climbed");
+            }
+            return;
+        }
+        default: break;
+    }
+
+    // The game's own traversal points: get to the start, then interact. A short-jump spot needs no
+    // button: walking into its box starts the jump (BP_ShortJumper's begin-overlap event), so walk
+    // through its middle towards the landing until the game takes over.
+    const LinkInfo* li = link_info(to.link);
+    Obj actor = li ? engine::resolve(li->actor) : Obj{};
+    if (!li || !actor) {
+        fail_move(m, "the traversal point is gone");
+        return;
+    }
+    const double reach = to.move == Move::Grapple ? li->link.radius : 90;
+    if (g_r.act == Act::None) {
+        const bool in_range = to.move == Move::Grapple ? engine::bool_prop(actor, "IsInRange").value_or(false)
+                                                       : flat(m.feet, li->link.from) < reach;
+        if (!in_range) {
+            stick_towards(bearing_to(m, li->link.from));
+            if (now - g_r.act_at > 8000) fail_move(m, "couldn't get to the traversal point");
+            return;
+        }
+        if (to.move == Move::ShortJump) {
+            stick_towards(bearing_to(m, li->link.to));
+            g_r.act = Act::Pressed;
+            g_r.act_at = now;
+            log::write("nav", std::format("short jump: walking in at {:.0f} cm from its box's middle", flat(m.feet, li->link.from)));
+            return;
+        }
+        // Face the way the move goes, then interact.
+        stick_towards(bearing_to(m, li->link.to), 0.3);
+        input::press_button(core::Button::Square, 150);
+        g_r.act = Act::Pressed;
+        g_r.act_at = now;
+        log::write("nav", std::format("{}: interact pressed at {:.0f} cm from its start", core::move_id(to.move), flat(m.feet, li->link.from)));
+        return;
+    }
+    if (m.custom) {
+        g_r.saw_custom = true;
+        g_r.act = Act::InMove;
+        g_r.custom_ended = 0;
+        // On a ladder or rope, the stick climbs: up or down.
+        if (to.move == Move::Ladder || to.move == Move::Rope) input::set_walk_stick(true, 0, to.pos.z > from.pos.z ? 1.0f : -1.0f);
+        else input::set_walk_stick(true, 0, 0);
+        return;
+    }
+    if (!g_r.saw_custom) {
+        // A short jump: keep walking through the box until it starts.
+        if (to.move == Move::ShortJump) stick_towards(bearing_to(m, li->link.to));
+        else input::set_walk_stick(true, 0, 0);
+        if (now - g_r.act_at > 2500 && !m.falling) fail_move(m, "the traversal point didn't start");
+        return;
+    }
+    input::set_walk_stick(true, 0, 0);
+    if (!g_r.custom_ended) g_r.custom_ended = now;
+    if (now - g_r.custom_ended > 1500 && !m.falling) fail_move(m, "ended away from the landing");
+}
+
+// The beacon plays only while the player is playing: not with another window in front, not while
+// the game is paused (the pause menu), and not while the game holds the player's movement (a
+// conversation or a scene; inferred to cover dialogue, logged to check). The reason is logged when
+// it changes.
+bool beacon_allowed(const Me& m) {
+    static std::string last;
+    std::string why;
+    if (!input::game_in_front()) why = "game window not in front";
+    else {
+        engine::Call paused = engine::Call::on_class("GameplayStatics", "IsGamePaused");
+        paused.obj_arg("WorldContextObject", m.pawn);
+        if (paused.invoke() && paused.boolean().value_or(false)) why = "game paused";
+        else if (call_bool(m.controller, "IsMoveInputIgnored").value_or(false)) why = "movement held by the game";
+    }
+    if (why != last) {
+        log::write("nav", why.empty() ? std::string("beacon: playing") : "beacon: quiet, " + why);
+        last = why;
+    }
+    return why.empty();
+}
+
+void guide_frame(const Me& m, const Vec3& target) {
+    const uint64_t now = now_ms();
+    // The next move ahead, named in good time and again at the take-off.
+    for (size_t k = g_r.next; k < g_r.wps.size(); ++k) {
+        if (g_r.wps[k].move == Move::Walk) continue;
+        const double d = k == g_r.next ? flat(m.feet, g_r.wps[k - 1].pos) : along_route(m, k - 1);
+        const P3& takeoff = g_r.wps[k - 1].pos;
+        const double b = bearing_to(m, takeoff);
+        auto same = [&](const P3& at) { return flat(at, takeoff) < 150 && std::fabs(at.z - takeoff.z) < 100; };
+        if (d <= 600 && d > 150 && !same(g_r.ahead_at)) {
+            g_r.ahead_at = takeoff;
+            speech::speak(strings::ahead_in(std::max(1, static_cast<int>(std::lround(d / 100))), move_words(k)));
+            cue(cue_for(g_r.wps[k].move), pan_for(b));
+        }
+        if (d <= 120 && !same(g_r.now_at)) {
+            g_r.now_at = g_r.ahead_at = takeoff;
+            speech::speak(strings::now(move_words(k)));
+            cue(cue_for(g_r.wps[k].move), pan_for(b));
+        }
+        break;
+    }
+    const P3 aim = g_r.next < g_r.wps.size() ? guide_aim(m) : p3(target);
+    const double bearing = bearing_to(m, aim);  // for the sound
+    const double word = word_bearing(m, aim);
+    if (g_r.gate_compass != compass()) {  // switched in the settings mid-route: say the new word
+        g_r.gate.reset();
+        g_r.gate_compass = compass();
+    }
+    double remaining = along_route(m, g_r.wps.size() - 1);
+    if (g_r.next >= g_r.wps.size()) remaining = flat(m.feet, p3(target));
+    // The direction when it changes (with the distance the first time), and the distance counted
+    // every 10 m, up as well as down.
+    // Quiet in the air and in a traversal move (a grapple flight said six directions and three
+    // distances in a couple of seconds), and for a moment after landing; also while the aim is
+    // under 2 m away, where its bearing swings round (three words in 0.3 s at 1.4-1.7 m). The first words after landing are the
+    // new direction and the nearest distance number.
+    if (m.falling || m.custom) g_r.landed_at = now;
+    if (now - g_r.landed_at < 400 || flat(m.feet, aim) < 200) return;
+    const int sector = g_r.gate.update(now, word);
+    int count = g_r.countdown.update(remaining / 100);
+    if (sector >= 0 && !g_r.said_distance) count = -1;  // this sentence says the distance itself
+    if (sector >= 0) {
+        core::MessageBuilder mb;
+        mb.add(compass() ? strings::compass_points[static_cast<size_t>(sector)] : strings::directions[static_cast<size_t>(sector)]);
+        if (!g_r.said_distance) {
+            const int metres = static_cast<int>(std::lround(remaining / 100));
+            mb.add(strings::metres(metres));
+            g_r.countdown.said(metres);
+        }
+        g_r.said_distance = true;
+        log::write("nav", std::format("direction {}{}: bearing {:.0f}, movement yaw {:.0f}, north {:.0f}, aim {:.0f} {:.0f} {:.0f} ({:.1f} m)", sector, compass() ? " (compass)" : "", word, m.yaw, north_yaw(),
+                                      aim.x, aim.y, aim.z, flat(m.feet, aim) / 100));
+        speech::speak(mb.build());
+    }
+    if (count > 0 && g_r.said_distance) speech::speak(strings::metres(count));
+    if (g_cfg.nav.beacon && now - g_r.last_beacon > 1200 && beacon_allowed(m)) {
+        g_r.last_beacon = now;
+        const float pitch = 1.0f + static_cast<float>(std::clamp((aim.z - m.feet.z) / 600.0, -0.4, 0.4));
+        cue(audio::Cue::Beacon, pan_for(bearing), pitch);
+    }
+}
+
+void route_frame(const Me& m) {
+    const auto target = target_pos(m);
+    if (!target) {
+        stop(strings::target_gone);
+        return;
+    }
+    const uint64_t now = now_ms();
+    // Arrived: within 2 m across, and at the target's level. Measured from the feet: from the body's
+    // middle with 3 m of slack, standing under a chest on a ledge 3.4 m up counted as arriving
+    // (Lumière, 2026-12-09). An object's location is its base, a character's is its middle.
+    const double rise = target->z - m.feet.z;
+    // A zone or a range is reached once the body is in it (see start_plan).
+    bool in_shape = false, has_shape = false;
+    if (const auto s = nav::target_shape(engine::resolve(g_r.target))) {
+        has_shape = true;
+        const double top = m.feet.z + 2 * m.half_height;
+        in_shape = flat(m.feet, p3(s->centre)) <= std::max(75.0, s->radius) && top >= s->centre.z - s->half_height &&
+                   m.feet.z <= s->centre.z + s->half_height;
+    }
+    const bool near = has_shape ? in_shape : flat(m.feet, p3(*target)) < 200 && rise > -100 && rise < 200;
+    // ...and on the ground: a jump passing over the target counted as arriving in mid-air.
+    if (near && !m.falling && !m.custom) {
+        const std::string name = g_r.name;
+        log::write("nav", std::format("arrived at {}", name));
+        stop(strings::arrived(name));
+        cue(audio::Cue::Arrived);
+        return;
+    }
+    if (g_planning) {
+        plan_frame(m, *target);
+        if (g_r.wps.empty()) {
+            if (g_r.walking) input::set_walk_stick(true, 0, 0);  // wait for the first route
+            return;
+        }
+    }
+    if (g_r.walking && input::take_stick_override()) {
+        log::write("nav", "auto-walk cancelled: the player moved the stick");
+        stop(strings::stopped);
+        return;
+    }
+    advance(m);
+    const bool in_move = g_r.act != Act::None || m.custom || m.falling;
+
+    // Replan: now and then, when off the route, and at the end of a route that stopped short.
+    if (!g_planning && !in_move) {
+        // A partial route isn't replanned on the timer: the search behind it went through everything
+        // in range (1-2 s each time in Lumière) and finds the same thing until the player reaches
+        // its end or leaves it.
+        bool replan = !g_r.partial && now - g_r.last_plan > 4000;
+        if (g_r.next >= g_r.wps.size()) {
+            replan = replan || g_r.partial || g_r.straight;
+        } else if (g_r.next > 0) {
+            // Distance from the current leg.
+            const auto& a = g_r.wps[g_r.next - 1].pos;
+            const auto& b = g_r.wps[g_r.next].pos;
+            const double lx = b.x - a.x, ly = b.y - a.y, l2 = std::max(1.0, lx * lx + ly * ly);
+            const double t = std::clamp(((m.feet.x - a.x) * lx + (m.feet.y - a.y) * ly) / l2, 0.0, 1.0);
+            const double off = std::hypot(m.feet.x - (a.x + lx * t), m.feet.y - (a.y + ly * t));
+            if (off > 250 || std::fabs(m.feet.z - (a.z + (b.z - a.z) * t)) > 300) replan = true;
+        }
+        if (replan) start_plan(m, *target);
+    }
+
+    if (g_r.walking) {
+        // Stuck: hasn't got 75 cm from where it was in 4 s. (Not "closer to the target": routes
+        // change with every replan, and a detour goes away from the target for a while.)
+        const double remaining = g_r.next < g_r.wps.size() ? along_route(m, g_r.wps.size() - 1) : flat(m.feet, p3(*target));
+        if (flat(m.feet, g_r.progress_at) > 75 || in_move || (g_planning && g_r.wps.empty())) {
+            g_r.progress_at = p3(m.feet);
+            g_r.last_progress = now;
+        }
+        if (now - g_r.last_progress > 4000) {
+            log::write("nav", std::format("auto-walk made no progress; {:.0f} cm left (stuck {})", remaining, g_r.stuck + 1));
+            if (++g_r.stuck >= 3) {
+                stop(strings::walk_stuck);
+                return;
+            }
+            // Look again around here, and keep away from where it stuck.
+            g_grid.forget_near(p3(m.feet), 300);
+            if (g_r.next < g_r.wps.size()) {
+                const auto& t = g_r.wps[g_r.next].pos;
+                const double d = std::max(1.0, flat(m.feet, t));
+                g_grid.penalize({m.feet.x + (t.x - m.feet.x) / d * 75, m.feet.y + (t.y - m.feet.y) / d * 75, m.feet.z}, 75);
+            }
+            g_r.last_progress = now;
+            start_plan(m, *target);
+        }
+        if (g_r.next < g_r.wps.size()) walk_frame(m);
+        else stick_towards(bearing_to(m, p3(*target)));
+        return;
+    }
+    guide_frame(m, *target);
+}
+
+// ---- Ledge guard ----
+
+core::LedgeGuard g_guard;
+bool g_guard_on = false;
+bool g_guard_blocking = false;
+uint64_t g_guard_last = 0;
+uint64_t g_guard_cooldown_until = 0;
+
+void unblock() {
+    if (g_guard_blocking) input::set_stick_block(false);
+    g_guard_blocking = false;
+}
+
+void guard_frame(const Me& m) {
+    const uint64_t now = now_ms();
+    if (now - g_guard_last < 30) return;
+    g_guard_last = now;
+    if (!g_guard_on || g_r.walking || battle::active() || m.custom || m.falling || now < g_guard_cooldown_until) {
+        g_guard.reset();
+        unblock();
+        return;
+    }
+    // Which way is the player going: the stick if a controller is in use, else the character's velocity.
+    const auto st = input::player_stick();
+    double dir_deg;
+    bool moving;
+    double stick_bearing = 0;
+    const bool stick_live = st.age_ms < 250 && std::hypot(st.x, st.y) > 0.35f;
+    if (stick_live) {
+        stick_bearing = std::atan2(st.x, st.y) * 180.0 / std::numbers::pi;
+        dir_deg = m.yaw + stick_bearing;
+        moving = true;
+    } else {
+        moving = speed(m) > 150;
+        dir_deg = std::atan2(m.velocity.y, m.velocity.x) * 180.0 / std::numbers::pi;
+        stick_bearing = dir_deg - m.yaw;
+    }
+    bool over_edge = false;
+    core::Drop cls = core::Drop::None;
+    // Start a warning only while the character really moves (a stick pushed in a menu moves nothing).
+    if (moving && (speed(m) > 50 || g_guard_blocking)) {
+        engine::Tracer t = tracer(m);
+        if (t) {
+            const auto& l = g_grid.settings().limits;
+            const double rad = dir_deg * std::numbers::pi / 180.0;
+            const double dx = std::cos(rad), dy = std::sin(rad);
+            const double ahead = m.radius + 40 + speed(m) * 0.15;
+            const double knee = l.step_height + 10;
+            const Vec3 at{m.feet.x + dx * ahead, m.feet.y + dy * ahead, m.feet.z};
+            // A wall ahead isn't an edge.
+            const auto wall = t.line({m.feet.x, m.feet.y, m.feet.z + knee}, {at.x, at.y, at.z + knee});
+            if (!(wall && wall->blocking && !is_pawn(wall->actor))) {
+                const double min_drop = g_grid.settings().ledge_min_drop;
+                const auto near = t.line({at.x, at.y, at.z + knee}, {at.x, at.y, at.z - min_drop});
+                if (!(near && near->blocking)) {
+                    const double depth = l.kill_fall > 0 ? l.kill_fall + 300 : 3000;
+                    const auto deep = t.line({at.x, at.y, at.z + knee}, {at.x, at.y, at.z - depth});
+                    const double drop = deep && deep->blocking ? m.feet.z - deep->impact.z : -1;
+                    // No floor at all within reach counts as a reset too.
+                    cls = core::classify_drop(l, drop, min_drop);
+                    over_edge = cls != core::Drop::None;
+                    if (over_edge && !g_guard_blocking) {
+                        log::write("nav", std::format("ledge guard: drop {:.0f} cm ({}) ahead", drop,
+                                                      cls == core::Drop::Reset ? "checkpoint reset" : "ledge"));
+                    }
+                }
+            }
+        }
+    }
+    const auto out = g_guard.update(now, over_edge, kLedgeGuardDelayMs);
+    if (out.warn) cue(audio::Cue::Edge, 0, cls == core::Drop::Reset ? kResetPitch : 1.0f);
+    if (out.block) {
+        const double rad = stick_bearing * std::numbers::pi / 180.0;
+        input::set_stick_block(true, static_cast<float>(std::sin(rad)), static_cast<float>(std::cos(rad)));
+        g_guard_blocking = true;
+    } else {
+        unblock();
+    }
+}
+
+// ---- Sound glossary (the settings menu's last category) ----
+
+void play_glossary_cue_inner(size_t index) {
+    switch (index) {
+        case 0: audio::play(audio::Cue::Edge); break;
+        case 1: audio::play(audio::Cue::Edge, 0, kResetPitch); break;
+        case 2: audio::play(audio::Cue::Jump); break;
+        case 3: audio::play(audio::Cue::Action); break;
+        case 4: audio::play(audio::Cue::Beacon); break;
+        case 5: audio::play(audio::Cue::Arrived); break;
+        case 6: audio::play(audio::Cue::ParryOnly); break;
+        case 7: audio::play(audio::Cue::DodgeOnly); break;
+        case 8: audio::play(audio::Cue::Gradient); break;
+        case 9: audio::play(audio::Cue::JumpCounter); break;
+        case 10: audio::play(audio::Cue::QteWindow); break;
+        case 11: audio::play(audio::Cue::AimTone); break;
+        default: audio::play(audio::Cue::AimOn); break;
+    }
+}
+
+// ---- Probes: measurements for docs/navigation.md ([navprobe] lines) ----
+
+engine::Ref g_probe_world;
+struct Flight {
+    bool in_air = false;
+    Vec3 start;
+    double apex = 0;
+    uint64_t t0 = 0;
+    bool sprint = false;
+    double speed = 0;
+} g_flight;
+
+void probe_level(const Me& m) {
+    const auto l = read_limits(m);
+    log::write("navprobe", std::format("level {}: {}", engine::name(engine::world()), describe(l)));
+    engine::Tracer t = tracer(m);
+    log::write("navprobe", std::format("traces {} with profile {}", t ? "available" : "UNAVAILABLE", t.profile()));
+    {
+        Obj d = engine::obj_prop(m.pawn, "BP_FallDetectorComponent");
+        const auto fmt = [](std::optional<double> v) { return v ? std::format("{:.1f}", *v) : std::string("?"); };
+        const auto on = engine::bool_prop(d, "EnableKillDetection");
+        log::write("navprobe", std::format("fall detector {}: KillDistance {}, KillTime {}, EnableKillDetection {}", d ? "found" : "NOT FOUND",
+                                           fmt(engine::number_prop(d, "KillDistance")), fmt(engine::number_prop(d, "KillTime")),
+                                           on ? (*on ? "yes" : "no") : "?"));
+    }
+    if (t) {
+        const auto t0 = Clock::now();
+        int hits = 0;
+        for (int i = 0; i < 50; ++i) {
+            const auto h = t.line({m.feet.x + i * 10, m.feet.y, m.feet.z + 200}, {m.feet.x + i * 10, m.feet.y, m.feet.z - 500});
+            hits += h && h->blocking;
+        }
+        const auto t1 = Clock::now();
+        const Vec3 c{m.pos.x, m.pos.y, m.pos.z + 5};
+        int fits = 0;
+        for (int i = 0; i < 20; ++i) {
+            const auto h = t.capsule(c, c, m.radius * 0.9, m.half_height);
+            fits += h && !h->blocking;
+        }
+        const auto t2 = Clock::now();
+        const auto us = [](auto d) { return std::chrono::duration_cast<std::chrono::microseconds>(d).count(); };
+        log::write("navprobe", std::format("50 line traces {} us ({} hit), 20 capsule fits {} us ({} fit where the player stands)",
+                                           us(t1 - t0), hits, us(t2 - t1), fits));
+        // The Climbable channel (its number is derived, not confirmed): straight down on a 1 m grid
+        // 20 m across. Floors and walls shouldn't hit; props placed as climbable should.
+        int lines = 0, climb_hits = 0;
+        std::vector<std::string> seen;
+        for (int ix = -10; ix <= 10; ++ix) {
+            for (int iy = -10; iy <= 10; ++iy) {
+                ++lines;
+                const double x = m.feet.x + ix * 100, y = m.feet.y + iy * 100;
+                const auto h = t.climbable({x, y, m.feet.z + 500}, {x, y, m.feet.z - 300});
+                if (!h || !h->blocking) continue;
+                ++climb_hits;
+                std::string n = core::readable_name(engine::name(h->actor));
+                if (seen.size() < 8 && std::find(seen.begin(), seen.end(), n) == seen.end()) seen.push_back(std::move(n));
+            }
+        }
+        std::string names;
+        for (const auto& n : seen) names += (names.empty() ? "" : ", ") + n;
+        log::write("navprobe", std::format("climbable channel: {} of {} downward lines hit within 10 m{}{}", climb_hits, lines,
+                                           names.empty() ? "" : ": ", names));
+    }
+    for (const char* cls : {"BP_ShortJumper_C", "BP_GrapplePoint_C", "BP_GPE_Rope_C", "NavLinkProxy", "ALT_NavLink", "ALT_AutoLinker"}) {
+        const auto found = engine::actors_of_class(m.pawn, cls);
+        if (!found.empty()) log::write("navprobe", std::format("  {} x{}", cls, found.size()));
+    }
+    for (const char* iface : {"BPI_CustomMoveZone_Ladder_C", "BPI_CustomMoveZone_Climbing_C", "BPI_ClimbingElement_C"}) {
+        std::string classes;
+        const auto found = engine::actors_with_interface(m.pawn, iface);
+        for (size_t i = 0; i < found.size() && i < 5; ++i) classes += " " + engine::class_name(found[i]);
+        if (!found.empty()) log::write("navprobe", std::format("  {} x{}:{}", iface, found.size(), classes));
+    }
+}
+
+void probe_frame(const Me& m) {
+    // Once per level, after the player has stood on the ground for 2 s: right at a level change the
+    // ground hasn't streamed in yet (the player falls for seconds while it loads).
+    static uint64_t grounded_since = 0;
+    const uint64_t now = now_ms();
+    if (m.falling || m.custom) grounded_since = 0;
+    else if (!grounded_since) grounded_since = now;
+    if (engine::ref(engine::world()) != g_probe_world && grounded_since && now - grounded_since > 2000) {
+        g_probe_world = engine::ref(engine::world());
+        probe_level(m);
+    }
+    // Every jump and fall: from where, how far, how high, at what speed. Calibrates the jump maths.
+    if (m.falling && !m.custom) {
+        if (!g_flight.in_air) {
+            g_flight = {true, m.feet, m.feet.z, now_ms(), engine::bool_prop(m.pawn, "bSprintHeld").value_or(false), speed(m)};
+        }
+        g_flight.apex = std::max(g_flight.apex, m.feet.z);
+    } else if (g_flight.in_air) {
+        g_flight.in_air = false;
+        const double d = std::hypot(m.feet.x - g_flight.start.x, m.feet.y - g_flight.start.y);
+        log::write("navprobe", std::format("air: {:.0f} cm flat, {:+.0f} cm height, rose {:.0f}, {} ms, take-off speed {:.0f}{}", d,
+                                           m.feet.z - g_flight.start.z, g_flight.apex - g_flight.start.z, now_ms() - g_flight.t0,
+                                           g_flight.speed, g_flight.sprint ? ", sprint held" : ""));
+    }
+}
+
+// Says the new facing when the game turns the camera by itself (see core::CameraTurnWatch). Not in
+// battle, and not across a level change (a new level starts from wherever its spawn faces).
+core::CameraTurnWatch g_cam_watch;
+
+void camera_watch_frame(const Me& m) {
+    // By address and name: a new level can be loaded at a freed one's address.
+    static Obj world;
+    static std::string world_name;
+    Obj w = engine::world();
+    std::string name = w ? engine::name(w) : std::string();
+    if (battle::active() || w.p != world.p || name != world_name) {
+        world = w;
+        world_name = std::move(name);
+        g_cam_watch.reset();
+        return;
+    }
+    const auto yaw = engine::number_field(engine::struct_prop(m.controller, "ControlRotation"), "Yaw");
+    if (!yaw) return;
+    if (g_cam_watch.update(now_ms(), *yaw, input::look_input_age_ms())) {
+        const int k = core::compass_sector(*yaw - north_yaw());
+        log::write("nav", std::format("camera turned by the game: yaw {:.0f}, {}", *yaw, strings::compass_points[static_cast<size_t>(k)]));
+        speech::speak(strings::facing(strings::compass_points[static_cast<size_t>(k)]));
+    }
+}
+
+}  // namespace
+
+// ---- Public ----
+
+double movement_yaw(Obj pawn, Obj controller) {
+    if (pawn && engine::bool_prop(pawn, "UseCachedAimingRotationForInputs").value_or(false)) {
+        if (auto y = engine::number_field(engine::struct_prop(pawn, "CachedAimingRotation"), "Yaw")) return *y;
+    }
+    if (pawn) {
+        engine::Call c(pawn, "GetAimingRotation");
+        if (c && !c.takes_inputs() && c.invoke()) {
+            if (auto y = engine::number_field(c.struct_out("ReturnValue"), "Yaw")) return *y;
+        }
+    }
+    return engine::number_field(engine::struct_prop(controller, "ControlRotation"), "Yaw").value_or(0);
+}
+
+bool compass_mode() { return compass(); }
+
+double north_yaw() {
+    static std::string level;
+    static double north = 0;
+    Obj w = engine::world();
+    const std::string name = w ? engine::name(w) : std::string();
+    if (name != level) {
+        level = name;
+        const auto n = core::level_north_yaw(name);
+        north = n.value_or(0);
+        if (!n) log::write("nav", std::format("level {} isn't in the game's level table: compass north is the map's +X", name));
+        else log::write("nav", std::format("level {}: compass north at yaw {:.0f}", name, north));
+    }
+    return north;
+}
+
+// At start, and again whenever the settings menu changes something: the grid is built once only
+// (it holds what's been learnt of the level), and the ledge guard follows the setting only when
+// the setting itself changed, so a guard switched with its chord stays as the player left it.
+void set_config(const core::Config& config) {
+    static bool first = true;
+    if (first || config.nav.ledge_guard != g_cfg.nav.ledge_guard) g_guard_on = config.nav.ledge_guard;
+    if (first) g_grid = core::NavGrid(core::NavSettings{});
+    first = false;
+    g_cfg = config;
+}
+
+bool active() { return g_r.active; }
+bool walking() { return g_r.active && g_r.walking; }
+
+void start(engine::Ref target, std::string name, bool walk) {
+    const auto m = me();
+    if (!m) {
+        speech::speak(strings::not_in_world);
+        return;
+    }
+    if (g_r.active) release_controls();
+    read_sprint_mode();
+    g_r = Route{};
+    g_r.active = true;
+    g_r.walking = walk;
+    g_r.target = target;
+    g_r.name = std::move(name);
+    g_r.last_progress = now_ms();
+    log::write("nav", std::format("{} to {}", walk ? "auto-walk" : "guide", g_r.name));
+    speech::speak(walk ? strings::walking_to(g_r.name) : strings::guiding_to(g_r.name));
+    if (auto t = target_pos(*m)) start_plan(*m, *t);
+}
+
+void stop(std::string_view say) {
+    if (g_r.active) release_controls();
+    g_r = Route{};
+    g_planning = false;
+    if (!say.empty()) speech::speak(say);
+}
+
+void frame() {
+    static uint64_t last = 0;
+    const uint64_t now = now_ms();
+    // The planner gets its time every frame; the rest runs at about 50 Hz.
+    const bool slow_tick = now - last >= 20;
+    if (!slow_tick && !(g_r.active && g_planning)) return;
+    if (slow_tick) last = now;
+    const auto m = me();
+    if (!m) {
+        if (g_r.active) stop({});
+        unblock();
+        return;
+    }
+    if (slow_tick) probe_frame(*m);
+    if (g_r.active) {
+        if (slow_tick) route_frame(*m);
+        else if (auto t = target_pos(*m)) plan_frame(*m, *t);
+    }
+    if (slow_tick) guard_frame(*m);
+    if (slow_tick) camera_watch_frame(*m);
+}
+
+void camera_turned_by_mod() { g_cam_watch.reset(); }
+
+void on_screen_activated(Obj screen, bool stops_walking) {
+    if (stops_walking && g_r.walking) {
+        log::write("nav", std::format("auto-walk stopped: {} opened", engine::class_name(screen)));
+        stop({});
+    }
+    // A menu or dialogue: the stick is the menu's now.
+    g_guard.reset();
+    unblock();
+    g_guard_cooldown_until = now_ms() + 500;
+}
+
+void on_fall_kill() {
+    const auto m = me();
+    log::write("navprobe", m ? std::format("fall detector: killed by a fall at {:.0f} {:.0f} {:.0f}", m->feet.x, m->feet.y, m->feet.z)
+                             : std::string("fall detector: killed by a fall"));
+}
+
+void toggle_ledge_guard() {
+    g_guard_on = !g_guard_on;
+    if (!g_guard_on) {
+        g_guard.reset();
+        unblock();
+    }
+    log::write("nav", std::format("ledge guard {}", g_guard_on ? "on" : "off"));
+    speech::speak(g_guard_on ? strings::ledge_guard_on : strings::ledge_guard_off);
+}
+
+void play_glossary_cue(size_t index) {
+    if (g_cfg.nav.cue_volume == 0) speech::speak(strings::cues_off);
+    play_glossary_cue_inner(index);
+}
+
+}  // namespace e33::ui::route

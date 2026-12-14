@@ -25,27 +25,57 @@ and back, L1/R1 for tabs) is CommonUI's own input data, not in these contexts.
 | D-pad left | looking direction |
 | D-pad right | battle target right only (the left stick also targets); nothing in exploration |
 
-**Mod button (decided):** hold Create/Share for about 150 ms to enter the mod layer; a shorter tap is
-passed to the game as a normal press (pause). The D-pad stays entirely free.
+**Mod button (decided):** hold Select (Create/Share) for about 100 ms to enter the mod layer; a
+shorter tap is passed to the game as a normal press (pause). The mod speaks the classic PlayStation
+names: X, Circle, Square, Triangle, Select, Start (the ini keeps its ids: cross, share, options).
 
-## Mod commands (defaults; change them in `paintedaccess.ini`)
+## Mod commands (defaults; change them in the settings menu or `paintedaccess.ini`)
 
-| Command | Controller (hold Share, then) | Keyboard |
+The player's own layout, made the defaults on 2026-12-12. D-pad down is still free.
+
+| Command | Controller (hold Select, then) | Keyboard |
 |---|---|---|
 | next item / previous item | R1 / L1 | `]` / `[` |
 | next category / previous category | R2 / L2 | Page Down / Page Up |
-| where is it (selected item's distance and direction) | Cross | `\` |
+| where is it (selected item's distance and direction) | X | `\` |
 | guide me (spoken turns along the path; again to stop) | Square | Home |
-| walk there (auto-walk; again to stop) | Triangle | End |
+| autowalk (again to stop) | Triangle | End |
 | stop | Circle | Delete |
 | facing (compass) | R3 | Insert |
-| help (every binding) | Options | F1 |
+| snap camera to compass | right stick up | none |
+| snap camera left / right (next compass point) | right stick left / right | none |
+| ledge guard on/off | D-pad up | F6 |
+| objective (story point) | D-pad right | F8 |
+| settings menu (anywhere) | Start | F2 |
+| help (every binding), outside battle; in battle it's the settings menu's last entry | D-pad left | F1 |
+| repeat last line (anywhere) | D-pad down | F3 |
 | reset speech | L3 | F9 |
-| timeline, in battle (who acts now and next) | Cross | `\` |
 | next / previous fighter, in battle (review lists) | right stick right / left | `]` / `[` |
 | next / previous detail of that fighter | right stick down / up | Page Down / Page Up |
 
-Buttons pressed while Share is held never reach the game, even if Share is let go first.
+Buttons pressed while Select is held never reach the game, even if Select is let go first.
+
+## Settings menu
+
+Hold Select and press Start (or F2) to open it; the same again closes it. While it's open the
+game sees neither the controller nor the keyboard (Alt+Tab and the Windows keys still work), and
+inputs still held when it closes stay hidden until released. The game is not paused.
+
+| | Controller | Keyboard |
+|---|---|---|
+| move | D-pad up / down | Up / Down |
+| change a value | D-pad left / right, or X | Left / Right, or Enter |
+| open a category; set a binding | X | Enter |
+| back; close at the top | Circle | Escape |
+| unbind a command | Square | Delete or Backspace |
+| close | Start | F2 |
+
+Categories: Speech, Controller (mod button, hold time), Combat, Navigation (autowalk does jumps,
+ledge guard, guide beacon, sound cue volume, direction words), Controller commands,
+Keyboard commands, Help. A binding is set by pressing the new input; an input another command
+uses in the same context moves to that command (they swap). Escape or Circle cancels. Each
+change takes effect at once and is saved to `paintedaccess.ini`, which is rewritten without any
+comments of your own.
 
 ## Keyboard keys the game uses (outside debug and photo mode)
 
@@ -60,6 +90,8 @@ Home, End, Page Up, Page Down, Insert, Delete.
 - Parry (R1), dodge (Circle), jump (Cross), gradient counter, jump counter, QTE and skill buttons:
   plain Pressed triggers, no modifiers. They fire on the frame the press is seen.
 - Fire on release: dialogue confirm, leave and auto-skip; pause menu; game menu; sprint.
+- Sprint is held by default; the game's options can make it a press instead
+  (`ConfigurableGameUserSettings.GetEnableHoldInputToSprint`).
 - Hold: flee and skip turn (1 s, once), heal party (1 s), camera hold (0.5 s); camera tap 0.2 s.
 - Debug bindings ship behind a modifier chord: DebugTeleport on the numpad, DebugRequestAutoSave (C),
   DebugForceLoadLastSave (V). Whether the chord is ever active in the retail game is unknown.

@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 
+#include "core/ledge_guard.h"
 #include "core/pad_filter.h"
 #include "core/strings.h"
 #include "log.h"
@@ -19,13 +20,33 @@
 
 namespace e33::input {
 
+bool game_in_front() {
+    const HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &pid);
+    return pid == GetCurrentProcessId();
+}
+
 namespace {
 
 using core::Button;
 
-core::Config g_config;
+core::Config g_config;  // under g_pad_mutex
 std::mutex g_queue_mutex;
 std::vector<core::Command> g_queue;
+
+std::atomic<bool> g_menu_on{false};
+std::mutex g_menu_mutex;
+std::vector<MenuEvent> g_menu_events;
+
+void push_menu(const MenuEvent& e) {
+    std::lock_guard lock(g_menu_mutex);
+    if (g_menu_events.size() < 64) g_menu_events.push_back(e);
+}
+
+// The keyboard thread's copy of the key bindings.
+std::mutex g_keys_mutex;
+std::array<int, core::kCommandCount> g_keys{};
 
 void push(core::Command c) {
     std::lock_guard lock(g_queue_mutex);
@@ -62,6 +83,20 @@ uint32_t stick_bits(const XINPUT_GAMEPAD& g, uint32_t previous) {
     return core::bit(y > 0 ? Button::RStickUp : Button::RStickDown);
 }
 
+// Everything the player can press, for speech (see speech::note_press): buttons, triggers, and
+// each stick's direction past halfway (menus move with the left stick).
+uint32_t press_bits(const XINPUT_GAMEPAD& g) {
+    const auto dir = [](int x, int y, int shift) -> uint32_t {
+        if (std::max(std::abs(x), std::abs(y)) < 16000) return 0;
+        if (std::abs(x) >= std::abs(y)) return 1u << (shift + (x > 0 ? 1 : 0));
+        return 1u << (shift + 2 + (y > 0 ? 1 : 0));
+    };
+    uint32_t m = g.wButtons;
+    if (g.bLeftTrigger > 128) m |= 1u << 16;
+    if (g.bRightTrigger > 128) m |= 1u << 17;
+    return m | dir(g.sThumbLX, g.sThumbLY, 18) | dir(g.sThumbRX, g.sThumbRY, 22);
+}
+
 uint32_t to_mask(const XINPUT_GAMEPAD& g) {
     uint32_t m = 0;
     for (const auto& e : kMap) {
@@ -91,6 +126,10 @@ struct Pad {
     XINPUT_GAMEPAD last_out{};
     DWORD packet_bias = 0;  // bumped when our changes alter what the game sees, so it re-reads
     uint32_t stick = 0;     // right stick direction bits, for hysteresis
+    uint32_t pressed = 0;   // press_bits last poll, to see new presses
+    bool in_menu = false;
+    uint32_t menu_prev = 0;   // held last poll in menu mode, to see new presses
+    uint32_t menu_latch = 0;  // held as the menu closed: hidden from the game and the mod until released
 };
 
 std::atomic<bool> g_walk_on{false};
@@ -109,6 +148,40 @@ void apply_walk(XINPUT_GAMEPAD& g) {
     g.sThumbLY = static_cast<SHORT>(std::clamp(g_walk_y.load(), -1.0f, 1.0f) * 32767);
 }
 
+// Camera look input from the player: the right stick past its dead zone, or the mouse moving.
+std::atomic<uint64_t> g_look_at{0};
+constexpr int kRightStickDeadzone = 8689;  // XInput's right-stick dead zone
+
+// The player's own stick, for the ledge guard, and its block.
+std::atomic<float> g_player_x{0}, g_player_y{0};
+std::atomic<uint64_t> g_player_read{0};
+std::atomic<bool> g_block_on{false};
+std::atomic<float> g_block_nx{0}, g_block_ny{0};
+
+void apply_block(XINPUT_GAMEPAD& g) {
+    if (!g_block_on.load() || g_walk_on.load()) return;
+    float x = g.sThumbLX / 32767.0f, y = g.sThumbLY / 32767.0f;
+    core::remove_stick_component(x, y, g_block_nx.load(), g_block_ny.load());
+    g.sThumbLX = static_cast<SHORT>(std::clamp(x, -1.0f, 1.0f) * 32767);
+    g.sThumbLY = static_cast<SHORT>(std::clamp(y, -1.0f, 1.0f) * 32767);
+}
+
+// Buttons pressed for the player (auto-moves): a deadline per button; UINT64_MAX while held.
+std::mutex g_inject_mutex;
+std::array<uint64_t, core::kButtonCount> g_inject_until{};
+
+void apply_injected(XINPUT_GAMEPAD& g) {
+    const uint64_t now = GetTickCount64();
+    uint32_t mask = 0;
+    {
+        std::lock_guard lock(g_inject_mutex);
+        for (size_t i = 0; i < core::kButtonCount; ++i) {
+            if (g_inject_until[i] > now) mask |= core::bit(static_cast<Button>(i));
+        }
+    }
+    if (mask) apply(g, 0, mask);
+}
+
 using GetStateFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
 GetStateFn g_real_get_state = nullptr;
 std::mutex g_pad_mutex;
@@ -122,21 +195,61 @@ DWORD WINAPI get_state_detour(DWORD user, XINPUT_STATE* state) {
     if (!pad.filter) {
         pad.filter = std::make_unique<core::PadFilter>(g_config.mod_button, static_cast<uint32_t>(g_config.hold_ms));
     }
+    if (const uint32_t pb = press_bits(state->Gamepad); pb & ~pad.pressed) {
+        speech::note_press();
+        pad.pressed = pb;
+    } else {
+        pad.pressed = pb;
+    }
     pad.stick = stick_bits(state->Gamepad, pad.stick);
     const uint32_t raw = to_mask(state->Gamepad);
-    const auto out = pad.filter->update(GetTickCount64(), raw | pad.stick);
-    apply(state->Gamepad, out.suppress, out.inject);
+    const uint32_t held = raw | pad.stick;
+    if (g_menu_on.load()) {
+        // The menu has the controller: new presses go to it, the game sees a pad at rest.
+        if (!pad.in_menu) pad.menu_prev = held;  // what opened the menu isn't a menu press
+        pad.in_menu = true;
+        for (size_t i = 0; i < core::kButtonCount; ++i) {
+            const Button b = static_cast<Button>(i);
+            if ((held & ~pad.menu_prev) & core::bit(b)) push_menu({true, b, 0});
+        }
+        pad.menu_prev = held;
+        pad.menu_latch = held;
+        state->Gamepad = XINPUT_GAMEPAD{};
+        if (std::memcmp(&state->Gamepad, &pad.last_out, sizeof pad.last_out) != 0) {
+            pad.last_out = state->Gamepad;
+            ++pad.packet_bias;
+        }
+        state->dwPacketNumber += pad.packet_bias;
+        return r;
+    }
+    if (pad.in_menu) {
+        pad.in_menu = false;
+        pad.filter = std::make_unique<core::PadFilter>(g_config.mod_button, static_cast<uint32_t>(g_config.hold_ms));
+    }
+    pad.menu_latch &= held;
+    const auto out = pad.filter->update(GetTickCount64(), held & ~pad.menu_latch);
+    apply(state->Gamepad, out.suppress | pad.menu_latch, out.inject);
     // While the mod button is held the right stick belongs to the mod: the game must not see the
     // smaller movements either (camera in free aim, text scrolling).
     if (raw & core::bit(g_config.mod_button)) state->Gamepad.sThumbRX = state->Gamepad.sThumbRY = 0;
-    if (user == 0) apply_walk(state->Gamepad);
+    if (user == 0) {
+        if (std::abs(state->Gamepad.sThumbRX) > kRightStickDeadzone || std::abs(state->Gamepad.sThumbRY) > kRightStickDeadzone) {
+            g_look_at = GetTickCount64();
+        }
+        g_player_x = state->Gamepad.sThumbLX / 32767.0f;
+        g_player_y = state->Gamepad.sThumbLY / 32767.0f;
+        g_player_read = GetTickCount64();
+        apply_walk(state->Gamepad);
+        apply_block(state->Gamepad);
+        apply_injected(state->Gamepad);
+    }
     if (std::memcmp(&state->Gamepad, &pad.last_out, sizeof pad.last_out) != 0) {
         pad.last_out = state->Gamepad;
         ++pad.packet_bias;
     }
     state->dwPacketNumber += pad.packet_bias;
 
-    if (out.entered_by_hold && g_config.announce_mod_layer) speech::speak(strings::mod_layer, true);
+    if (out.entered_by_hold && g_config.announce_mod_layer) speech::speak(strings::mod_layer);
     for (Button b : out.chords) {
         // Every command on the button; the game thread keeps the one for the current context.
         const auto cmds = g_config.commands_for_button(b);
@@ -170,23 +283,86 @@ bool hook_xinput() {
 
 // ---- Keyboard ----
 
-bool game_in_front() {
-    const HWND fg = GetForegroundWindow();
-    DWORD pid = 0;
-    if (fg) GetWindowThreadProcessId(fg, &pid);
-    return pid == GetCurrentProcessId();
+
+// Keys while the menu is open: each key-down goes to the menu, and the game never sees the key
+// (its key-up included, even if the menu has closed by then). Alt combinations and the Windows
+// keys pass, so Alt+Tab still works. Held down, a key repeats its key-down: the arrows keep
+// moving, as in any menu, but other keys count once, so Enter held doesn't flip a switch over
+// and over.
+std::array<std::atomic<bool>, 256> g_key_blocked{};
+
+LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
+    if (code == HC_ACTION) {
+        const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam);
+        const DWORD vk = k->vkCode & 0xFF;
+        const bool down = wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN;
+        const bool passes = (k->flags & LLKHF_INJECTED) || (k->flags & LLKHF_ALTDOWN) || vk == VK_LWIN || vk == VK_RWIN ||
+                            vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU;
+        if (g_key_blocked[vk].load()) {
+            if (!down) g_key_blocked[vk] = false;
+            else if (g_menu_on.load() && vk >= VK_LEFT && vk <= VK_DOWN) push_menu({false, Button{}, static_cast<int>(vk)});
+            return 1;
+        }
+        if (down && !passes && g_menu_on.load() && game_in_front()) {
+            g_key_blocked[vk] = true;
+            speech::note_press();
+            push_menu({false, Button{}, static_cast<int>(vk)});
+            return 1;
+        }
+    }
+    return CallNextHookEx(nullptr, code, wparam, lparam);
+}
+
+LRESULT CALLBACK mouse_hook(int code, WPARAM wparam, LPARAM lparam) {
+    if (code == HC_ACTION && wparam == WM_MOUSEMOVE) g_look_at = GetTickCount64();
+    return CallNextHookEx(nullptr, code, wparam, lparam);
+}
+
+DWORD WINAPI keyboard_hook_thread(LPVOID) {
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&keyboard_hook), &self);
+    HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, keyboard_hook, self, 0);
+    if (!hook) {
+        log::error("input: keyboard hook failed (error {}); the settings menu can't take keys", GetLastError());
+        return 0;
+    }
+    // Only notes the time: the game's own mouse input is untouched.
+    HHOOK mouse = SetWindowsHookExW(WH_MOUSE_LL, mouse_hook, self, 0);
+    if (!mouse) log::error("input: mouse hook failed (error {}); camera turns by mouse may be announced", GetLastError());
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    }
+    if (mouse) UnhookWindowsHookEx(mouse);
+    UnhookWindowsHookEx(hook);
+    return 0;
 }
 
 DWORD WINAPI keyboard_thread(LPVOID) {
     std::array<bool, 256> down{};
+    std::array<bool, 256> any_down{};
     for (;;) {
         Sleep(15);
+        std::array<int, core::kCommandCount> keys;
+        {
+            std::lock_guard lock(g_keys_mutex);
+            keys = g_keys;
+        }
+        // In the menu, keys are the menu's: still track them, so one held as it closes isn't
+        // taken as a new press.
+        const bool menu = g_menu_on.load();
         const bool front = game_in_front();
-        for (size_t i = 0; i < core::kCommandCount; ++i) {
-            const int vk = g_config.keys[i];
-            if (vk <= 0 || vk > 255) continue;
+        // Any key newly pressed (not mouse buttons) counts as a press for speech.
+        for (int vk = 8; vk < 255; ++vk) {
             const bool now = front && (GetAsyncKeyState(vk) & 0x8000) != 0;
-            if (now && !down[static_cast<size_t>(vk)]) push(static_cast<core::Command>(i));  // each command sharing the key gets its own entry
+            if (now && !any_down[static_cast<size_t>(vk)]) speech::note_press();
+            any_down[static_cast<size_t>(vk)] = now;
+        }
+        for (size_t i = 0; i < core::kCommandCount; ++i) {
+            const int vk = keys[i];
+            if (vk <= 0 || vk > 255) continue;
+            const bool now = front && ((GetAsyncKeyState(vk) & 0x8000) != 0 || g_key_blocked[static_cast<size_t>(vk)].load());
+            if (now && !down[static_cast<size_t>(vk)] && !menu) push(static_cast<core::Command>(i));  // each command sharing the key gets its own entry
             down[static_cast<size_t>(vk)] = now;
         }
     }
@@ -196,8 +372,10 @@ DWORD WINAPI keyboard_thread(LPVOID) {
 
 bool install(const core::Config& config) {
     g_config = config;
+    g_keys = config.keys;
     const bool pad = hook_xinput();
     if (HANDLE t = CreateThread(nullptr, 0, keyboard_thread, nullptr, 0, nullptr)) CloseHandle(t);
+    if (HANDLE t = CreateThread(nullptr, 0, keyboard_hook_thread, nullptr, 0, nullptr)) CloseHandle(t);
     log::info("input: controller hook {}, mod button {} (hold {} ms), keyboard polling on",
               pad ? "on" : "OFF", core::button_id(config.mod_button), config.hold_ms);
     return pad;
@@ -211,6 +389,67 @@ void set_walk_stick(bool on, float x, float y) {
 }
 
 bool take_stick_override() { return g_walk_override.exchange(false); }
+
+uint64_t look_input_age_ms() {
+    const uint64_t at = g_look_at.load();
+    return at ? GetTickCount64() - at : UINT64_MAX;
+}
+
+void press_button(core::Button b, unsigned ms) {
+    std::lock_guard lock(g_inject_mutex);
+    g_inject_until[static_cast<size_t>(b)] = GetTickCount64() + ms;
+}
+
+void hold_button(core::Button b, bool down) {
+    std::lock_guard lock(g_inject_mutex);
+    g_inject_until[static_cast<size_t>(b)] = down ? UINT64_MAX : 0;
+}
+
+void release_all_buttons() {
+    std::lock_guard lock(g_inject_mutex);
+    g_inject_until.fill(0);
+}
+
+Stick player_stick() {
+    const uint64_t read = g_player_read.load();
+    Stick s{g_player_x.load(), g_player_y.load(), UINT64_MAX};
+    if (read) s.age_ms = GetTickCount64() - read;
+    return s;
+}
+
+void set_stick_block(bool on, float nx, float ny) {
+    g_block_nx = nx;
+    g_block_ny = ny;
+    g_block_on = on;
+}
+
+void apply_config(const core::Config& config) {
+    {
+        std::lock_guard lock(g_pad_mutex);
+        const bool rebuild = config.mod_button != g_config.mod_button || config.hold_ms != g_config.hold_ms;
+        g_config = config;
+        if (rebuild) {
+            for (Pad& p : g_pads) p.filter.reset();
+        }
+    }
+    std::lock_guard lock(g_keys_mutex);
+    g_keys = config.keys;
+}
+
+void set_menu_mode(bool on) {
+    g_menu_on = on;
+    if (!on) {
+        std::lock_guard lock(g_menu_mutex);
+        g_menu_events.clear();
+    }
+}
+
+std::vector<MenuEvent> take_menu_events() {
+    std::lock_guard lock(g_menu_mutex);
+    std::vector<MenuEvent> out;
+    out.swap(g_menu_events);
+    return out;
+}
 
 std::vector<core::Command> take_commands() {
     std::lock_guard lock(g_queue_mutex);

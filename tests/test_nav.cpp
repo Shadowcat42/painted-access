@@ -1,0 +1,669 @@
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+
+#include "core/ledge_guard.h"
+#include "core/navgrid.h"
+#include "core/traversal.h"
+
+using namespace e33::core;
+
+namespace {
+
+struct Box {
+    double x0, y0, z0, x1, y1, z1;
+};
+
+// Does the segment a-b pass through the box? (slab test)
+bool hits(const Box& b, const P3& p, const P3& q) {
+    double t0 = 0, t1 = 1;
+    const double o[3] = {p.x, p.y, p.z}, d[3] = {q.x - p.x, q.y - p.y, q.z - p.z};
+    const double lo[3] = {b.x0, b.y0, b.z0}, hi[3] = {b.x1, b.y1, b.z1};
+    for (int i = 0; i < 3; ++i) {
+        if (std::fabs(d[i]) < 1e-9) {
+            if (o[i] < lo[i] || o[i] > hi[i]) return false;
+            continue;
+        }
+        double a = (lo[i] - o[i]) / d[i], c = (hi[i] - o[i]) / d[i];
+        if (a > c) std::swap(a, c);
+        t0 = std::max(t0, a);
+        t1 = std::min(t1, c);
+        if (t0 > t1) return false;
+    }
+    return true;
+}
+
+// A synthetic world: floor heights by position, solid boxes for line checks, and an optional
+// per-tick query budget to exercise resuming.
+struct TestWorld : WorldOracle {
+    std::function<std::vector<double>(double, double)> floors_at = [](double, double) { return std::vector<double>{0}; };
+    std::vector<Box> solids;
+    int tick_budget = -1;
+    int used = 0;
+    int total = 0;
+
+    std::vector<double> floors(double x, double y, double top, double bottom) override {
+        ++used;
+        ++total;
+        std::vector<double> out;
+        for (double f : floors_at(x, y)) {
+            if (f <= top && f >= bottom) out.push_back(f);
+        }
+        return out;
+    }
+    bool clear(const P3& a, const P3& b) override {
+        ++used;
+        ++total;
+        return std::none_of(solids.begin(), solids.end(), [&](const Box& s) { return hits(s, a, b); });
+    }
+    std::function<bool(const P3&)> climbable_at = [](const P3&) { return true; };
+    bool climbable(const P3& a, const P3& b) override {
+        ++used;
+        ++total;
+        return climbable_at({(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2});
+    }
+    bool sweep(const P3& a, const P3& b, double radius, double half_height) override {
+        ++used;
+        ++total;
+        // The capsule's centre against each box grown by the capsule (a box approximation).
+        return std::none_of(solids.begin(), solids.end(), [&](const Box& s) {
+            const Box g{s.x0 - radius, s.y0 - radius, s.z0 - half_height, s.x1 + radius, s.y1 + radius, s.z1 + half_height};
+            return hits(g, a, b);
+        });
+    }
+    bool out_of_time() override { return tick_budget >= 0 && used >= tick_budget; }
+};
+
+PlanStatus plan(TestWorld& w, NavGrid& g, Planner& p, P3 start, P3 goal, int* ticks = nullptr) {
+    PlanRequest r;
+    r.start = start;
+    r.goal = goal;
+    r.max_range = 4000;
+    p.start(g, r);
+    int n = 0;
+    PlanStatus s;
+    do {
+        w.used = 0;
+        s = p.run(w);
+        ++n;
+    } while (s == PlanStatus::Searching && n < 100000);
+    if (ticks) *ticks = n;
+    return s;
+}
+
+bool has_move(const std::vector<Waypoint>& r, Move m) {
+    return std::any_of(r.begin(), r.end(), [&](const Waypoint& w) { return w.move == m; });
+}
+
+}  // namespace
+
+TEST_CASE("jump physics from the movement values") {
+    MoveLimits m;  // stock: JumpZVelocity 420, gravity 980
+    CHECK(jump_apex(m) == doctest::Approx(90).epsilon(0.01));
+    const auto flat = jump_reach(m, m.run_speed, 0);
+    REQUIRE(flat);
+    CHECK(*flat == doctest::Approx(375 * (2 * 420.0 / 980) * 0.85).epsilon(0.001));
+    CHECK(*jump_reach(m, m.run_speed, -200) > *flat);  // landing lower carries further
+    CHECK_FALSE(jump_reach(m, m.run_speed, 150));      // above the apex
+}
+
+TEST_CASE("drops are classified by the fall detector's reset distance") {
+    MoveLimits m;  // the detector's defaults: 18 m, 5 s
+    CHECK(classify_drop(m, 50, 100) == Drop::None);
+    CHECK(classify_drop(m, 300, 100) == Drop::Ledge);
+    CHECK(classify_drop(m, -1, 100) == Drop::Reset);  // no floor below at all
+    CHECK(classify_drop(m, 1200, 100) == Drop::Ledge);
+    // 15 m straight down is short of 18 m, but sideways travel at sprint speed takes it past.
+    CHECK(classify_drop(m, 1500, 100) == Drop::Reset);
+    m.kill_fall = 1000;
+    CHECK(classify_drop(m, 500, 100) == Drop::Ledge);
+    CHECK(classify_drop(m, 800, 100) == Drop::Reset);
+    m.kill_fall = 0;  // detection off: only the timer
+    CHECK(classify_drop(m, 5000, 100) == Drop::Ledge);
+}
+
+TEST_CASE("open ground: one straight leg") {
+    TestWorld w;
+    NavGrid g;
+    Planner p;
+    REQUIRE(plan(w, g, p, {10, 10, 0}, {1010, 10, 0}) == PlanStatus::Found);
+    const auto& r = p.route();
+    CHECK(r.size() == 2);
+    CHECK(std::all_of(r.begin(), r.end(), [](const Waypoint& x) { return x.move == Move::Walk; }));
+    CHECK(flat_distance(r.back().pos, {1010, 10, 0}) <= 150);
+}
+
+TEST_CASE("goes round someone standing in the way, and through a crowd with no way round") {
+    TestWorld w;
+    NavGrid g;
+    Planner p;
+    g.set_people({{510, 10, 0}}, 75);
+    REQUIRE(plan(w, g, p, {10, 10, 0}, {1010, 10, 0}) == PlanStatus::Found);
+    const auto& r = p.route();
+    for (size_t i = 1; i < r.size(); ++i) {
+        for (int k = 0; k <= 20; ++k) {
+            const double t = k / 20.0;
+            const P3 at{r[i - 1].pos.x + (r[i].pos.x - r[i - 1].pos.x) * t, r[i - 1].pos.y + (r[i].pos.y - r[i - 1].pos.y) * t, 0};
+            CHECK(flat_distance(at, {510, 10, 0}) > 50);
+        }
+    }
+    // A corridor two cells wide, filled across by people: still a route, through them.
+    TestWorld c;
+    c.floors_at = [](double, double y) { return y >= 0 && y < 100 ? std::vector<double>{0} : std::vector<double>{}; };
+    NavGrid g2;
+    Planner p2;
+    g2.set_people({{500, 25, 0}, {500, 75, 0}}, 75);
+    CHECK(plan(c, g2, p2, {25, 25, 0}, {1000, 25, 0}) == PlanStatus::Found);
+}
+
+TEST_CASE("walks around a wall instead of into it") {
+    TestWorld w;
+    const Box wall{400, -500, -100, 450, 500, 1000};
+    w.solids = {wall};
+    w.floors_at = [&](double x, double y) {
+        if (x >= wall.x0 && x <= wall.x1 && y >= wall.y0 && y <= wall.y1) return std::vector<double>{};
+        return std::vector<double>{0};
+    };
+    NavGrid g;
+    Planner p;
+    REQUIRE(plan(w, g, p, {10, 10, 0}, {1010, 10, 0}) == PlanStatus::Found);
+    const auto& r = p.route();
+    bool went_round = false;
+    for (size_t i = 0; i < r.size(); ++i) {
+        if (std::fabs(r[i].pos.y) > 500) went_round = true;
+        if (i == 0) continue;
+        const P3 a{r[i - 1].pos.x, r[i - 1].pos.y, 50}, b{r[i].pos.x, r[i].pos.y, 50};
+        CHECK_FALSE(hits(wall, a, b));
+    }
+    CHECK(went_round);
+    CHECK(r.size() <= 6);  // smoothed into a few legs, not one per cell
+}
+
+TEST_CASE("jumps a short gap, sprint-jumps a wider one, and gives up on one too wide") {
+    auto gap_world = [](double from, double to) {
+        TestWorld w;
+        w.floors_at = [=](double x, double) { return x >= from && x < to ? std::vector<double>{} : std::vector<double>{0}; };
+        return w;
+    };
+    {
+        TestWorld w = gap_world(300, 450);
+        NavGrid g;
+        Planner p;
+        REQUIRE(plan(w, g, p, {10, 10, 0}, {1010, 10, 0}) == PlanStatus::Found);
+        CHECK(has_move(p.route(), Move::Jump));
+        CHECK_FALSE(has_move(p.route(), Move::SprintJump));
+    }
+    {
+        TestWorld w = gap_world(300, 600);
+        NavGrid g;
+        Planner p;
+        REQUIRE(plan(w, g, p, {10, 10, 0}, {1010, 10, 0}) == PlanStatus::Found);
+        CHECK(has_move(p.route(), Move::SprintJump));
+    }
+    {
+        TestWorld w = gap_world(300, 900);
+        NavGrid g;
+        Planner p;
+        CHECK(plan(w, g, p, {10, 10, 0}, {1510, 10, 0}) == PlanStatus::Partial);
+        CHECK(p.route().back().pos.x < 300);  // as close as it gets: the near edge
+    }
+}
+
+TEST_CASE("climbs a ledge and drops off one") {
+    {
+        TestWorld w;
+        w.floors_at = [](double x, double) { return std::vector<double>{x < 500 ? 0.0 : 150.0}; };
+        NavGrid g;
+        Planner p;
+        REQUIRE(plan(w, g, p, {10, 10, 0}, {1010, 10, 150}) == PlanStatus::Found);
+        CHECK(has_move(p.route(), Move::Mantle));
+    }
+    {
+        TestWorld w;
+        w.floors_at = [](double x, double) { return std::vector<double>{x < 500 ? 0.0 : -300.0}; };
+        NavGrid g;
+        Planner p;
+        REQUIRE(plan(w, g, p, {10, 10, 0}, {1010, 10, -300}) == PlanStatus::Found);
+        const auto& r = p.route();
+        auto it = std::find_if(r.begin(), r.end(), [](const Waypoint& x) { return x.move == Move::Drop; });
+        REQUIRE(it != r.end());
+        CHECK(it->drop == doctest::Approx(300));
+    }
+}
+
+TEST_CASE("never takes a drop that resets to a checkpoint") {
+    TestWorld w;
+    w.floors_at = [](double x, double) { return std::vector<double>{x < 500 ? 0.0 : -1500.0}; };
+    NavSettings s;
+    s.limits.kill_fall = 1000;
+    NavGrid g(s);
+    Planner p;
+    CHECK(plan(w, g, p, {10, 10, 0}, {1010, 10, -1500}) == PlanStatus::Partial);
+    CHECK_FALSE(has_move(p.route(), Move::Drop));
+}
+
+TEST_CASE("takes the game's own traversal link to an island") {
+    TestWorld w;
+    w.floors_at = [](double x, double) { return x >= 300 && x < 1500 ? std::vector<double>{} : std::vector<double>{0}; };
+    NavGrid g;
+    g.set_links({Link{{250, 10, 0}, {1600, 10, 0}, Move::Grapple, 7}});
+    Planner p;
+    REQUIRE(plan(w, g, p, {10, 10, 0}, {2000, 10, 0}) == PlanStatus::Found);
+    const auto& r = p.route();
+    auto it = std::find_if(r.begin(), r.end(), [](const Waypoint& x) { return x.move == Move::Grapple; });
+    REQUIRE(it != r.end());
+    CHECK(it->link == 7);
+}
+
+TEST_CASE("stays on its own floor under a bridge") {
+    TestWorld w;
+    w.floors_at = [](double x, double) {
+        return x > 300 && x < 700 ? std::vector<double>{0, 500} : std::vector<double>{0};
+    };
+    NavGrid g;
+    Planner p;
+    REQUIRE(plan(w, g, p, {10, 10, 0}, {1010, 10, 0}) == PlanStatus::Found);
+    for (const auto& x : p.route()) CHECK(x.pos.z == doctest::Approx(0));
+}
+
+TEST_CASE("a search spread over many ticks finds the same route") {
+    TestWorld w;
+    const Box wall{400, -500, -100, 450, 500, 1000};
+    w.solids = {wall};
+    w.floors_at = [&](double x, double y) {
+        if (x >= wall.x0 && x <= wall.x1 && y >= wall.y0 && y <= wall.y1) return std::vector<double>{};
+        return std::vector<double>{0};
+    };
+    NavGrid g1, g2;
+    Planner p1, p2;
+    REQUIRE(plan(w, g1, p1, {10, 10, 0}, {1010, 10, 0}) == PlanStatus::Found);
+    w.tick_budget = 5;
+    int ticks = 0;
+    REQUIRE(plan(w, g2, p2, {10, 10, 0}, {1010, 10, 0}, &ticks) == PlanStatus::Found);
+    CHECK(ticks > 10);
+    REQUIRE(p1.route().size() == p2.route().size());
+    for (size_t i = 0; i < p1.route().size(); ++i) {
+        CHECK(p1.route()[i].pos.x == doctest::Approx(p2.route()[i].pos.x));
+        CHECK(p1.route()[i].pos.y == doctest::Approx(p2.route()[i].pos.y));
+    }
+}
+
+TEST_CASE("a cached map makes a replan cheap") {
+    TestWorld w;
+    NavGrid g;
+    Planner p;
+    REQUIRE(plan(w, g, p, {10, 10, 0}, {2010, 10, 0}) == PlanStatus::Found);
+    const int first = w.total;
+    REQUIRE(plan(w, g, p, {10, 10, 0}, {2010, 10, 0}) == PlanStatus::Found);
+    CHECK(w.total - first < first / 4);
+}
+
+TEST_CASE("ledge guard: warns, holds for the delay, then lets go") {
+    LedgeGuard lg;
+    auto o = lg.update(1000, true, 2000);
+    CHECK(o.warn);
+    CHECK(o.block);
+    o = lg.update(2000, true, 2000);
+    CHECK_FALSE(o.warn);
+    CHECK(o.block);
+    o = lg.update(3000, true, 2000);  // pushed for the whole delay: the drop is wanted
+    CHECK_FALSE(o.block);
+    o = lg.update(3500, true, 2000);
+    CHECK_FALSE(o.block);
+    // Let go long enough, and it re-arms.
+    lg.update(3600, false, 2000);
+    o = lg.update(4200, false, 2000);
+    o = lg.update(4300, true, 2000);
+    CHECK(o.warn);
+    CHECK(o.block);
+}
+
+TEST_CASE("ledge guard: letting go during the hold re-arms it") {
+    LedgeGuard lg;
+    lg.update(0, true, 2000);
+    lg.update(1500, false, 2000);
+    lg.update(1900, false, 2000);  // let go for more than the jitter allowance
+    auto o = lg.update(2100, true, 2000);
+    CHECK(o.warn);  // a fresh warning, and a fresh 2 seconds
+    o = lg.update(3500, true, 2000);
+    CHECK(o.block);
+}
+
+TEST_CASE("stick filter removes only the push towards the edge") {
+    float x = 0.6f, y = 0.8f;
+    remove_stick_component(x, y, 0, 1);  // edge straight ahead
+    CHECK(x == doctest::Approx(0.6f));
+    CHECK(y == doctest::Approx(0));
+    x = 0.3f;
+    y = -0.5f;  // moving away from it: untouched
+    remove_stick_component(x, y, 0, 1);
+    CHECK(y == doctest::Approx(-0.5f));
+}
+
+TEST_CASE("held jump: this game's values match the measured air time") {
+    MoveLimits m;
+    m.jump_z_velocity = 400;
+    m.gravity = 2450;  // GravityScale 2.5
+    m.jump_hold_time = 0.2;
+    m.gravity_while_jumping = false;
+    CHECK(jump_apex(m) == doctest::Approx(80 + 400.0 * 400 / (2 * 2450)).epsilon(0.001));
+    // Air time on flat ground: 0.2 s held, then up and down. Measured in play: 0.63-0.67 s.
+    const double t = 0.2 + (400 + std::sqrt(400.0 * 400 + 2 * 2450 * 80)) / 2450;
+    CHECK(t == doctest::Approx(0.667).epsilon(0.01));
+    CHECK(*jump_reach(m, 375, 0) == doctest::Approx(375 * t * 0.85).epsilon(0.001));
+    m.gravity_while_jumping = true;  // the hold doesn't count when gravity applies throughout
+    CHECK(jump_apex(m) == doctest::Approx(400.0 * 400 / (2 * 2450)).epsilon(0.001));
+}
+
+TEST_CASE("starts from a neighbouring column when the player's own has no floor") {
+    TestWorld w;
+    // The player's column is taken by a prop they stand beside.
+    w.floors_at = [](double x, double y) {
+        return x >= 0 && x < 50 && y >= 0 && y < 50 ? std::vector<double>{} : std::vector<double>{0};
+    };
+    NavGrid g;
+    Planner p;
+    CHECK(plan(w, g, p, {10, 10, 0}, {1000, 10, 0}) == PlanStatus::Found);
+}
+
+TEST_CASE("giving up returns the best route so far") {
+    TestWorld w;
+    w.solids.push_back({500, -10000, -100, 550, 10000, 1000});  // an endless wall
+    NavGrid g;
+    Planner p;
+    PlanRequest r;
+    r.start = {10, 10, 0};
+    r.goal = {1000, 10, 0};
+    r.max_range = 4000;
+    p.start(g, r);
+    w.tick_budget = 50;
+    w.used = 0;
+    CHECK(p.run(w) == PlanStatus::Searching);
+    p.give_up();
+    PlanStatus s;
+    int n = 0;
+    do {
+        w.used = 0;
+        s = p.run(w);
+    } while (s == PlanStatus::Searching && ++n < 100000);
+    CHECK(s == PlanStatus::Partial);
+    CHECK(p.route().size() >= 2);
+}
+
+TEST_CASE("doesn't jump through a railing whose bars a line slips between") {
+    TestWorld w;
+    // A railing: no floor where it stands, bars 5 cm thick every 40 cm, 1 m tall. The route's line
+    // checks run at the columns' middles (y = 25), between two bars.
+    w.floors_at = [](double x, double) { return x >= 200 && x < 300 ? std::vector<double>{} : std::vector<double>{0}; };
+    for (int k = -150; k <= 150; ++k) w.solids.push_back({240, k * 40 - 2.5, 0, 250, k * 40 + 2.5, 100});  // the whole width of the map
+    NavGrid g;
+    Planner p;
+    CHECK(plan(w, g, p, {10, 10, 0}, {600, 10, 0}) != PlanStatus::Found);
+    CHECK_FALSE(has_move(p.route(), Move::Jump));
+    CHECK_FALSE(has_move(p.route(), Move::SprintJump));
+}
+
+TEST_CASE("climbs above jump height only onto climbable ledges") {
+    // A 1.6 m block: higher than a jump lands (apex 90 cm with the stock values), within the mantle.
+    auto world = [](bool climbable) {
+        TestWorld w;
+        w.floors_at = [](double x, double) { return x >= 300 ? std::vector<double>{160} : std::vector<double>{0}; };
+        w.solids.push_back({300, -10000, -100, 10000, 10000, 160});
+        w.climbable_at = [climbable](const P3&) { return climbable; };
+        return w;
+    };
+    {
+        TestWorld w = world(false);
+        NavGrid g;
+        Planner p;
+        CHECK(plan(w, g, p, {10, 10, 0}, {600, 10, 160}) != PlanStatus::Found);
+    }
+    {
+        TestWorld w = world(true);
+        NavGrid g;
+        Planner p;
+        CHECK(plan(w, g, p, {10, 10, 0}, {600, 10, 160}) == PlanStatus::Found);
+        CHECK(has_move(p.route(), Move::Mantle));
+    }
+}
+
+TEST_CASE("a ledge a jump lands on needs no climbable surface") {
+    TestWorld w;
+    w.floors_at = [](double x, double) { return x >= 300 ? std::vector<double>{70} : std::vector<double>{0}; };
+    w.solids.push_back({300, -10000, -100, 10000, 10000, 70});
+    w.climbable_at = [](const P3&) { return false; };
+    NavGrid g;
+    Planner p;
+    CHECK(plan(w, g, p, {10, 10, 0}, {600, 10, 70}) == PlanStatus::Found);
+}
+
+TEST_CASE("walks round a row of pots rather than jumping over them") {
+    TestWorld w;
+    // Pots 40 cm tall, 1 m deep along x, from y -300 to 300. No standing on them, nor within the
+    // capsule's radius of them (as the game's capsule fit finds).
+    auto pot = [](double x, double y) { return x >= 150 && x < 350 && y >= -350 && y < 350; };
+    w.floors_at = [pot](double x, double y) { return pot(x, y) ? std::vector<double>{} : std::vector<double>{0}; };
+    w.solids.push_back({200, -300, 0, 300, 300, 40});
+    NavGrid g;
+    Planner p;
+    CHECK(plan(w, g, p, {10, 10, 0}, {600, 10, 0}) == PlanStatus::Found);
+    CHECK_FALSE(has_move(p.route(), Move::Jump));
+    CHECK_FALSE(has_move(p.route(), Move::SprintJump));
+}
+
+TEST_CASE("jumps over things in the way only when there's no way round, and says so") {
+    TestWorld w;
+    auto pot = [](double x, double) { return x >= 150 && x < 300; };  // across the whole map, with the capsule's margin
+    w.floors_at = [pot](double x, double y) { return pot(x, y) ? std::vector<double>{} : std::vector<double>{0}; };
+    w.solids.push_back({200, -10000, 0, 250, 10000, 40});
+    NavGrid g;
+    Planner p;
+    CHECK(plan(w, g, p, {10, 10, 0}, {600, 10, 0}) == PlanStatus::Found);
+    const auto& r = p.route();
+    const auto j = std::find_if(r.begin(), r.end(), [](const Waypoint& x) { return x.move == Move::Jump || x.move == Move::SprintJump; });
+    REQUIRE(j != r.end());
+    CHECK(j->over);
+}
+
+TEST_CASE("the lumber stacks: a jump-climb onto 2.6 m, then a running jump to the higher stack") {
+    // Lumière's harbour chest (2026-12-09): a climbable stack 2.6 m tall, ground for a column, a
+    // slope (no floor), then a climbable stack 3.23 m tall with the chest on it. This game's values.
+    auto limits = [](double air_max) {
+        NavSettings s;
+        auto& l = s.limits;
+        l.jump_z_velocity = 400;
+        l.gravity = 2450;
+        l.jump_hold_time = 0.2;
+        l.gravity_while_jumping = false;
+        l.run_speed = 375;
+        l.sprint_speed = 600;
+        l.mantle_max = 250;
+        l.air_mantle_max = air_max;
+        return s;
+    };
+    auto world = [] {
+        TestWorld w;
+        w.floors_at = [](double x, double) {
+            if (x >= 300 && x < 500) return std::vector<double>{260};
+            if (x >= 550 && x < 600) return std::vector<double>{};  // the sloped edge
+            if (x >= 600) return std::vector<double>{323};
+            return std::vector<double>{0};
+        };
+        w.solids.push_back({300, -10000, -100, 500, 10000, 260});
+        w.solids.push_back({550, -10000, -100, 10000, 10000, 323});
+        return w;
+    };
+    {
+        TestWorld w = world();
+        NavGrid g(limits(150));
+        Planner p;
+        CHECK(plan(w, g, p, {10, 10, 0}, {800, 10, 323}) == PlanStatus::Found);
+        CHECK(has_move(p.route(), Move::Mantle));
+    }
+    {
+        TestWorld w = world();
+        NavGrid g(limits(0));  // without the in-air mantle 2.6 m is out of reach (grounded: 2.5 m)
+        Planner p;
+        CHECK(plan(w, g, p, {10, 10, 0}, {800, 10, 323}) != PlanStatus::Found);
+    }
+}
+
+TEST_CASE("doesn't jump onto a ledge too short to stop on") {
+    // A 1 m gap, then a ledge only 50 cm deep with a deep drop behind: a run jump would carry past it.
+    TestWorld w;
+    w.floors_at = [](double x, double) {
+        if (x < 200) return std::vector<double>{0};
+        if (x >= 300 && x < 350) return std::vector<double>{0};
+        return std::vector<double>{-3000};
+    };
+    NavGrid g;
+    Planner p;
+    plan(w, g, p, {10, 10, 0}, {325, 10, 0});
+    CHECK_FALSE(has_move(p.route(), Move::Jump));
+    CHECK_FALSE(has_move(p.route(), Move::SprintJump));
+}
+
+namespace {
+MoveLimits game_limits(double run = 350) {
+    MoveLimits l;
+    l.jump_z_velocity = 400;
+    l.gravity = 2450;
+    l.jump_hold_time = 0.2;
+    l.gravity_while_jumping = false;
+    l.run_speed = run;
+    l.sprint_speed = 720;
+    l.air_accel = 600;
+    l.mantle_max = 250;
+    l.air_mantle_max = 150;
+    return l;
+}
+}  // namespace
+
+TEST_CASE("air control: the measured jumps") {
+    const MoveLimits l = game_limits();
+    const double t = *jump_time(l, 0);
+    // Standing still, stick forward as it leaves the ground: measured 126 and 128 cm.
+    CHECK(*stand_jump_carry(l, 0) == doctest::Approx(131).epsilon(0.03));
+    // Sprinting at 720: no gain (already above the air top speed): measured 456-488 cm.
+    CHECK(jump_carry(l, 720, 350, t) == doctest::Approx(480).epsilon(0.01));
+    // Held to a walk (175): the standing jump tops out sooner.
+    CHECK(*stand_jump_carry(game_limits(175), 0) == doctest::Approx(91).epsilon(0.03));
+    MoveLimits none = l;
+    none.air_accel = 0;
+    CHECK_FALSE(stand_jump_carry(none, 0));
+}
+
+TEST_CASE("a short gap is a standing jump, a wider one a running jump") {
+    auto gap_world = [](double gap) {
+        TestWorld w;
+        w.floors_at = [gap](double x, double) {
+            return x >= 200 && x < 200 + gap ? std::vector<double>{-3000} : std::vector<double>{0};
+        };
+        return w;
+    };
+    auto first_jump = [](const Planner& p) {
+        const auto& r = p.route();
+        return std::find_if(r.begin(), r.end(), [](const Waypoint& x) { return x.move == Move::Jump || x.move == Move::SprintJump; });
+    };
+    {
+        TestWorld w = gap_world(50);
+        NavSettings s;
+        s.limits = game_limits();
+        NavGrid g(s);
+        Planner p;
+        CHECK(plan(w, g, p, {10, 10, 0}, {600, 10, 0}) == PlanStatus::Found);
+        const auto j = first_jump(p);
+        REQUIRE(j != p.route().end());
+        CHECK(j->move == Move::Jump);
+        CHECK(j->standing);
+    }
+    {
+        TestWorld w = gap_world(150);
+        NavSettings s;
+        s.limits = game_limits();
+        NavGrid g(s);
+        Planner p;
+        CHECK(plan(w, g, p, {10, 10, 0}, {600, 10, 0}) == PlanStatus::Found);
+        const auto j = first_jump(p);
+        REQUIRE(j != p.route().end());
+        CHECK_FALSE(j->standing);
+    }
+}
+
+TEST_CASE("standing, the route starts at the feet, not on a floor far below") {
+    // The column under the player is missing its floor (the map missed it); a level 6 m down is there.
+    TestWorld w;
+    w.floors_at = [](double x, double y) {
+        if (x >= 0 && x < 50 && y >= 0 && y < 50) return std::vector<double>{-600};
+        return std::vector<double>{0, -600};
+    };
+    NavGrid g;
+    Planner p;
+    CHECK(plan(w, g, p, {10, 10, 0}, {400, 10, 0}) == PlanStatus::Found);
+    CHECK(p.start_guessed());
+    for (const auto& wp : p.route()) CHECK(wp.pos.z > -100);
+}
+
+TEST_CASE("no drop through a wall standing just past the edge") {
+    // An upper floor ends at x 100; below it a lower one at -400. A wall stands 25 cm past the
+    // first lower cell's centre, from 150 cm above the lower floor up: thin lines between the cell
+    // centres miss it, the character's body doesn't.
+    auto world = [](bool wall) {
+        TestWorld w;
+        w.floors_at = [](double x, double) { return x < 100 ? std::vector<double>{0} : std::vector<double>{-400}; };
+        if (wall) w.solids.push_back({150, -5000, -150, 250, 5000, 1000});
+        return w;
+    };
+    auto has_drop = [](const Planner& p) {
+        return std::any_of(p.route().begin(), p.route().end(), [](const Waypoint& x) { return x.move == Move::Drop; });
+    };
+    {
+        TestWorld w = world(false);
+        NavGrid g;
+        Planner p;
+        CHECK(plan(w, g, p, {10, 10, 0}, {400, 10, -400}) == PlanStatus::Found);
+        CHECK(has_drop(p));
+    }
+    {
+        TestWorld w = world(true);
+        NavGrid g;
+        Planner p;
+        CHECK(plan(w, g, p, {10, 10, 0}, {400, 10, -400}) != PlanStatus::Found);
+        CHECK_FALSE(has_drop(p));
+    }
+}
+
+TEST_CASE("a zone hanging above the floor is reached from the floor under it") {
+    // A trigger zone's centre 350 cm up (box half height 200): the old 250 cm window never matched
+    // the floor, and the search ran through everything.
+    auto run = [](double goal_z, double goal_height) {
+        TestWorld w;
+        NavGrid g;
+        Planner p;
+        PlanRequest r;
+        r.start = {10, 10, 0};
+        r.goal = {300, 10, goal_z};
+        r.goal_height = goal_height;
+        r.max_range = 1500;
+        p.start(g, r);
+        PlanStatus s;
+        do s = p.run(w); while (s == PlanStatus::Searching);
+        return s;
+    };
+    CHECK(run(350, 250) != PlanStatus::Found);            // the zone's centre as a point
+    CHECK(run(350 - 90, 200 + 90) == PlanStatus::Found);  // as the mod now asks: body touching the box
+}
+
+TEST_CASE("no drop onto a floor below when something is under the edge first") {
+    // The map has only the lower floor past x 100 (the upper one there wasn't counted), but a slab
+    // stands at the upper floor's height: a fall from the edge lands on it, not 4 m down.
+    TestWorld w;
+    w.floors_at = [](double x, double) { return x < 100 ? std::vector<double>{0} : std::vector<double>{-400}; };
+    w.solids.push_back({100, -5000, -30, 300, 5000, 0});
+    NavGrid g;
+    Planner p;
+    plan(w, g, p, {10, 10, 0}, {400, 10, -400});
+    CHECK(std::none_of(p.route().begin(), p.route().end(), [](const Waypoint& x) { return x.move == Move::Drop; }));
+}

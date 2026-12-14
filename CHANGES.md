@@ -4,6 +4,199 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- Grapple points are where you use them, everywhere: the scanner, "where is it" and guide all point
+  to the spot where Square works, not to the anchor it pulls you to.
+- People are no longer remembered as walls. The map looks through characters, and each route goes
+  round where people stand when it's planned (or through, if there's no way round). A companion
+  stood on a walkway had made a false jump and an 11-second search.
+- Standing room beside walls: a spot where the body doesn't fit at the centre of its square is tried
+  20 cm away from what it touched, so walkways along invisible walls are no longer lost.
+- Subtitles are read: lines spoken with no conversation box (in battle, in cutscenes), as the
+  game shows them. A line the conversation box just said isn't repeated. The game's own
+  subtitles setting must be on, as a sighted player would need it.
+- Settings, Speech: "Read conversations" and "Read subtitles" switch each off (both on by
+  default; `[speech] dialogue` and `subtitles` in the ini).
+- Repeat last line: hold Select, D-pad down, or F3, anywhere.
+- The sound glossary is now a category in the settings menu: each sound by name, and Cross or
+  Enter plays it. Its chord (right stick down) and F7 are gone; old `sound_glossary` lines in the
+  ini are reported as unknown and can be deleted.
+- Chroma pick-ups say "125 Chroma obtained" rather than "Chroma x125 obtained".
+- Confirmation dialogs and each new conversation line cut off whatever was being said, so
+  skipping through a conversation keeps up.
+
+- Opened chests leave the scanner (the game's own "looted" record).
+- The guide beacon is quiet while the game is paused, while the game holds the player's movement
+  (conversations, scenes), and while another window is in front.
+- Guide no longer says the first distance twice ("south, 70 metres", then "70 metres"), and
+  stays quiet while the next route point is under 2 m away.
+- Guide stays quiet during jumps, drops and grapple flights, and for a moment after landing, then
+  says the new direction and distance once.
+- Guide's distance count goes up as well as down: walking away from the route says the distance
+  each time it grows another 10 m.
+- Compass points are single words ("northeast"), and snapping the camera says just the point.
+- New default controls (hold Select, then): snap camera on the right stick (up, left, right),
+  ledge guard on D-pad up, objective on D-pad right, help on D-pad left. The mod button counts as
+  held after 100 ms (was 150). Existing settings files keep their own bindings.
+- Wording: "walk there" is now "autowalk", and the mod says X, Select and Start for Cross, Share
+  and Options.
+- Navigation: targets more than 80 m away (up to 200 m) now get a full route instead of "no full
+  route". Routes no longer tell you to drop down where there's floor or a curb under the edge, and
+  shouldn't ask for jumps over curbs either. Jumps are logged in detail.
+- Compass points now follow each level's own north, as the game's compass shows it (Lumière's
+  north was the mod's east before). Affects the facing command and compass directions.
+- Navigation: Direction words setting (settings menu, Navigation; ini `[navigation] directions =
+  camera | compass`). Compass makes guide and the scanner say "northwest" instead of "ahead left".
+- New command: snap camera to compass. Turns the camera to the nearest of the level's 8 compass
+  points and says which, so up on the stick (or W) is that direction. Snap camera left and right
+  turn it to the next point either way. No buttons yet: set them in the settings menu.
+- When the game turns the camera by itself (respawn after a fall, teleports, super-jump pads, the
+  end of a scripted camera, R3's recentre), the mod says the new facing ("Facing east").
+- Fixed: after a camera cut with the stick held, the game keeps moving you the way you were going
+  until you let go; guide, auto-walk and the ledge guard now follow that too, instead of the new
+  camera.
+- Navigation: a route found after you'd moved on (jumped off a ledge, walked away) is searched
+  again from where you are, instead of read out from where you were. Drops are logged in detail.
+- assetdump: `find <type> <filter>` lists matching exports from any number of assets, in memory.
+- Scanner: story trigger zones have their own category, Story triggers, after Enemies, and are left out
+  of Everything; Objects is real objects only (the player's own grapple cable is gone from it).
+  Lumière's mime is under Enemies. The story point command selects into Story triggers.
+- Navigation: routes use ropes that have been let down, from either end. Story trigger zones and
+  grapple points count as reached once you're inside them, so raised ones no longer search for
+  ages or never arrive.
+- Picking up an item or currency says "obtained" after it ("A flower for Sophie obtained").
+  Weapons, pictos and upgrades already said their own heading ("New Weapon").
+
+- Fixed: auto-walk could stop the moment it started, every time, when the game reused memory
+  in a way that made the mod think a menu kept opening.
+- Navigation: routes no longer tell you to drop down where an invisible wall stands at the edge.
+- Battle: the timeline is now the first entry of the review lists (hold Share, right stick left
+  and right), after the chosen skill while you pick a target. Its lines are who acts now, then
+  each turn after, one per line (right stick up and down). Whoever acts now is no longer said
+  twice (the old timeline command did that). The separate timeline button (Cross)
+  is gone; an old `timeline` line in the ini is reported as unknown and can be deleted.
+- Victory screen: up and down in a section no longer jump back to the party; the headline is the
+  first section; party lines read "Level 1" rather than "Level, 1".
+
+- Navigation: guide directions flip less: they point a few metres along the route instead of
+  at the next corner, and change only once clearly in the new direction.
+- Chapter title cards ("Prologue", "Lumière") are read as they appear.
+
+- Navigation: a route no longer starts on a floor below where you stand (guiding to the
+  flower at the start of a new game searched for 4 seconds and gave up).
+- The victory screen: opening it now says only the headline (Victory, XP, the no-damage bonus,
+  Chroma, and anyone who levelled up). The rest is in sections on the battle review buttons
+  (hold Share, right stick left and right): Party (each member's level and XP), Battle Loot,
+  Kills, and Battle stats; right stick up and down moves through a section. Party members were not read at all before.
+- Lists the game builds at run time (party members, loot, pictos) are now read wherever they
+  appear; they were skipped.
+
+- Battle: damage and heals no longer repeat the fighter's health afterwards ("Goblu, 25, 30",
+  "Gustave, plus 40"): review the fighter for it. Defeats are still said.
+
+- Dialogs no longer say "dialog", and closing one no longer re-reads the item you were on (after
+  confirming Load game, the save slot was read again).
+
+- A settings menu in the game: hold Share and press Options, or press F2. Every setting and
+  every command binding, in categories (Speech, Controller, Combat, Navigation, Controller
+  commands, Keyboard commands), plus the help. D-pad or arrows move, Cross or Enter picks,
+  Circle or Escape goes back. Changes take effect at once and are saved. To rebind a command,
+  pick it and press the new button or key; whatever had it before swaps over.
+- Help has moved off Options, which now opens the settings menu: hold Share and push the right
+  stick left, outside battle (F1 still works everywhere). An ini with help on Options is moved
+  over at start.
+
+- Battle: a third damage setting, `damage = instant` in [combat]: each damage number is spoken
+  the moment it appears (with the fighter's name first, unless the last number was theirs), and
+  no health line afterwards: review the fighter for that. Defeats and heals are still said. Useful in free aim, to compare shots. `each` (the default)
+  and `total` still say the numbers together once the health settles.
+
+- Navigation: jumps use the game's real speeds (run read live, since story sections can hold you
+  to a walk; sprint 720) and its full-strength air control. Short gaps are a standing jump: stop
+  at the edge, then jump with the stick held, which auto-walk now does itself and guide
+  describes. Jumps need ground for their full real distance, and arriving waits for landing.
+
+- Fixed: on a slow start the mod could give up on menus for the whole session ("could not attach
+  to the game's menus"). It found the game's text function a moment before that function's class
+  was ready and treated that as a failure; it now waits and tries again.
+
+- Battle: parry and dodge results are spoken from the game's popups: "Parried", "Dodge",
+  "Perfect" (a perfect dodge). When an enemy dodges your attack the popup is over the enemy, so
+  its name comes first. Sounds for what the game shows on an enemy before its attack: can only be
+  parried (two clicks), can only be dodged (a falling whoosh), a gradient attack (a slow rise);
+  and for the jump counter window. QTEs tick when the ring reaches its target (not with the
+  game's Automatic QTE option on). There is still no cue for when to parry or dodge: the game
+  shows none.
+
+- Free aim: "Free aim, N AP" when it opens. A soft tone comes from the nearest enemy (or the one
+  picked with Share + right stick left/right): panned left or right, higher when it's above the
+  crosshair, quicker as you get closer. On target, a steady higher tick and the enemy's name, as
+  the game tints the crosshair. Free aim in exploration has the same tones towards shootable
+  things in reach. The sound glossary includes the new sounds; cue_volume covers them.
+
+- Navigation: routes climb high ledges only where the game allows a climb (its "Climbable"
+  surfaces), up to the game's own climb height, instead of avoiding every climb over 1 m. Jumping
+  over things standing in the way (a flower stall's pots read as a gap) is a last resort and is
+  announced as "jump over it". Auto-walk's jumps that land further than planned count as landed,
+  and after a failed move it waits for the new route.
+
+- Navigation: guide directions are said only when they change, and the distance counts down
+  every 10 m. Jumps are checked with the character's whole body (a route had planned a jump
+  through a railing-like obstacle). Arrival is measured from the feet, so standing under a
+  chest on a ledge no longer counts, and a route that can't get further says how far above or
+  below the target is. Route searches are faster: weighted towards the target, more of each
+  frame while waiting for the first route, and no repeated searches for a partial route.
+
+- Button names follow the device the game shows prompts for: keyboard keys while it's in keyboard
+  and mouse mode, controller buttons otherwise (CommonUI's input type, found once at the title).
+  The input type is logged on each switch ("game input type -> ...").
+
+- Cutscene pause screen is read when you pause a cutscene (Cross): "Pause, Cross, Continue,
+  hold Circle, Skip, Triangle, Photo Mode" (Photo Mode only when the game offers it).
+
+- Confirmation dialogs on a controller say which button does what, as the game's prompts show
+  it: "Hold Cross, Confirm. Circle, Cancel." (on controller the options can't be moved between;
+  each has its own button, and dangerous ones need Cross held for a second). Switching between
+  keyboard and controller with a dialog open reads the prompts again.
+
+- tools/assetdump: reads the game's packed assets, Blueprint logic included (see its README).
+- The chosen-skill tooltip and the action banner are judged shown the way the game shows them
+  (read from their assets), not by opacity.
+
+- Battle: while a skill, item or gradient wheel is open, the review buffers are only its skills;
+  once you choose one, its name is said as the targeting tooltip appears, and the buffers become
+  that skill (name and description) followed by the fighters.
+- Battle: the action banner is read: the name of the attack, skill or item being used, as the
+  game shows it at the top of the screen. Seen for enemy skills; untested for the party's actions.
+- Load Game: the screen's heading is read before the first save slot.
+
+- Speech interrupts only when you've just pressed something: the first line spoken within 50 ms
+  of a button, key or stick push cuts off current speech (it's the answer to your press); anything
+  after it, and everything the game does on its own, including confirmation dialogs, queues.
+- Status effects are announced when gained or ended, on party and enemies ("Gustave, Silence";
+  "Gustave, Silence ended"). Only statuses the HUD shows an icon for are read, in the review lists
+  too; the game's internal bookkeeping buffs stay silent.
+
+- New navigation, **not yet tested in the game** (see docs/navigation.md):
+  - Guide me and walk there now use the mod's own map of the world instead of the game's
+    navmesh, so routes go round obstacles and know jumps, sprint jumps, drops, climbs, ladders,
+    ropes, grapple points and short-jump spots. Drops that would send you back to a checkpoint are never used. The guide says each
+    move ahead of time; walk there does the moves itself (`auto_moves = false` to stop and be
+    told instead).
+  - Ledge guard, as in The Last of Us Part II, on by default: a warning sound when you walk
+    towards a drop, and the stick is held back at the edge; keep pushing for 2 seconds to drop
+    anyway. The warning is an octave lower if the fall would send you back to a checkpoint (the game's
+    only fall penalty: it fades out and puts you back; there's no fall damage). Toggle with hold Share +
+    right stick up (F6).
+  - Navigation sounds, with placeholder tones; put your own WAV files in a `sounds` folder.
+    Hold Share + right stick down (F7) plays each sound with its name. `cue_volume = 0` turns
+    them off.
+  - The scanner lists things from the game's actor list instead of searching every object, so
+    it no longer stalls a frame.
+  - Objective (hold Share + right stick right, or F8): says the objective the game shows, and
+    where the nearest story point is, as in The Last of Us Part II's navigation assistance. It
+    becomes the target, so guide me and walk there take you to it. It can lead to an optional
+    conversation too.
+
 - The mod is now called **Painted Access: For Those Who Come After** (Painted Access for short).
   Its files are `paintedaccess.ini` and `paintedaccess.log`; an existing `e33access.ini` is renamed
   on first start, so settings carry over. The old `e33access.log` can be deleted.

@@ -39,6 +39,10 @@ std::vector<Obj> panel_children(Obj panel) {
     return out;
 }
 
+std::vector<Obj> dynamic_entries(Obj box) {
+    return engine::obj_array_field(engine::struct_prop(box, "EntryWidgetPool"), "ActiveWidgets");
+}
+
 namespace {
 void collect_text(Obj w, std::vector<std::string>& out, int depth) {
     if (!w || depth > 16 || hidden(w)) return;
@@ -57,12 +61,22 @@ void collect_text(Obj w, std::vector<std::string>& out, int depth) {
     if (engine::is_a(w, "PanelWidget")) {
         for (Obj c : panel_children(w)) collect_text(c, out, depth + 1);
     }
+    // Not a panel: its entries are made at run time and kept in a pool (lists of party members,
+    // loot, pictos).
+    if (engine::is_a(w, "DynamicEntryBoxBase")) {
+        for (Obj c : dynamic_entries(w)) collect_text(c, out, depth + 1);
+    }
 }
 }  // namespace
 
-std::string text_of(Obj w) {
+std::vector<std::string> text_parts(Obj w) {
     std::vector<std::string> parts;
     collect_text(w, parts, 0);
+    return parts;
+}
+
+std::string text_of(Obj w) {
+    const std::vector<std::string> parts = text_parts(w);
     core::MessageBuilder mb;
     for (const auto& p : parts) mb.add(p);
     return mb.build();

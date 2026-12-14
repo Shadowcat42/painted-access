@@ -1,0 +1,534 @@
+# Navigation: routing, traversal moves, sounds and ledge guard
+
+Status (2026-12-09): written offline from the SDK and the code. **Not yet tested in the game.**
+This is the mod's only router: the old navmesh guide (point straight when the navmesh gave
+nothing) is gone, and the ledge guard is on by default.
+
+## Why
+
+The game's navmesh is built for AI and covers only patches of the player's walkable area
+(see AGENTS.md traps). The old guide fell back to pointing straight at the target, which walks
+into walls and knew nothing about jumps or drops. Models: The Last of Us Part II (traversal
+cues, ledge guard) and Ninja Gaiden 4 (Auto Movement).
+
+## Falls (from the game's Blueprints, read with tools/assetdump)
+
+`BP_FallDetectorComponent` starts timing when the character starts falling. Once the straight-line
+distance from where the fall began reaches `KillDistance` (default 1800 cm), or the fall lasts
+`KillTime` (default 5 s), it fires `OnKillByFallDetected`. The character's handler calls
+`ResetLocationToCheckPoint`: input locked, a 0.35 s fade to black, and a teleport to its saved
+`CheckpointLocation`. No death and no HP loss; no other fall damage was found. Because the
+distance is a straight line, sideways travel counts: the mod assumes the worst (leaving the edge
+at sprint speed), so with its 5 % margin about 14 m straight down already counts as a reset.
+
+**But for the player it's switched off.** The component's own default has `EnableKillDetection`
+true, and `OnFallingBegin` starts the timer only when it is. The player character's template
+(`ALS_CharacterBP`, the base of `BP_jRPG_Character_World`) sets it false, and no Blueprint read so
+far turns it on; in play it read false (Lumière, 2026-12-09). So falls don't reset the player
+through this component. The mod reads the switch, and while it's off routes take drops of up to
+6 m only (`max_drop_unknown`): what a longer fall does isn't known (kill volumes, a heavy-landing
+animation?). A deliberate long fall in play would settle it.
+
+## How it works
+
+| Part | File | What it does |
+|---|---|---|
+| Jump and drop maths | `src/core/traversal.*` | jump apex and reach from `JumpZVelocity`, gravity and run/sprint speed (reach × 0.85 safety); drop classes: none, ledge, reset (the fall detector would send the player back to a checkpoint, or no floor found) |
+| Map and A* | `src/core/navgrid.*` | 2.5D grid of 50 cm columns, up to several floor layers each (bridges). Sampled lazily through a `WorldOracle`, cached per level. Moves: walk, drop, mantle, jump, sprint jump, and links (short jump spot, ladder, rope, grapple point). Resumable A* with a time budget per frame, then string-pulled smoothing. Never uses a drop that resets. |
+| Ledge guard | `src/core/ledge_guard.*` | TLOU-style: warning cue, stick held back at the edge, let through after `ledge_guard_delay_ms` of continued pushing |
+| Game side | `src/ui/nav_route.cpp` | reads the player's movement limits, samples the world with traces (`Probe`), turns the game's traversal actors into links, runs guide / auto-walk / ledge guard, writes `[navprobe]` measurements |
+| Input | `src/input/input.cpp` | button injection (timed press / hold) after the mod's own filter; ledge-guard stick block |
+| Sounds | `src/audio/` | XAudio2 cue player: pan and pitch; placeholder tones, or `sounds/<cue>.wav` next to the DLL |
+
+World sampling: a line trace down per column finds the floor (pawns and floors steeper than
+`WalkableFloorZ` skipped), then a capsule fit (0.9 × radius) checks the player stands there; if it
+doesn't fit at the cell's centre it is tried 20 cm away from what it touched (or each way along the
+axes), so a cell against a wall keeps its floor while a slot narrower than the body still fails.
+Every trace looks through characters (`ActorsToIgnore`, the level's `Character` actors gathered at
+most once a second): the map is remembered until the level changes, and a person standing somewhere
+once had been stored as a wall there. NPCs do block the player (their capsule's custom collision
+ignores only Visibility and overlaps WorldStatic, BP_jRPG_NPC_Base), so each plan instead adds a cost
+(300 a cell, about a 9 m detour to walk through someone) to the cells within 75 cm of where each
+character stands at its start, except near the goal.
+Grapple points are targeted at their interaction range (where Square works), not their actor
+location: BP_GrapplePoint's root is the anchor, its LandingSpot 1.5 m behind it, its range in front.
+Walk edges are checked with traces at knee and chest height; jumps with five traces along the arc.
+Traces use the collision profile copied from the player's capsule.
+
+Traversal actors become links:
+
+| Actor | From → to | Action |
+|---|---|---|
+| `BP_ShortJumper_C` | its box → `JumpLandingLocationArrow` | none: walking into the box starts the jump (its begin-overlap event) |
+| `BP_GrapplePoint_C` | `InteractionRange` sphere → `LandingSpot` | Square |
+| `BP_GPE_Rope_C` | top ↔ bottom prompt locations | Square, then stick up or down while climbing |
+| ladder interface `BPI_CustomMoveZone_Ladder_C` | bottom ↔ top enter location | Square, then stick up or down |
+
+Climbing zones are only counted in the log for now, not linked.
+
+### Guide
+
+Says the move ahead at about 6 m ("in 6 metres, sprint jump across the gap"), and "now" at
+1.2 m; a move is said once even if the route is replanned. A direction is said only when it
+changes (the first one with the distance: "ahead left, 47 metres"); no reminders of an unchanged
+one. The distance is said every 10 m ("40 metres", "30 metres"), and also when it grows by 10 m
+(walking away from the route, or a longer route found); the same number is never said twice in a row.
+Directions and distances wait while the player is in the air or in a traversal move, and for 0.4 s
+after landing, and while the aim is under 2 m away (its bearing swings round there).
+The beacon plays only while the player is playing: not paused (`IsGamePaused`), movement not held
+by the game (the controller's `IsMoveInputIgnored`, inferred to cover conversations; the log says
+"beacon: quiet, ..." with the reason, to check), and the game window in front.
+Looted chests are left out of the scanner: `GetObjectInteractionState` on the chest (the game's
+InteractedObjects record, set by the chest when looted).
+With `beacon = true` a tick plays every 1.2 s from the direction of the next route point, higher
+when the point is above you.
+
+### Auto-walk
+
+Follows the route. With `auto_moves = true` it does each move: sprints for a sprint jump's run-up (holds R2, or with
+the game's press-to-sprint option presses it once, and again afterwards if still sprinting; the
+option is read from `GetEnableHoldInputToSprint` at each route's start),
+presses Cross at the edge for jumps (or 35 cm past the take-off, or as soon as it starts falling),
+up to three Cross presses for a climb, Square at traversal points. With `auto_moves = false` it
+stops at the take-off and says the move. Replans every 4 s, when 2.5 m off the route, or at the
+end of a partial route. If it hasn't moved 75 cm in 4 s it marks the spot as costly and replans;
+the third time it stops and says so. Moving the stick cancels it, as before.
+
+### Ledge guard
+
+Exploration only; never in battle, menus, dialogue or auto-walk. Every 30 ms it looks about 1 m
+ahead in the stick's direction (or the direction you're moving). At an edge: the edge cue
+(an octave lower if the fall would send you back to a checkpoint), and the stick's push towards the edge is removed
+so you can still slide along it. Keep pushing for `ledge_guard_delay_ms` (default 2 s) and it lets
+you drop; letting go for more than 0.3 s starts the count again. Controller only (the keyboard
+isn't filtered).
+
+### Commands
+
+| Command | Controller (hold Share) | Keyboard |
+|---|---|---|
+| Ledge guard on/off | right stick up | F6 |
+| Sound glossary (plays each cue with its name) | right stick down | F7 |
+| Objective: the game's objective text, and where the nearest story point is (it becomes the target for guide me / autowalk) | D-pad right | F8 |
+
+### Objective
+
+Like TLOU Part II's navigation assistance. Reads the main quest objective the game shows
+(`BP_FL_MainQuestHelper_C.GetMainQuestObjectiveText`), then finds the nearest **live** story trigger
+zone (`BP_GameActionTriggerZone_C`): one that hasn't fired (`IsBehaviorDone`) and whose condition
+holds (`BP_ConditionCheckerComponent.CurrentValue`; no condition counts as live). That zone is
+selected as "story point", so guide me and autowalk route to it. It may be an optional
+conversation rather than the objective itself; that's fine (atmosphere). The scanner keeps
+listing trigger zones for now, just in case.
+
+### Settings (`[navigation]` in `paintedaccess.ini`)
+
+Only player preferences are settings; how the map and routes work isn't.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `auto_moves` | `true` | auto-walk does the moves itself; `false`: it stops and tells you what to press |
+| `ledge_guard` | `true` | ledge guard on at start (its command toggles it) |
+| `beacon` | `true` | the guide's direction tick |
+| `cue_volume` | `80` | 0–100, 0 = no navigation sounds |
+
+Fixed in code (`nav_route.cpp`, `core::NavSettings`), to revisit after testing: the ledge guard's
+2 s hold, the reset-drop warning one octave lower (`kResetPitch`; 0.25 for two), drops under 1 m
+counting as steps, and 2 ms of world sampling per frame. An ini written by an older version has
+no `[navigation]` section; the defaults apply. Old keys such as `router` are logged as unknown.
+
+## First test session (2026-12-09, Lumière)
+
+What the log showed, and what changed because of it:
+
+- **Routing works.** Guide and walk there reached Florian, the mime, Tom, Maelle, a chest 60 m
+  away round buildings, the harbour crowd, Benoit, Eugene and the harbour, all without falling
+  back to a straight line. First plans took 0.6-3.6 s; replans 1-70 ms.
+- **Traces:** profile `Pawn`, 3-20 µs a line trace, 3-10 µs a capsule fit.
+- **Jump:** `JumpZVelocity` 400, gravity 2450 (GravityScale 2.5), but jumps rose 93-99 cm and lasted
+  0.63-0.67 s where the maths said 33 cm. Cause (from the Blueprint): `bApplyGravityWhileJumping`
+  is false and `JumpMaxHoldTime` is 0.2 s, so a held jump rises at full speed for 0.2 s first.
+  The maths now includes the hold (apex 113 cm, 0.667 s, matching the log), and auto-walk holds
+  Cross for the whole hold time (it held 0.15 s before).
+- **Climbs:** six auto-walk climbs at 188-197 cm all failed (`the ledge wasn't climbed`). The
+  mantle check is C++, not readable. (Settled later the same day: see "Climbing" below.)
+- **Start failures:** `route failed in 0 ms, 0 expansions` when the player stood next to a prop
+  or wall (their own 50 cm column had no room for the capsule). The start now falls back to the
+  nearest column within 1 m whose floor is within a step.
+- **Long searches:** a chest 120 m away and 10 m up searched for 62 s (730,000 world queries)
+  before a partial route, silently. Searches now stop at 15 s with the best route so far, and
+  say "Still looking for a way" after 2 s with no route yet. The story point 25 m up (near the
+  grapple points) never produced a route line at all before being cancelled.
+- **Level probe** ran while the level was still loading (traces hit nothing, the player fell for
+  7 s). It now waits until the player has stood on the ground for 2 s, and also logs the fall
+  detector's raw values (`KillDistance` read as 0 that time; to check).
+- **Objective:** read "Prepare for the Expedition."; 15 of 23 zones live. The nearest was up
+  near the grapple points, so some live zones aren't the next story beat. To refine.
+- **Not exercised:** ledge guard (no drop warnings logged), short-jump spots (none in this part
+  of Lumière), grapple points, sprint jumps.
+
+Second session (fresh save, same day):
+
+- **Walked into a wall:** a chest route planned a 2.8 m sprint jump between two floors at the same
+  height (6855) across something with no floor in it. The jump check used thin lines, which can
+  slip between railing bars. It now sweeps the character's capsule along the jump's real path.
+  (What the obstacle was isn't known; a railing fits.) Guide mode never noticed being stuck and
+  replanned the same jump every 4 s for 3 minutes.
+- **False arrival:** a chest on a ledge 3.4 m above the floor "arrived" with the player standing
+  underneath: the check measured from the body's middle with 3 m of slack. It now measures from
+  the feet (-1 m to +2 m), and a partial route that ends under or over its target says so
+  ("Can't find a way any further, it's 3 metres above"). The route couldn't find a way onto
+  that ledge: see "Climbing" below.
+- **Search times:** a route over ground already mapped takes milliseconds. Slow ones are mapping
+  new ground (each column and edge is a trace; 123,000 of them took 10.7 s at 2 ms a frame) or
+  have no full route, so the search goes through everything in range before settling (1-2 s
+  each time, repeated every 4 s). Changes: partial routes aren't replanned on the timer; the
+  search gets 6 ms a frame while there's no route yet (2 ms after); and the search is weighted
+  towards the target (1.3; on a test map with six staggered walls, 21% fewer traces for a route
+  0.3% longer).
+- **Jumps measured:** every jump rose 99 cm above the standing height and lasted 0.667 s, as the
+  held-jump maths says (apex 113 cm above the feet; the 13 cm difference is where the standing
+  height is measured). Sprint jumps left at 608-720 cm/s and went 4.2-4.4 m; the planner's
+  sprint reach is 3.4 m, so it's on the safe side. No full-speed run jump was measured.
+- **Auto-walk's jumps "failed" by going too far:** sprint jumps planned across 2.5 m flew 4.2-4.4 m
+  and landed fine on the same level, but the landing had to be within 1.5 m of the planned spot.
+  A landing at the right height, level with or past the planned spot along the jump, now counts.
+  And after a failed move auto-walk holds still until the new route is in: it had carried on
+  along the old route and pressed the jump again 4.9 m past the take-off.
+
+## Test checklist (for the first session in game)
+
+The probes run once per level by themselves. Each item names the log line that settles it
+(`paintedaccess.log` in the game folder). The ledge guard is on by default: if it gets in the way
+before it's tuned, F6 (hold Share + right stick up) turns it off.
+
+1. **Traces work at all.** `[navprobe] traces available with profile <name>`. If `UNAVAILABLE`,
+   or the profile isn't the player's (expected something like `Pawn` / `ALS_Character`), routing
+   can't work: fix `engine::Tracer` first.
+2. **Trace cost.** `[navprobe] 50 line traces N us ..., 20 capsule fits N us (k fit where the player stands)`.
+   Want under ~20 µs a trace. The capsule fit should succeed where the player stands; if it
+   doesn't, the fit radius or the floor offset is wrong and every column will look blocked.
+3. **Movement limits.** `[navprobe] level <map>: ...` lists step height, walkable floor, jump
+   velocity, gravity, run/sprint speed, mantle range, capsule and kill distance. Check none is 0
+   or the built-in default (that means a field wasn't read).
+4. **Jump maths.** Jump a few times walking and sprinting: `[navprobe] air: D cm flat, +H cm height, rose R, T ms, take-off speed S`.
+   Compare with `jump_reach` (rose should match the apex). Sprint is R2 held by default (the
+   user confirmed; the game also has a press option). Check `sprint held` shows on sprinting
+   jumps, and that a press-to-sprint run-up works (`[nav] sprint: pressed to start`, then
+   `pressed to end` or `had already ended`).
+5. **Traversal actors.** `[navprobe]` lists each traversal class and interface with counts, and
+   `[nav] N traversal links in this level` with each link. Check ladders' enter locations are
+   readable (`[nav] ladder ... enter locations not readable` means the interface call failed).
+6. **Routing.** Guide to a target in Lumière's opening (where the navmesh failed) and to an
+   obstacle previously circled by hand. `[nav] route found in N ms, E expansions, Q world queries, C columns mapped`.
+   `partial` / `failed` and the reason; look for frame stalls (`over 4 ms` lines). If no way is found
+   it says "No way found yet; pointing straight at it." and keeps replanning as the map grows;
+   if traces don't work at all (`[nav] collision traces unavailable`), it can only point straight.
+7. **Short-jump spots.** Auto-walk across one: `[nav] short jump: walking in at N cm from its box's middle`,
+   then the jump should start by itself (the Blueprint starts it on overlap; no button).
+8. **Ladder, rope, grapple.** `[nav] <move>: interact pressed at N cm from its start`, then
+   whether the climb finishes. Tells whether Square starts them and whether the grapple's range
+   is the sphere's radius.
+9. **Jumps and climbs.** `[nav] jump: jump pressed N cm past take-off, speed S`,
+   `mantle: jump pressed (n), N cm up to go`, and any `move <m> failed: <why>`.
+10. **Stuck recovery.** `[nav] auto-walk made no progress; N cm left (stuck k)`.
+11. **Falls.** Settled from the Blueprints (see Falls above). Optional check: walk off something
+    high, `[navprobe] fall detector: killed by a fall at x y z`, then the fade and reset.
+12. **Ledge guard.** Walk at a known drop:
+    `[nav] ledge guard: drop N cm (ledge|checkpoint reset) ahead`, the cue, the 2 s hold, then the drop.
+    Check it doesn't fire at stairs, slopes or low walls.
+13. **Sounds.** F7 (hold Share + right stick down) plays the glossary. Check pan and pitch, and
+    that a `sounds/edge.wav` override is picked up.
+
+14. **Objective.** F8 (hold Share + right stick right): `[nav] objective: "<text>"; L of N story zones live`,
+    then up to 12 live zones with distances. Check the text is what the screen shows (parity), that
+    `unreadable` doesn't appear, and whether the live zones are the story's next beats or also
+    already-used and ambient ones. Then guide to the story point and see what it starts.
+
+## Climbing (from the game's data, 2026-12-09)
+
+The game's mantle (`MantleComponent`, ALS) only grabs ledges on its
+`WalkableSurfaceDetectionChannel`, which the character sets to `ECC_GameTraceChannel6`, named
+**Climbable** in `Config/DefaultEngine.ini` (extracted with `assetdump raw`), default response
+Ignore. So only props placed to block it can be mantled: the `Climbable_Prop` collision profile,
+or their own responses. Walls in general can't.
+
+So the planner:
+
+- climbs anything a jump lands on (up to the jump's apex less 10 cm, about 1 m here) without
+  asking;
+- above that, up to the game's `MaxLedgeHeight`, only onto a ledge whose top a downward trace on
+  the Climbable channel hits. That trace is `LineTraceSingle` with `TraceTypeQuery8`: the trace
+  channels are numbered Visibility, Camera, then the game's in order, and Climbable is the sixth
+  of those. Derived from the engine's rule, not seen in play yet: the level probe logs
+  `climbable channel: N of 441 downward lines hit within 10 m: <names>`. If it's 0 everywhere,
+  the number is wrong.
+
+The first chest that failed (Lumière, by the harbour, 6480 -33002) sits on lumber stacks. From
+the level and model files (dumped with `assetdump`, read with small scripts):
+
+| Stack | Height | Climbable |
+|---|---|---|
+| `SM_Lumber_Stack_01f`, stepped | steps at 0.8, 1.2-1.3, 2.4-2.7, 2.9, 3.3 m | no (model default) |
+| `SM_Lumber_Stack_01a` | 2.7 m | yes (placed as `Climbable_Prop`) |
+| `SM_Lumber_Stack_01e`, next to the chest | 3.25 m | yes |
+| `SM_Lumber_Stack_01b`, under the chest | 3.3 m | no, but level with 01e |
+
+The way up: jump onto 01f's low steps, mantle onto 01a (1.4 m up), mantle onto 01e (0.6 m), walk
+across to the chest. The old 1 m cap ruled out the 1.4 m mantle, and mantles onto walls that
+aren't climbable explain the six failed climbs.
+
+**Still unreachable after that (third session).** The route never planned a climb: it ends on the
+ground beside the stacks. The climbable stacks are 2.7 m and 3.25 m, above the 2.5 m a grounded
+mantle reaches (`mantle 50-250` read in play), so the way up needs a first step. 01f's low steps
+are 30-55 cm wide with taller planks beside them, so the capsule never fits centred on one and
+the map doesn't count them as floors. How a sighted player gets onto the first step isn't known
+(a wheelbarrow stands about 4 m away; ALS can also mantle from a jump, with its own range,
+`FallingTraceSettings`). The probe now logs that range, and when a route can't get closer to a
+target within 10 m, `area round <target>` lists every surface above the feet within 4 m: height,
+"no room" (capsule doesn't fit centred: not a floor to the map), "slope", "climbable". The
+Climbable channel's probe hit invisible walls and wall corners near the start and no floors,
+which fits it being the right channel (invisible walls blocking it stops mantles through them).
+
+**Settled by the area log (fourth session).** Heights above the feet: 01a's top 260 cm,
+climbable, room to stand; 01e's 323 cm, climbable; 01f all slopes (nothing to stand on); between
+01a and 01e one column of ground and one sloped edge. The game reads `mantle 50-250 (in the air
+50-150)`. 260 is out of a grounded mantle's reach, but ALS checks for a ledge every tick in the
+air while the stick is held (`FallingTraceSettings`, measured from the feet then), so a jump
+(feet up 113 cm) reaches 263. The planner now climbs climbable ledges up to the higher of the two
+(`climb_max`); auto-walk already jumps and holds the stick towards the ledge. From 01a's top it's
+a 1.5 m run jump up 63 cm onto 01e. The 3 cm margin on the jump-climb is thin: if it fails in
+play, that's where to look.
+
+**Fifth session:** the jump-climb onto 01a worked all three times (`mantle: jump pressed (1),
+249 cm up to go`, then on top). The run jump on to 01e didn't: at 350 cm/s, diagonally towards
+the corner by the chest, it flew 3.1-3.9 m and came down 2.75 m lower, on the ground behind,
+three times; the sloped rim there doesn't hold anyone. (It also said "arrived" in mid-air passing
+the chest.) The planner only checked the nearest landing column; a jump carries as far as its
+speed takes it. It now needs floor at the landing's height for the whole flight at full speed
+(no 15% margin) plus 40 cm, which rules out the diagonal jump here and leaves the straight one
+across 01e's flat top. Arrival now needs the player on the ground. Ledge guard fired on 01a's
+edge (`ledge guard: drop 264 cm (ledge) ahead`) and the player confirmed it works.
+
+## Jumps, measured and from the game's data (2026-12-09)
+
+The player's test (four of each, flat ground, near Cyril, in a section held to a walk):
+
+| Jump | Distance | Take-off speed |
+|---|---|---|
+| Standing, no stick | 0 | 0 |
+| Standing, stick after take-off | 45-67 cm | 0 |
+| Stick and jump together | 113-117 cm | 114-175 |
+| Walking start | 117 cm | 175 |
+| Sprint from standstill | 270-333 cm | 205-335 |
+| Sprint with momentum | 387-488 cm | 582-720 |
+
+Every jump rose 99 cm and lasted 0.63-0.70 s, tap or hold: the game always gives the full jump.
+Distance is take-off speed times 0.667 s, plus air control. From the game's data:
+
+- Speeds (`MovementModelTable_SF`, row Normal, VelocityDirection, Standing): walk 175, run 350,
+  sprint 720. The mod had used 375 and 600: its read of `CurrentMovementSettings` never worked.
+  The top speed with the stick over is now read live (`MaxWalkSpeed`): story sections can hold
+  the player to a walk. In this session it was 175 from about 470 s on, by hand and in auto-walk,
+  where the previous session ran at 350 in the same spot. The character's
+  `LimitCharacterWorldMovement` / movement data queue does this; what calls it wasn't found in
+  about 550 gameplay Blueprints.
+- Ground acceleration: `ResponsiveMovement_Default` curve, 2500 cm/s^2 up to run speed, easing to
+  500 at sprint: standstill to run about 0.14 s, to full sprint about 0.45 s.
+- Air control: `AirControl` 1.0 (stock ALS 0.15), `MaxAcceleration` 600: 600 cm/s^2 in the air,
+  topping out at the run speed. A standing jump with the stick held from take-off: 131 cm by the
+  maths, 126-128 measured (ledge guard edge, running allowed).
+
+So the planner has a standing jump: stop at the edge, then jump with the stick towards the
+landing. It's preferred whenever it reaches (85% of its carry), because its distance doesn't
+depend on the approach. Auto-walk walks to the edge, stops (speed under 30), presses Cross and
+steers. The landing check uses its own carry (plus 20 cm). In the air auto-walk steers at a
+point 60 cm past the landing, so full air control doesn't brake before the edge is cleared but
+still brakes an overshoot. Guide says "walk to the edge and stop, then jump, Cross, stick
+towards it".
+
+The area log also showed every column under a solid reporting surfaces every 20 cm: the trace
+below a surface starts inside the object, and a trace that starts inside a solid reports a hit
+right there. The map now steps past those (`bStartPenetrating`) instead of testing each for a
+floor, which was two wasted traces per 20 cm under every prop.
+
+The "wall" on the route to the other chest, and the sprint jump on the way to this one, were a
+flower stall: rows of 38 cm flower pots (`SM_FlowerPot_Cylinder_01`) with bouquets. No floor
+fits there, so the map took them for a gap. A jump is now checked for something standing in the
+gap (lines at 30 cm and knee height); if there is, it costs as much as a 15 m detour and is said
+as "jump over it" rather than "jump the gap".
+
+## Known gaps
+
+- Everything above is unverified in play.
+- Climbing zones aren't linked; routes through them will look blocked.
+- The map is in memory only and rebuilt each visit to a level.
+- Ledge guard blocks the controller stick only.
+- Placeholder tones until real sounds are sourced.
+
+## Later: exploring without the scanner (goal, 2026-12-09)
+
+The aim, if this is done right: a player can explore the world freely, or as much of it as
+possible, without relying entirely on the scanner. The scanner stays, but it stops being the only
+way to find things. This is a tall order; it builds on the map above.
+
+- **Cues for the surroundings while walking freely.** Interactable things, walls, doors, openings,
+  edges and paths. Sounds placed by direction and distance, the way a sighted player takes in a
+  room at a glance. The map already knows walls, floors, drops and traversal points; interactables
+  and doors come from the actor list. Sighted parity still applies: only cue what's visible.
+- **Marks.** "Mark this spot" so the player can come back to it later: a mark command, guide me /
+  autowalk to a mark (through the same router), list and delete marks. Marks should
+  survive leaving the level and probably the session (saved next to the DLL, per level).
+  Open questions: how marks are named or listed, how many, and whether a mark records which way
+  the player was facing.
+
+
+## Route start on the wrong floor (2026-12-10)
+
+A fresh save, guide to the flower in Lumière's gardens: "No full route found" after 4.2 s (5117
+expansions, 145,410 world queries), though the flower was 2 m away. The route started at z 6563
+with the player standing at about 7170: the column under the feet had no floor at the feet, and
+`find_start` took the highest floor below, another level 6 m down. Every replan after it was the
+same (the player was 6 m "off the route"), every 0.35 s. What the map missed there isn't known.
+Now, standing, the start floor must be within a step (+60 cm) below the feet; if neither that
+column nor the two rings round it have one, the route starts at the feet. The log then says
+"route start: no floor mapped at the feet" with the column's floors.
+
+## Guide directions (2026-12-10)
+
+Directions are camera-relative: the game moves the character relative to the camera
+(`ForwardMovementAction` adds input along `GetAimingRotation`), and its camera only turns on
+right stick or mouse, scripted cameras (`AC_jRPG_DynamicCameraManager`) and recentre requests
+(`BP_CameraControllerComponent`; R3 is the game's camera reset). A log from a fresh save had 341
+direction words, 213 within 1 s of the one before and 36 back-and-forth flips within 1.5 s.
+Two causes seen in it: walking straight past a corner point a little to one side swings its
+bearing, then snaps back when the route moves on; and a bearing near a slice edge wobbles across
+it. Now guide points about 5 m along the route (stopping at a turn over 45 degrees and at a
+move's take-off), and a new direction is spoken only 10 degrees past the edge of the last one's
+slice. Each spoken direction logs "direction N: bearing, camera yaw, aim" to check this in play.
+
+## Drops through invisible walls (2026-12-10)
+
+Guide to the story point after the gardens cutscene said "drop down, about 6 metres" at about
+(8025, -25625, 8186) onto a floor at 7602, and the player couldn't. Lumière's level data has a
+line of `SF_GeneratedInvisibleWallBoxComponent` boxes along that edge (100 cm thick, 15 m tall,
+centred at z 8629, from about (7989, -25998) to (8131, -24833)). The drop's end point stood 10 cm
+from the wall's face there, and 4 cm at the drop routes tried later from (8125, -25175). The drop
+check was two thin lines between the cell centres, which stop short of the wall. Now it also
+sweeps the character's capsule (radius x0.9, lifted 15 cm) out to the end point, as jumps do.
+The ledge guard measured a 1 m drop at the same edge; what that 1 m ledge is wasn't checked.
+
+## Ropes and raised targets (2026-12-11)
+
+Ropes: `BP_GPE_Rope_C.IsInteractionAvailable` allows use from either end once the rope's
+`BP_GPE_InternalActivationComponent` is activated; while it's rolled up, only from an end whose
+`CanBeActivatedFromTop/Bottom` is set. The mod had read those flags as "usable from". Lumière's
+cliff rope (`..._C87F5409F1EC030E02_1075633524`, top at about 14244, -44826, 8869) has
+`IsActivatedByDefault` false and both flags off (class defaults: activated, top on, bottom off), so
+it was never a link and routes stopped 17 m above the zone below it. Now links follow
+`IsActivated()`; a rope that isn't, and can't be activated by the player, is logged once. The link
+list is logged whenever its content changes (it was only on a change of count).
+
+Raised targets: a `BP_GameActionTriggerZone` is a `TriggerBox` (extent 200 by default, sized per
+zone) or, for `_Sphere`, a `TriggerSphere` (radius 300); the game triggers on overlap. The mod
+used the centre point: a zone centred 3.5 m above the floor never counted as arrived, and its
+search found no goal within the 2.5 m height window and ran 13.8 s. Grapple points showed the same
+(prompt shown, no "arrived"). Now `nav::target_shape` reads the box extent, sphere radius or a
+grapple's `InteractionRange`; the route's goal is any floor where the body would touch it, and
+arrival is the body inside it. The goal test also uses the plain distance across (the weighted
+estimate had shrunk every goal radius by 1.3).
+
+## Story triggers by area (2026-12-11)
+
+Counted from the level files (`BP_GameActionTriggerZone*` actors in each main level's
+`_Generated_` chunks): Lumière about 80 (music, sounds, autosave, hints, overheard talk, the Maelle
+chase chain, cutscenes, quest updates, fights); Spring Meadows 1; Goblu 3. Lumière is the outlier,
+so "story point" can't be a main way to find the way after it. In the scanner they're their own
+category, Story triggers, and not in Everything: they're invisible.
+
+## Drops past the edge, and routes out of date (2026-12-11)
+
+The 2026-12-10 evening log had five "drop down" instructions, none taken. Four were 6 m drops in
+upper Lumière (from about (8975,-18975), (9625,-23775), (9125,-26125) and (10275,-28075)). Checked
+against all 4283 `SF_GeneratedInvisibleWallBoxComponent` boxes of Lumière (found with assetdump's
+new `find` mode, which reads in memory and writes nothing): no wall crosses the drop, but at each
+a line of wall stands 1-2 m beyond the drop's end at the upper floor's height. The game generates
+those along walkable edges, so the upper floor most likely continues past where the mod's map
+ends it. Not confirmed; the log now has a `drop ...` block per new drop place, with the edge,
+landing, +50 and +100 cm columns: each surface a line hits, its slope, and whether the character
+fits on it.
+
+The fifth, "drop down, about 1 metre", was a 4.7 s search begun while the player stood on
+something 90 cm high; they'd jumped off before it finished. A search that ends with the player
+more than 3 m away or a step and 15 cm higher or lower than at its start now searches again from
+where they are (at most twice in a row; logged as "route out of date").
+
+## Compass, camera snap and the game's camera turns (2026-12-12)
+
+**Each level's north.** The game shows a compass in levels (`OverlayCompass`, a
+`WBP_WorldMapCompass` in `WBP_Exploration_HUD`, visible when not on the world map, part of the
+HUD overlay that comes up with the quest objective). It turns its dial to
+`LevelCompassYawOffset - camera yaw`, the offset coming from the level's row of `DT_LevelData`
+(found by level file name, `FindCurrentLevelData`). So a level's north is the world yaw equal to
+its offset: Lumière 90 (+Y), Spring Meadows 150, Old Lumière 180, the world map 0. The mod used
++X before. The table is built into the mod (`core/level_north.cpp`, generated from the game's
+table, keyed by the UWorld's name), since `FindCurrentLevelData`'s output struct has members the
+mod's `Call` can't take. A level missing from it is logged and uses +X. Regenerate after a game
+update that changes the table. Assumed, not seen: the dial picture has north at the top.
+
+**Does the camera drift?** No script turns the control rotation while you walk. Everything that
+sets it: right stick or mouse; R3's recentre (`BP_CameraControllerComponent.UpdateCameraRecenter`,
+0.2 s towards the character's facing, only on that input); checkpoint respawn, level spawn points
+and a teleport event (`BP_jRPG_Character_World`); super-jump pads (`BP_ShortJumper`); and
+scripted look-ats (`BP_CameraLookAtControllerComponent`, which takes camera input away, turns the
+spring arm, and sets the control rotation once at its start). The engine's own camera code is
+compiled, so not readable.
+
+**Direction words** (`[navigation] directions = camera | compass`): compass makes guide and the
+scanner use the level's compass points. Sound pans stay camera-relative, since the stick is.
+
+**Snap camera to compass** (command, unbound by default): `SetControlRotation` to the nearest of
+the level's 8 points from the camera's yaw, pitch kept, and says "northeast". Snap camera
+left / right turn to the next point that way (`core::snap_point`; within 2 degrees of a point
+counts as on it).
+
+**The game's camera turns**: `core::CameraTurnWatch` reads the control rotation every 20 ms. A turn
+of 30 degrees or more that has settled for 400 ms, with no look input from the player while it
+moved (right stick past its dead zone as the game sees it, or any mouse movement, noted by a
+low-level mouse hook that changes nothing), says the new facing. Not in battle, not across a level
+change, not for the mod's own snap. Logged as `camera turned by the game`.
+
+**Movement yaw.** `BP_jRPG_Character_World`'s `ForwardMovementAction` / `RightMovementAction` move
+along the flattened yaw of `GetAimingRotation`, or of `CachedAimingRotation` while
+`UseCachedAimingRotationForInputs` is set (`OnTargetViewAboutToChanged`: a view-target change with
+the stick held; cleared when the input goes to zero or the view returns to the controller).
+`route::movement_yaw` reads the same; guide, auto-walk, the ledge guard and the scanner use it.
+
+The 8-way stick remap tried on 2026-12-11 was replaced by the above: the camera doesn't drift, and
+a locked or remapped stick would have needed the keyboard handled separately.
+
+Not checked in game yet: the snap, the north values against what a sighted player's compass shows,
+and whether any game turn is missed or any player turn announced (a mouse that the hook misses).
+
+## Far targets, curbs and drops onto hollows (2026-12-12)
+
+"No full route" to grapple points (Lumière, 2026-12-12 log): both targets were 90-96 m away, the
+search stayed within a fixed 80 m of the start, and each partial route ended right at that edge
+(8004 cm out). Not grapples: distance. The range is now the target's distance plus 30 m (80 to
+200 m).
+
+The drop after it, from (9275, -10725, 7687) to 7100: the drop log showed the landing column has
+a street at 7684, rejected by the floor check because its standing capsule touched a static mesh
+(`..._1885435395`) whose top is 12-15 cm higher in the next column, a curb or raised slab. Below it
+the map had a hollow at 7100 under the Houdini street mesh. Two causes, both fixed:
+- The floor check's capsule ran from 5 cm above the floor, so any curb within its radius rejected
+  the floor. It now runs from a step up (45 cm) to head height, since the character steps onto
+  anything lower.
+- The drop check was handed the upper floor's height for its end point, so its lines and capsule
+  sweep never went down the landing column at all. It now also needs a clear line straight down
+  that column from knee height to a step above the landing floor.
+
+Jumps are logged like drops now: each new jump place gets a block with the columns every 50 cm
+from take-off to landing (`take-off`, `gap`, `lands`), to confirm whether a jumped gap is real.
+The false jumps in the 2026-12-12 log looked like curb holes (one rose 42 cm, under a step) but
+weren't confirmed.

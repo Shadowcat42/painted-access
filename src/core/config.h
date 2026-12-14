@@ -29,8 +29,8 @@ constexpr uint32_t bit(Button b) { return 1u << static_cast<unsigned>(b); }
 // Mod commands. Order matches strings::command_names.
 enum class Command : uint8_t {
     NextItem, PreviousItem, NextCategory, PreviousCategory, WhereIsItem,
-    Guide, AutoWalk, Stop, Facing, Help, ResetSpeech,
-    Timeline, NextFighter, PreviousFighter, NextLine, PreviousLine,
+    Guide, AutoWalk, Stop, Facing, SnapCamera, SnapCameraLeft, SnapCameraRight, LedgeGuard, Objective, Help, Settings, RepeatLast, ResetSpeech,
+    NextFighter, PreviousFighter, NextLine, PreviousLine,
     Count
 };
 
@@ -42,11 +42,36 @@ inline constexpr size_t kCommandCount = static_cast<size_t>(Command::Count);
 
 enum class ButtonNames : uint8_t { PlayStation, Xbox };
 
+// [navigation] directions: how guide and the scanner say where things are.
+//   Camera: relative to where the camera looks ("ahead left"), as the stick moves.
+//   Compass: the level's compass points, as the game's compass shows them ("northwest").
+enum class DirectionWords : uint8_t { Camera, Compass };
+
+// [navigation]. Everything not yet tested in game starts off (see docs/navigation.md).
+// Player preferences only; how the map and routes work isn't a setting.
+struct NavConfig {
+    bool auto_moves = true;   // auto-walk jumps, climbs and uses traversal points itself
+    bool ledge_guard = true;  // also toggled by its command
+    bool beacon = true;       // guide mode: a tick towards the next turn
+    int cue_volume = 80;      // percent; 0 = no sound cues (navigation and battle)
+    DirectionWords directions = DirectionWords::Camera;
+};
+
+// [combat] damage: how the damage numbers the game pops up are spoken.
+//   Each: once the target's HP settles, every hit's number together ("Goblu, 25, 30").
+//   Total: the same, with the hits added up ("Goblu, 55").
+//   Instant: each number as it appears; no health line after (the review lists have it).
+enum class DamageMode : uint8_t { Each, Total, Instant };
+
 struct Config {
     Button mod_button = Button::Share;
-    int hold_ms = 150;
+    ButtonNames names = ButtonNames::PlayStation;  // the preset button_names was set from
+    int hold_ms = 100;
     bool announce_mod_layer = false;
-    bool damage_per_hit = true;  // [combat] damage = each | total
+    DamageMode damage = DamageMode::Each;  // [combat] damage = each | total | instant
+    bool read_dialogue = true;   // [speech] dialogue: conversation boxes are read as they appear
+    bool read_subtitles = true;  // [speech] subtitles: lines spoken with no box (in battle, cutscenes)
+    NavConfig nav;
     std::array<std::string, kButtonCount> button_names;      // what speech calls each button
     std::array<std::optional<Button>, kCommandCount> pad{};  // chord button, pressed while the mod button is held
     std::array<int, kCommandCount> keys{};                   // virtual-key code, 0 = none
@@ -64,8 +89,16 @@ Config default_config();
 // `problems`; it never fails as a whole.
 Config parse_config(std::string_view text);
 
-// The file written when none exists: every setting at its default, with comments.
+// The ini text for a config: every setting with its comment. Written when no file exists, and
+// whenever the settings menu changes something.
+std::string config_text(const Config& c);
 std::string default_config_text();
+// Button names from a preset (the per-button names in [button_names] are set over it).
+void apply_button_names(Config& c, ButtonNames preset);
+// True if commands a and b can't share an input (same context, or either is global).
+bool contexts_clash(Command a, Command b);
+// True if the key can be bound: letters, digits, F1-F24, numpad digits, and the named keys.
+bool bindable_key(int vk);
 
 // Names as written in the ini.
 std::string_view command_id(Command c);

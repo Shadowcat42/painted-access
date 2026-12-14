@@ -6,3 +6,9 @@
 # Generated per game build; large. Regenerate with Dumper-7 (see AGENTS.md).
 /sdk/*/
 !/sdk/README.md
+
+# assetdump
+tools/assetdump/bin/
+tools/assetdump/obj/
+tools/assetdump/oo2core_9_win64.dll
+assets/

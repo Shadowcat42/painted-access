@@ -1,7 +1,8 @@
 // Navigation in the explorable world: a scanner that lists nearby people, objects, exits and
-// enemies by distance and direction, guided walking along the navmesh path to the chosen one, and
-// optional auto-walk there. Directions are relative to the camera, because the left stick moves
-// the character relative to the camera.
+// enemies by distance and direction. Guiding and walking to the chosen one is nav_route.cpp's
+// (the mod's own map; the game's navmesh is built for AI and covers only patches). Directions are
+// relative to the camera, because the left stick moves the character relative to the camera, or
+// the level's compass points ([navigation] directions = compass).
 //
 // Categories come from the game's base classes (SDK, build 2025-12-01). Level-specific Blueprints
 // weren't loaded when the SDK was dumped, so the first scan in each level logs a census of the
@@ -12,6 +13,7 @@
 #include <format>
 #include <map>
 #include <numbers>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -67,7 +69,7 @@ struct TargetPoint {
     int end = 0;  // 0 not a two-ended object, 1 top, 2 bottom
 };
 
-std::optional<TargetPoint> target_point(Obj a, const Vec3& from) {
+std::optional<TargetPoint> find_target_point(Obj a, const Vec3& from) {
     Obj top = engine::obj_prop(a, "TopInteractionPromptLocation");
     Obj bottom = engine::obj_prop(a, "BottomInteractionPromptLocation");
     if (top && bottom) {
@@ -76,18 +78,63 @@ std::optional<TargetPoint> target_point(Obj a, const Vec3& from) {
             return std::fabs(t->z - from.z) <= std::fabs(b->z - from.z) ? TargetPoint{*t, 1} : TargetPoint{*b, 2};
         }
     }
+    // A grapple point: where it's used from, the middle of its interaction range, not the anchor it
+    // pulls the player to. The Blueprint puts the landing 1.5 m past the anchor and the range in front
+    // of it; placed in a level, the range can be 30 m from its anchor (Lumière's harbour pair, where
+    // "where is it" pointed one way and guide the other, 2026-12-14). Guide already went there.
+    if (engine::is_a(a, "BP_GrapplePoint_C")) {
+        if (auto v = component_location(engine::obj_prop(a, "InteractionRange"))) return TargetPoint{*v, 0};
+    }
     if (Obj prompt = engine::obj_prop(a, "InteractionPromptLocation")) {
         if (auto v = component_location(prompt)) return TargetPoint{*v, 0};
+    }
+    // A story trigger zone: the middle of the box that's walked into.
+    if (Obj box = engine::obj_prop(a, "TriggerBox")) {
+        if (auto v = component_location(box)) return TargetPoint{*v, 0};
     }
     if (auto v = location_of(a)) return TargetPoint{*v, 0};
     return std::nullopt;
 }
 
+}  // namespace
+
+namespace nav {
+std::optional<TargetShape> target_shape(Obj a) {
+    // A sphere is taken as the upright cylinder inside it (0.7 of the radius across and in height).
+    auto sphere = [](Obj s, double scale) -> std::optional<TargetShape> {
+        const auto c = component_location(s);
+        const double r = engine::call_number(s, "GetScaledSphereRadius", "ReturnValue").value_or(0);
+        if (!c || r < 50) return std::nullopt;
+        return TargetShape{*c, r * scale, r * scale};
+    };
+    // BP_GameActionTriggerZone_Sphere: TriggerSphere (radius 300 by default); its TriggerBox is 0.
+    if (Obj s = engine::obj_prop(a, "TriggerSphere")) {
+        if (auto t = sphere(s, 0.7)) return t;
+    }
+    // BP_GameActionTriggerZone: TriggerBox (extent 200 by default, sized per zone). Across, the
+    // smaller extent, so a turned box still holds the cylinder.
+    if (Obj b = engine::obj_prop(a, "TriggerBox")) {
+        engine::Call c(b, "GetScaledBoxExtent");
+        const auto loc = component_location(b);
+        if (c && c.invoke() && loc) {
+            if (const auto e = c.vec(); e && e->x > 25 && e->y > 25) return TargetShape{*loc, std::min(e->x, e->y), e->z};
+        }
+    }
+    // A grapple point: usable anywhere in its interaction range (its link uses 0.8 of the radius).
+    if (engine::is_a(a, "BP_GrapplePoint_C")) {
+        if (auto t = sphere(engine::obj_prop(a, "InteractionRange"), 0.8)) return t;
+    }
+    return std::nullopt;
+}
+}  // namespace nav
+
+namespace {
+
 struct Player {
     Obj controller;
     Obj pawn;
     Vec3 pos;
-    double yaw = 0;  // camera
+    double yaw = 0;  // what movement follows (route::movement_yaw)
 };
 
 std::optional<Player> player() {
@@ -102,41 +149,51 @@ std::optional<Player> player() {
     const auto pos = location_of(p.pawn);
     if (!pos) return std::nullopt;
     p.pos = *pos;
-    p.yaw = engine::number_field(engine::struct_prop(p.controller, "ControlRotation"), "Yaw").value_or(0);
+    p.yaw = route::movement_yaw(p.pawn, p.controller);
     return p;
 }
 
 double flat_distance(const Vec3& a, const Vec3& b) { return std::hypot(b.x - a.x, b.y - a.y); }
 
 std::string offset_words(const Player& p, const Vec3& to) {
-    return core::describe_offset(to.x - p.pos.x, to.y - p.pos.y, to.z - p.pos.z, p.yaw);
+    return core::describe_offset(to.x - p.pos.x, to.y - p.pos.y, to.z - p.pos.z, p.yaw,
+                                 route::compass_mode() ? std::optional<double>(route::north_yaw()) : std::nullopt);
 }
 
 // ---- Categories ----
 
-enum Category { kEverything = 0, kPeople, kObjects, kExits, kEnemies, kCategoryCount };
+enum Category { kEverything = 0, kPeople, kObjects, kExits, kEnemies, kTriggers, kCategoryCount };
 static_assert(kCategoryCount == strings::categories.size());
 
-std::unordered_map<void*, int> g_class_category;  // UClass* -> category, or -1
+// Class name -> category, or -1. By name, not address: classes unload, and another can be made at
+// a freed one's address.
+std::unordered_map<std::string, int> g_class_category;
 
 int category_of(Obj o) {
-    Obj cls = engine::class_of(o);
-    if (auto it = g_class_category.find(cls.p); it != g_class_category.end()) return it->second;
+    const std::string cls = engine::class_name(o);
+    if (auto it = g_class_category.find(cls); it != g_class_category.end()) return it->second;
     int cat = -1;
     if (engine::is_a(o, "BP_jRPG_Enemy_World_Base_Seamless_C")) cat = kEnemies;
+    // Lumière's mime is a dialogue NPC (BP_JrpgNPCDialog_Mime_LumiereAct1, parent BP_jRPG_NPC_Dialog)
+    // that starts a fight when spoken to. Mimes elsewhere are BP_EnemyWorld_Mime, an enemy already.
+    else if (cls.find("Mime") != std::string::npos && engine::is_a(o, "BP_jRPG_NPC_Base_C")) cat = kEnemies;
+    // Story trigger zones: invisible, so not objects; their own category, left out of Everything.
+    else if (engine::is_a(o, "BP_GameActionTriggerZone_C")) cat = kTriggers;
     else if (engine::is_a(o, "BP_jRPG_NPC_Base_C") || engine::is_a(o, "BP_Pawn_AICompanion_C") ||
              engine::is_a(o, "BP_Character_Camp_Maelle_C")) cat = kPeople;  // AI companions walk with or lead the player
     else if (engine::is_a(o, "BP_jRPG_MapTeleportPoint_C")) cat = kExits;
-    else if (engine::is_a(o, "BP_jRPG_InteractionObject_Base_C") || engine::is_a(o, "BP_InteractionObjectBase_C") ||
-             engine::is_a(o, "BP_GameActionTriggerZone_C")) cat = kObjects;  // trigger zones: "get close" story beats
+    else if (engine::is_a(o, "BP_jRPG_InteractionObject_Base_C") || engine::is_a(o, "BP_InteractionObjectBase_C")) cat = kObjects;
     if (cat < 0 && engine::is_a(o, "Actor")) {
         // Ways up and down: short jumps (interact to hop a ledge), ladders, climbs, ropes.
         const std::string cn = engine::class_name(o);
-        for (const char* part : {"ShortJumper", "Ladder", "Climb", "Rope", "Grapple", "Jump"}) {
-            if (cn.find(part) != std::string::npos && cn.ends_with("_C")) cat = kObjects;
+        // Not the player's own grapple cable (BP_GrappleHook_Rope, spawned by the grapple ability).
+        if (cn.find("GrappleHook") == std::string::npos) {
+            for (const char* part : {"ShortJumper", "Ladder", "Climb", "Rope", "Grapple", "Jump"}) {
+                if (cn.find(part) != std::string::npos && cn.ends_with("_C")) cat = kObjects;
+            }
         }
     }
-    g_class_category.emplace(cls.p, cat);
+    g_class_category.emplace(cls, cat);
     return cat;
 }
 
@@ -146,6 +203,16 @@ int category_of(Obj o) {
 std::string actor_name(Obj a) {
     const std::string n = engine::name(a);
     return core::readable_name(n.find("_C_") != std::string::npos ? engine::class_name(a) : n);
+}
+
+// A chest already looted. The game keeps each interaction object's "interacted" flag in its game
+// instance (BP_jRPG_InteractionObject_Base GetObjectInteractionState reads InteractedObjects by the
+// object's ID), and a chest sets it when looted (BP_Chest_Regular's graph: SetObjectInteractionState
+// true). An open chest stays in the world, visibly open; the scanner leaves it out.
+bool looted_chest(Obj a) {
+    if (engine::class_name(a).find("Chest") == std::string::npos) return false;
+    engine::Call c(a, "GetObjectInteractionState");
+    return c && c.invoke() && c.boolean("InteractionState").value_or(false);
 }
 
 std::string label_for(Obj a, int cat) {
@@ -186,33 +253,54 @@ bool in_world(Obj actor, Obj world) {
 engine::Ref g_census_world;
 Vec3 g_census_pos;
 
+struct ScanCtxAll {
+    Obj world;
+    bool census;
+    std::vector<Obj> found;
+};
+
 struct CensusCtx {
     Obj world;
     Vec3 pos;
     std::map<std::string, std::pair<int, Obj>> classes;  // class -> count, a sample
 };
 
-void census(const Player& p, Obj world) {
-    CensusCtx ctx{world, p.pos, {}};
+// Every actor in the world, from the engine's actor list (GetAllActorsOfClass). Only if that call
+// fails (untested in game so far) does it fall back to walking the whole object array, keeping
+// only what's asked for: Blueprint actors for the census, actors with a scanner category otherwise.
+std::vector<Obj> world_actors(const Player& p, Obj world, bool for_census) {
+    auto actors = engine::actors_of_class(p.pawn, "Actor");
+    if (!actors.empty()) return actors;
+    static bool warned = false;
+    if (!warned) {
+        warned = true;
+        log::warn("nav: the engine's actor list gave nothing; walking the object array instead");
+    }
+    ScanCtxAll ctx{world, for_census, {}};
     engine::for_each_object(
         [](Obj o, void* vctx) {
-            auto& c = *static_cast<CensusCtx*>(vctx);
-            const std::string cls = engine::class_name(o);
-            if (!cls.ends_with("_C") || engine::name(o).starts_with("Default__")) return true;
-            if (!engine::is_a(o, "Actor") || !in_world(o, c.world)) return true;
-            const auto pos = location_of(o);
-            if (!pos || flat_distance(c.pos, *pos) > 6000) return true;
-            auto& e = c.classes[cls];
-            if (e.first++ == 0) e.second = o;
+            auto& c = *static_cast<ScanCtxAll*>(vctx);
+            if (c.census ? !engine::class_name(o).ends_with("_C") || !engine::is_a(o, "Actor") : category_of(o) < 0) return true;
+            if (engine::name(o).starts_with("Default__")) return true;
+            if (in_world(o, c.world)) c.found.push_back(o);
             return true;
         },
         &ctx);
+    return ctx.found;
+}
+
+void census(const Player& p, Obj world, const std::vector<Obj>& actors) {
+    CensusCtx ctx{world, p.pos, {}};
+    for (Obj o : actors) {
+        const std::string cls = engine::class_name(o);
+        if (!cls.ends_with("_C")) continue;
+        const auto pos = location_of(o);
+        if (!pos || flat_distance(ctx.pos, *pos) > 6000) continue;
+        auto& e = ctx.classes[cls];
+        if (e.first++ == 0) e.second = o;
+    }
     log::write("census", std::format("{} Blueprint actor classes within 60 m in {}; player at {:.0f} {:.0f} {:.0f}",
                                      ctx.classes.size(), engine::name(world), p.pos.x, p.pos.y, p.pos.z));
-    Obj navsys = engine::obj_prop(world, "NavigationSystem");
-    log::write("census", std::format("navigation system {} [{}], navmesh objects {}, nav data in it {}", engine::name(navsys),
-                                     engine::class_name(navsys), engine::find_objects_of_class("RecastNavMesh").size(),
-                                     engine::obj_array_prop(navsys, "NavDataSet").size()));
     for (const auto& [cls, e] : ctx.classes) {
         std::string texts;
         for (const auto& [n, t] : engine::text_props(e.second)) {
@@ -241,40 +329,29 @@ int g_selected_category = -1;
 constexpr double kScanRange = 15000;  // 150 m
 constexpr size_t kMaxItems = 50;
 
-struct ScanCtx {
-    Obj world;
-    std::vector<Obj> found;
-};
-
 void scan(const Player& p) {
     Obj world = current_world();
     // Once per level, and again whenever the player has moved 40 m from the last census.
     if (engine::ref(world) != g_census_world || flat_distance(p.pos, g_census_pos) > 4000) {
         g_census_world = engine::ref(world);
         g_census_pos = p.pos;
-        census(p, world);
+        census(p, world, world_actors(p, world, true));
     }
-    ScanCtx ctx{world, {}};
-    engine::for_each_object(
-        [](Obj o, void* vctx) {
-            auto& c = *static_cast<ScanCtx*>(vctx);
-            if (category_of(o) < 0 || engine::name(o).starts_with("Default__")) return true;
-            if (in_world(o, c.world)) c.found.push_back(o);
-            return true;
-        },
-        &ctx);
-
+    const std::vector<Obj> actors = world_actors(p, world, false);
     g_items.clear();
-    for (Obj a : ctx.found) {
+    for (Obj a : actors) {
         const int cat = category_of(a);
-        if (g_category != kEverything && cat != g_category) continue;
-        const auto tp = target_point(a, p.pos);
+        if (cat < 0) continue;
+        if (g_category == kEverything ? cat == kTriggers : cat != g_category) continue;
+        const auto tp = find_target_point(a, p.pos);
         if (!tp) continue;
         const double d = flat_distance(p.pos, tp->pos);
         if (d > kScanRange) continue;
+        if (cat == kObjects && looted_chest(a)) continue;
         // Hidden actors are kept: the intro's Maelle is flagged hidden yet is the one to walk to.
-        // Logged, to learn which hidden ones are clutter.
-        if (engine::bool_prop(a, "bHidden").value_or(false)) {
+        // Logged once each, to learn which hidden ones are clutter.
+        static std::set<std::string> logged_hidden;
+        if (engine::bool_prop(a, "bHidden").value_or(false) && logged_hidden.insert(engine::name(a)).second) {
             log::write("nav", std::format("hidden but listed: {} [{}] at {:.0f} m", engine::name(a), engine::class_name(a), d / 100));
         }
         std::string label = label_for(a, cat);
@@ -294,7 +371,7 @@ int selected_index() {
 
 std::string describe_item(const Player& p, const Item& it) {
     Obj a = engine::resolve(it.ref);
-    const auto tp = a ? target_point(a, p.pos) : std::nullopt;
+    const auto tp = a ? find_target_point(a, p.pos) : std::nullopt;
     core::MessageBuilder mb;
     mb.add(it.name);
     if (tp) mb.add(offset_words(p, tp->pos));
@@ -315,221 +392,89 @@ void select(const Player& p, int index, bool with_category) {
         mb.add(strings::position(index, static_cast<int>(g_items.size())));
         text = mb.build();
     }
-    speech::speak(text, true);
+    speech::speak(text);
 }
 
-// ---- Guided walking and auto-walk ----
+// ---- Objective ----
+// Like The Last of Us Part II's navigation assistance: the objective the game shows (its main quest
+// objective text), and the nearest live story trigger zone, selected as the target so guide me and
+// autowalk go to it. Live: it hasn't fired, and its condition (quest state) holds. Not
+// necessarily the objective's own place: optional conversations count too (the player is fine with
+// that). Untested in the game: that the text is the one shown on screen, and what "live" catches.
 
-struct Guide {
-    bool active = false;
-    bool walking = false;  // auto-walk: the game moves the character
-    engine::Ref target;
-    std::string name;
-    std::vector<Vec3> path;
-    size_t next = 0;
-    bool said_no_path = false;
-    bool logged_path = false;
-    bool usable = false;  // something to interact with on arrival
-    bool partial = false;  // the last route found stopped short of the target (logged once)
-    core::DirectionGate gate;
-    Clock::time_point last_path{}, last_progress{};
-    double best_distance = 0;
-} g_guide;
-
-// "yes", "no" or "?" from a bool-returning function, for the log.
-std::string flag(Obj o, std::string_view fn) {
-    engine::Call c(o, fn);
-    if (!c.invoke()) return "?";
-    const auto v = c.boolean();
-    return v ? (*v ? "yes" : "no") : "?";
+std::optional<std::string> objective_text(const Player& p) {
+    engine::Call c = engine::Call::on_class("BP_FL_MainQuestHelper_C", "GetMainQuestObjectiveText");
+    if (!c) return std::nullopt;
+    c.obj_arg("__WorldContext", p.pawn);
+    if (!c.invoke()) return std::nullopt;
+    auto t = c.text("Text");
+    if (t && t->empty()) return std::nullopt;
+    return t;
 }
 
-// The nearest point on the navmesh within a box of the given half-size around v.
-std::optional<Vec3> on_navmesh(const Player& p, const Vec3& v, const Vec3& extent) {
-    engine::Call c = engine::Call::on_class("NavigationSystemV1", "K2_ProjectPointToNavigation");
-    c.obj_arg("WorldContextObject", p.pawn).vec_arg("Point", v).vec_arg("QueryExtent", extent);
-    if (!c.invoke() || !c.boolean().value_or(false)) return std::nullopt;
-    return c.vec("ProjectedLocation");
+bool zone_live(Obj z) {
+    if (engine::bool_prop(z, "IsBehaviorDone").value_or(false)) return false;
+    Obj checker = engine::obj_prop(z, "BP_ConditionCheckerComponent");
+    if (!checker) return true;
+    // No condition set: always live. Otherwise the component keeps CurrentValue up to date.
+    if (!engine::obj_field(engine::struct_prop(checker, "ConditionChecker"), "ConditionChecker")) return true;
+    return engine::bool_prop(checker, "CurrentValue").value_or(false);
 }
 
-// Tight box first, so we land on the floor we mean rather than a walkway or ledge above it; then a
-// wide one for points that aren't near any floor at all.
-std::optional<Vec3> on_navmesh(const Player& p, const Vec3& v, const Vec3& tight, const Vec3& wide) {
-    if (auto r = on_navmesh(p, v, tight)) return r;
-    return on_navmesh(p, v, wide);
-}
-
-// A route ending further than this from the target falls short of it (navmesh doesn't join up:
-// a jump, climb, rope or ladder, or the target is off the walkable area).
-constexpr double kPartialCm = 300;
-
-std::vector<Vec3> find_path(const Player& p, const Vec3& to_raw, bool* partial) {
-    // Query between points on the navmesh itself: the player's position is the capsule's centre,
-    // about a metre above the floor, and an object's position can be inside a wall or prop.
-    // The player's floor is searched from the feet, only a little up: projecting from the capsule
-    // with a tall box snapped onto a walkway 2.5 m overhead.
-    const Vec3 feet{p.pos.x, p.pos.y, p.pos.z - 90};
-    const Vec3 from = on_navmesh(p, feet, Vec3{100, 100, 100}, Vec3{200, 200, 500}).value_or(p.pos);
-    const Vec3 to = on_navmesh(p, to_raw, Vec3{150, 150, 200}, Vec3{200, 200, 500}).value_or(to_raw);
-    engine::Call c = engine::Call::on_class("NavigationSystemV1", "FindPathToLocationSynchronously");
-    c.obj_arg("WorldContextObject", p.pawn).vec_arg("PathStart", from).vec_arg("PathEnd", to).obj_arg("PathfindingContext", p.pawn);
-    if (!c.invoke()) {
-        log::warn("nav: FindPathToLocationSynchronously could not be called");
-        return {};
-    }
-    Obj path = c.obj();
-    std::vector<Vec3> pts;
-    for (const auto& s : engine::struct_array_prop(path, "PathPoints")) {
-        if (auto v = engine::vector_field(s)) pts.push_back(*v);
-    }
-    if (pts.size() < 2) {
-        log::write("nav", std::format("path from {:.0f} {:.0f} {:.0f} to {:.0f} {:.0f} {:.0f}: {}, {} points, valid {}, partial {}, length {}",
-                                      from.x, from.y, from.z, to.x, to.y, to.z, path ? "path object" : "no path object", pts.size(),
-                                      flag(path, "IsValid"), flag(path, "IsPartial"),
-                                      engine::call_number(path, "GetPathLength", "ReturnValue").value_or(-1)));
-        // Why: are the ends on the navmesh at all, and does the query work without the player as context?
-        static int diagnosed = 0;
-        if (diagnosed++ < 3) {
-            auto project = [&](const Vec3& v) {
-                engine::Call pc = engine::Call::on_class("NavigationSystemV1", "K2_ProjectPointToNavigation");
-                pc.obj_arg("WorldContextObject", p.pawn).vec_arg("Point", v).vec_arg("QueryExtent", Vec3{200, 200, 500});
-                if (!pc.invoke()) return std::string("call failed");
-                const auto r = pc.vec("ProjectedLocation");
-                return pc.boolean().value_or(false) && r ? std::format("on navmesh at {:.0f} {:.0f} {:.0f}", r->x, r->y, r->z)
-                                                         : std::string("not on navmesh");
-            };
-            engine::Call c2 = engine::Call::on_class("NavigationSystemV1", "FindPathToLocationSynchronously");
-            c2.obj_arg("WorldContextObject", p.pawn).vec_arg("PathStart", p.pos).vec_arg("PathEnd", to);
-            const size_t n2 = c2.invoke() ? engine::struct_array_prop(c2.obj(), "PathPoints").size() : 0;
-            log::write("nav", std::format("  start {}; end {}; without player context {} points", project(p.pos), project(to), n2));
-        }
-        return {};
-    }
-    const Vec3& last = pts.back();
-    *partial = flat_distance(last, to_raw) > kPartialCm || std::fabs(last.z - to_raw.z) > kPartialCm;
-    return pts;
-}
-
-
-// Auto-walk pushes the left stick for the player (input layer), towards the next path point
-// relative to the camera, exactly as a player would. The engine's own "move to" (SimpleMoveToLocation)
-// did nothing for the player character.
-void stop_guide(const Player*, std::string_view say) {
-    if (g_guide.walking) input::set_walk_stick(false);
-    g_guide = Guide{};
-    if (!say.empty()) speech::speak(say, true);
-}
-
-void start_guide(const Player& p, bool walking) {
-    Obj target = engine::resolve(g_selected);
-    if (!target) {
-        speech::speak(g_selected.p ? strings::target_gone : strings::nothing_selected, true);
+// Turns the camera to one of the level's 8 compass points (as the game's compass shows them) and
+// says which (only the point, "northeast"): the nearest (step 0), or the next one to the left (-1) or right (+1). The stick then
+// moves along that point and its neighbours until the camera turns again. The pitch is kept.
+void snap_camera(const Player& p, int step) {
+    const auto rot = engine::struct_prop(p.controller, "ControlRotation");
+    const double pitch = engine::number_field(rot, "Pitch").value_or(0);
+    const double camera = engine::number_field(rot, "Yaw").value_or(p.yaw);
+    const double north = route::north_yaw();
+    const int k = core::snap_point(camera - north, step);
+    const double yaw = north + k * 45.0;
+    engine::Call c(p.controller, "SetControlRotation");
+    if (!c || !c.rot_arg("NewRotation", pitch, yaw, 0).invoke()) {
+        log::error("nav: SetControlRotation failed");
         return;
     }
-    (void)p;
-    if (g_guide.walking) input::set_walk_stick(false);
-    g_guide = Guide{};
-    g_guide.active = true;
-    g_guide.walking = walking;
-    g_guide.target = g_selected;
-    g_guide.name = g_selected_name;
-    // Trigger zones sit in Objects but only need walking into; there is nothing to press.
-    g_guide.usable = (g_selected_category == kObjects || g_selected_category == kPeople) &&
-                     !engine::is_a(target, "BP_GameActionTriggerZone_C");
-    g_guide.last_progress = Clock::now();
-    g_guide.best_distance = 1e18;
-    log::write("nav", std::format("{} to {}", walking ? "auto-walk" : "guide", g_guide.name));
-    speech::speak(walking ? strings::walking_to(g_guide.name) : strings::guiding_to(g_guide.name), true);
+    route::camera_turned_by_mod();
+    log::write("nav", std::format("snap camera: yaw {:.0f} -> {:.0f} (north {:.0f})", camera, yaw, north));
+    speech::speak(strings::compass_points[static_cast<size_t>(((k % 8) + 8) % 8)]);  // just the point: the player asked for it
 }
 
-void guide_tick(const Player& p) {
-    Obj target = engine::resolve(g_guide.target);
-    const auto tp = target ? target_point(target, p.pos) : std::nullopt;
-    const auto tpos = tp ? std::optional<Vec3>(tp->pos) : std::nullopt;
-    if (!tpos) {
-        stop_guide(&p, strings::target_gone);
-        return;
-    }
-    const auto now = Clock::now();
-    const double d = flat_distance(p.pos, *tpos);
-    if (d < 200 && std::fabs(tpos->z - p.pos.z) < 300) {
-        // No "Square to interact" of our own: the game's interaction prompt is read when it
-        // appears, with its button, which said the same thing twice.
-        const std::string name = g_guide.name;
-        log::write("nav", std::format("arrived at {}", name));
-        stop_guide(&p, strings::arrived(name));
-        return;
-    }
-
-    if (g_guide.walking) {
-        if (input::take_stick_override()) {
-            log::write("nav", "auto-walk cancelled: the player moved the stick");
-            stop_guide(&p, strings::stopped);
-            return;
-        }
-        if (g_guide.best_distance - d > 50) {
-            g_guide.best_distance = d;
-            g_guide.last_progress = now;
-        }
-        if (now - g_guide.last_progress > std::chrono::seconds(4)) {
-            log::write("nav", std::format("auto-walk made no progress; {:.0f} cm left", d));
-            stop_guide(&p, strings::walk_stuck);
-            return;
+void objective(const Player& p) {
+    const auto text = objective_text(p);
+    Obj best;
+    Vec3 best_pos;
+    double best_d = 1e18;
+    int total = 0, live = 0;
+    std::vector<std::string> logged;
+    for (Obj z : engine::actors_of_class(p.pawn, "BP_GameActionTriggerZone_C")) {
+        ++total;
+        if (!zone_live(z)) continue;
+        ++live;
+        const auto tp = find_target_point(z, p.pos);
+        if (!tp) continue;
+        const double d = std::hypot(flat_distance(p.pos, tp->pos), tp->pos.z - p.pos.z);
+        if (logged.size() < 12) logged.push_back(std::format("  {} [{}] {:.0f} m", engine::name(z), engine::class_name(z), d / 100));
+        if (d < best_d) {
+            best_d = d;
+            best = z;
+            best_pos = tp->pos;
         }
     }
-
-    if (g_guide.path.empty() || now - g_guide.last_path > std::chrono::seconds(3)) {
-        g_guide.last_path = now;
-        bool partial = false;
-        g_guide.path = find_path(p, *tpos, &partial);
-        g_guide.next = 1;
-        if (!g_guide.path.empty() && (!g_guide.logged_path || partial != g_guide.partial)) {
-            g_guide.logged_path = true;
-            std::string pts;
-            for (const auto& v : g_guide.path) pts += std::format(" ({:.0f} {:.0f} {:.0f})", v.x, v.y, v.z);
-            log::write("nav", std::format("{} path from {:.0f} {:.0f} {:.0f} to {:.0f} {:.0f} {:.0f}:{}", partial ? "partial" : "full",
-                                          p.pos.x, p.pos.y, p.pos.z, tpos->x, tpos->y, tpos->z, pts));
-        }
-        // A route that stops short is no use: the navmesh here only covers patches (it's built for
-        // the AI, not the player), and a stub of a route led the player into a dead end where
-        // pointing straight had always worked. Use a route only when it reaches the target.
-        g_guide.partial = partial;
-        if (partial) g_guide.path.clear();
-        if (g_guide.path.empty()) {
-            g_guide.path = {p.pos, *tpos};
-            if (!g_guide.said_no_path) {
-                g_guide.said_no_path = true;
-                log::write("nav", "no navmesh path; pointing straight");
-                speech::speak(strings::no_path, false);
-            }
-        }
+    log::write("nav", std::format("objective: {}; {} of {} story zones live", text ? "\"" + *text + "\"" : "unreadable", live, total));
+    for (const auto& l : logged) log::write("nav", l);
+    core::MessageBuilder mb;
+    mb.add(text ? *text : std::string(strings::objective_unknown));
+    if (best) {
+        g_selected = engine::ref(best);
+        g_selected_name = std::string(strings::objective_target);
+        g_selected_category = kTriggers;
+        mb.add(strings::objective_place(offset_words(p, best_pos)));
+    } else {
+        mb.add(strings::objective_no_place);
     }
-    // Aim at the first route point at least 2.5 m away, so the direction doesn't swing round as we
-    // pass a point. Past the route's end, aim at the target itself rather than circling the last point.
-    const auto& path = g_guide.path;
-    while (g_guide.next < path.size() && flat_distance(p.pos, path[g_guide.next]) < 250) ++g_guide.next;
-    Vec3 aim = *tpos;
-    double remaining = d;
-    if (g_guide.next < path.size()) {
-        aim = path[g_guide.next];
-        remaining = flat_distance(p.pos, aim);
-        for (size_t i = g_guide.next; i + 1 < path.size(); ++i) remaining += flat_distance(path[i], path[i + 1]);
-    }
-    const double bearing = core::relative_bearing(aim.x - p.pos.x, aim.y - p.pos.y, p.yaw);
-    if (g_guide.walking) {
-        // Stick up is the camera's forward; right is positive bearing.
-        const double rad = bearing * std::numbers::pi / 180.0;
-        input::set_walk_stick(true, static_cast<float>(std::sin(rad)), static_cast<float>(std::cos(rad)));
-        return;
-    }
-    const auto ms = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
-    const int sector = g_guide.gate.update(ms, bearing);
-    if (sector >= 0) {
-        // Distance along the route, not as the crow flies.
-        speech::speak(std::format("{}, {}", strings::directions[static_cast<size_t>(sector)],
-                                  strings::metres(static_cast<int>(std::lround(remaining / 100)))),
-                      true);
-    }
+    speech::speak(mb.build());
 }
 
 }  // namespace
@@ -539,7 +484,7 @@ namespace nav {
 void on_command(Command c) {
     const auto p = player();
     if (!p) {
-        speech::speak(strings::not_in_world, true);
+        speech::speak(strings::not_in_world);
         return;
     }
     switch (c) {
@@ -565,10 +510,10 @@ void on_command(Command c) {
             break;
         case Command::WhereIsItem: {
             Obj a = engine::resolve(g_selected);
-            const auto tp = a ? target_point(a, p->pos) : std::nullopt;
+            const auto tp = a ? find_target_point(a, p->pos) : std::nullopt;
             const auto pos = tp ? std::optional<Vec3>(tp->pos) : std::nullopt;
             if (!pos) {
-                speech::speak(g_selected.p ? strings::target_gone : strings::nothing_selected, true);
+                speech::speak(g_selected.p ? strings::target_gone : strings::nothing_selected);
                 break;
             }
             log::write("nav", std::format("where: player {:.0f} {:.0f} {:.0f}, target {} at {:.0f} {:.0f} {:.0f}, camera yaw {:.0f}",
@@ -576,22 +521,41 @@ void on_command(Command c) {
             core::MessageBuilder mb;
             mb.add(g_selected_name);
             mb.add(offset_words(*p, *pos));
-            speech::speak(mb.build(), true);
+            speech::speak(mb.build());
             break;
         }
         case Command::Guide:
-            if (g_guide.active && !g_guide.walking) stop_guide(&*p, strings::stopped);
-            else start_guide(*p, false);
+        case Command::AutoWalk: {
+            const bool walk = c == Command::AutoWalk;
+            if (route::active() && route::walking() == walk) {
+                route::stop(strings::stopped);
+                break;
+            }
+            Obj target = engine::resolve(g_selected);
+            if (!target) speech::speak(g_selected.p ? strings::target_gone : strings::nothing_selected);
+            else route::start(g_selected, g_selected_name, walk);
             break;
-        case Command::AutoWalk:
-            if (g_guide.active && g_guide.walking) stop_guide(&*p, strings::stopped);
-            else start_guide(*p, true);
-            break;
+        }
         case Command::Stop:
-            stop_guide(&*p, strings::stopped);
+            route::stop(strings::stopped);
+            break;
+        case Command::LedgeGuard:
+            route::toggle_ledge_guard();
+            break;
+        case Command::Objective:
+            objective(*p);
+            break;
+        case Command::SnapCamera:
+            snap_camera(*p, 0);
+            break;
+        case Command::SnapCameraLeft:
+            snap_camera(*p, -1);
+            break;
+        case Command::SnapCameraRight:
+            snap_camera(*p, 1);
             break;
         case Command::Facing:
-            speech::speak(strings::facing(strings::compass_points[static_cast<size_t>(core::compass_sector(p->yaw))]), true);
+            speech::speak(strings::facing(strings::compass_points[static_cast<size_t>(core::compass_sector(p->yaw - route::north_yaw()))]));
             break;
         default:
             break;
@@ -599,23 +563,18 @@ void on_command(Command c) {
 }
 
 void on_screen_activated(Obj screen) {
-    if (!g_guide.walking) return;
     // Pop-ups that leave the player walking.
     for (const char* cls : {"WBP_HUD_LevelNameAnnounce_C", "WBP_ExplorationPrompt_C", "WBP_TutorialHint_C", "WBP_Loot_Base_C"}) {
         if (engine::is_a(screen, cls)) return;
     }
-    log::write("nav", std::format("auto-walk stopped: {} opened", engine::class_name(screen)));
-    stop_guide(nullptr, {});
+    route::on_screen_activated(screen, true);
 }
 
-void tick() {
-    if (!g_guide.active) return;
-    const auto p = player();
-    if (!p) {
-        stop_guide(nullptr, {});
-        return;
-    }
-    guide_tick(*p);
+void frame() { route::frame(); }
+
+std::optional<engine::Vec3> target_point(Obj actor, const engine::Vec3& from) {
+    const auto tp = find_target_point(actor, from);
+    return tp ? std::optional<engine::Vec3>(tp->pos) : std::nullopt;
 }
 
 }  // namespace nav

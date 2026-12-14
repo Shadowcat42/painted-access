@@ -1,0 +1,324 @@
+#include "core/settings_menu.h"
+
+#include <algorithm>
+#include <cctype>
+#include <format>
+
+#include "core/message.h"
+#include "core/strings.h"
+
+namespace e33::core {
+
+namespace {
+
+constexpr int kEscape = 0x1B;
+constexpr int kBackspace = 0x08;
+
+bool is_stick(Button b) {
+    return b == Button::RStickUp || b == Button::RStickDown || b == Button::RStickLeft || b == Button::RStickRight;
+}
+
+std::string command_label(Command c) {
+    std::string s(strings::command_names[static_cast<size_t>(c)]);
+    if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+    return s;
+}
+
+}  // namespace
+
+SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
+    cats_.push_back({std::string(strings::cat_speech),
+                     {{Id::Dialogue}, {Id::Subtitles}, {Id::AnnounceLayer}, {Id::ButtonNames}}});
+    cats_.push_back({std::string(strings::cat_controller), {{Id::ModButton}, {Id::HoldMs}}});
+    cats_.push_back({std::string(strings::cat_combat), {{Id::Damage}}});
+    cats_.push_back({std::string(strings::cat_navigation),
+                     {{Id::AutoMoves}, {Id::LedgeGuard}, {Id::Beacon}, {Id::CueVolume}, {Id::Directions}}});
+    Category pad{std::string(strings::cat_pad_commands), {}};
+    Category keys{std::string(strings::cat_key_commands), {}};
+    for (size_t i = 0; i < kCommandCount; ++i) {
+        pad.items.push_back({Id::PadCommand, static_cast<Command>(i)});
+        keys.items.push_back({Id::KeyCommand, static_cast<Command>(i)});
+    }
+    cats_.push_back(std::move(pad));
+    cats_.push_back(std::move(keys));
+    // Every sound cue by name; Confirm plays it.
+    Category glossary{std::string(strings::cat_glossary), {}};
+    for (size_t i = 0; i < strings::cue_names.size(); ++i) glossary.items.push_back({Id::GlossaryCue, Command::Count, i});
+    cats_.push_back(std::move(glossary));
+}
+
+std::string SettingsMenu::label(const Item& it) const {
+    switch (it.id) {
+        case Id::AnnounceLayer: return std::string(strings::set_announce_layer);
+        case Id::Dialogue: return std::string(strings::set_dialogue);
+        case Id::Subtitles: return std::string(strings::set_subtitles);
+        case Id::GlossaryCue: {
+            std::string s(strings::cue_names[it.cue]);
+            if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+            return s;
+        }
+        case Id::ButtonNames: return std::string(strings::set_button_names);
+        case Id::ModButton: return std::string(strings::set_mod_button);
+        case Id::HoldMs: return std::string(strings::set_hold_ms);
+        case Id::Damage: return std::string(strings::set_damage);
+        case Id::AutoMoves: return std::string(strings::set_auto_moves);
+        case Id::LedgeGuard: return std::string(strings::set_ledge_guard);
+        case Id::Beacon: return std::string(strings::set_beacon);
+        case Id::CueVolume: return std::string(strings::set_cue_volume);
+        case Id::Directions: return std::string(strings::set_directions);
+        case Id::PadCommand:
+        case Id::KeyCommand: return command_label(it.cmd);
+    }
+    return {};
+}
+
+std::string SettingsMenu::value(const Item& it) const {
+    const auto onoff = [](bool b) { return std::string(b ? strings::state_on : strings::state_off); };
+    switch (it.id) {
+        case Id::AnnounceLayer: return onoff(cfg_.announce_mod_layer);
+        case Id::Dialogue: return onoff(cfg_.read_dialogue);
+        case Id::Subtitles: return onoff(cfg_.read_subtitles);
+        case Id::GlossaryCue: return {};
+        case Id::ButtonNames:
+            return std::string(cfg_.names == ButtonNames::Xbox ? strings::names_xbox : strings::names_playstation);
+        case Id::ModButton: return std::string(cfg_.button_name(cfg_.mod_button));
+        case Id::HoldMs: return strings::milliseconds(cfg_.hold_ms);
+        case Id::Damage:
+            return std::string(cfg_.damage == DamageMode::Total     ? strings::damage_total
+                               : cfg_.damage == DamageMode::Instant ? strings::damage_instant
+                                                                    : strings::damage_each);
+        case Id::AutoMoves: return onoff(cfg_.nav.auto_moves);
+        case Id::LedgeGuard: return onoff(cfg_.nav.ledge_guard);
+        case Id::Beacon: return onoff(cfg_.nav.beacon);
+        case Id::CueVolume:
+            if (cfg_.nav.cue_volume == 0) return std::string(strings::state_off);
+            return strings::percent(cfg_.nav.cue_volume);
+        case Id::Directions:
+            return std::string(cfg_.nav.directions == DirectionWords::Compass ? strings::directions_compass : strings::directions_camera);
+        case Id::PadCommand: {
+            const auto& b = cfg_.pad[static_cast<size_t>(it.cmd)];
+            return b ? std::string(cfg_.button_name(*b)) : std::string(strings::unbound);
+        }
+        case Id::KeyCommand: {
+            const int vk = cfg_.keys[static_cast<size_t>(it.cmd)];
+            return vk ? key_spoken_name(vk) : std::string(strings::unbound);
+        }
+    }
+    return {};
+}
+
+std::string SettingsMenu::describe_item(size_t i) const {
+    const auto& items = cats_[cat_].items;
+    return MessageBuilder()
+        .add(label(items[i]))
+        .add(value(items[i]))
+        .add(strings::position(static_cast<int>(i), static_cast<int>(items.size())))
+        .build();
+}
+
+// Categories, then Help.
+std::string SettingsMenu::describe_category(size_t i) const {
+    const std::string name = i < cats_.size() ? cats_[i].name : std::string(strings::settings_help);
+    return MessageBuilder().add(name).add(strings::position(static_cast<int>(i), static_cast<int>(cats_.size() + 1))).build();
+}
+
+MenuReply SettingsMenu::open() {
+    in_category_ = false;
+    cat_ = 0;
+    item_ = 0;
+    capture_ = Capture::None;
+    return {MessageBuilder().add(strings::settings_title).add(describe_category(0)).build()};
+}
+
+MenuReply SettingsMenu::press(MenuKey k) {
+    if (capture_ != Capture::None) {
+        // Only the capture's own keys get here (the UI routes the rest to pad_button / key).
+        return {};
+    }
+    if (!in_category_) {
+        const size_t count = cats_.size() + 1;
+        switch (k) {
+            case MenuKey::Up:
+                if (cat_ > 0) --cat_;
+                return {describe_category(cat_)};
+            case MenuKey::Down:
+                if (cat_ + 1 < count) ++cat_;
+                return {describe_category(cat_)};
+            case MenuKey::Confirm:
+            case MenuKey::Right:
+                if (cat_ == cats_.size()) return {{}, false, false, true};  // Help
+                in_category_ = true;
+                item_ = 0;
+                return {MessageBuilder().add(cats_[cat_].name).add(describe_item(0)).build()};
+            case MenuKey::Back: return {std::string(strings::settings_closed), false, true};
+            default: return {};
+        }
+    }
+    const auto& items = cats_[cat_].items;
+    const Item& it = items[item_];
+    switch (k) {
+        case MenuKey::Up:
+            if (item_ > 0) --item_;
+            return {describe_item(item_)};
+        case MenuKey::Down:
+            if (item_ + 1 < items.size()) ++item_;
+            return {describe_item(item_)};
+        case MenuKey::Left: return adjust(it, -1);
+        case MenuKey::Right: return adjust(it, +1);
+        case MenuKey::Confirm:
+            if (it.id == Id::GlossaryCue) {
+                MenuReply r;
+                r.play_cue = static_cast<int>(it.cue);
+                return r;
+            }
+            if (it.id == Id::PadCommand || it.id == Id::KeyCommand || it.id == Id::ModButton) return start_capture(it);
+            return adjust(it, +1);
+        case MenuKey::Clear:
+            if (it.id == Id::PadCommand) return bind_pad(it.cmd, std::nullopt);
+            if (it.id == Id::KeyCommand) return bind_key(it.cmd, 0);
+            return {};
+        case MenuKey::Back:
+            in_category_ = false;
+            return {describe_category(cat_)};
+    }
+    return {};
+}
+
+MenuReply SettingsMenu::adjust(const Item& it, int dir) {
+    auto step = [&](int v, int lo, int hi, int by) { return std::clamp(v + dir * by, lo, hi); };
+    switch (it.id) {
+        case Id::AnnounceLayer: cfg_.announce_mod_layer = !cfg_.announce_mod_layer; break;
+        case Id::Dialogue: cfg_.read_dialogue = !cfg_.read_dialogue; break;
+        case Id::Subtitles: cfg_.read_subtitles = !cfg_.read_subtitles; break;
+        case Id::GlossaryCue: return {};
+        case Id::ButtonNames:
+            apply_button_names(cfg_, cfg_.names == ButtonNames::Xbox ? ButtonNames::PlayStation : ButtonNames::Xbox);
+            break;
+        case Id::HoldMs: {
+            const int v = step(cfg_.hold_ms, 50, 1000, 50);
+            if (v == cfg_.hold_ms) return {value(it)};
+            cfg_.hold_ms = v;
+            break;
+        }
+        case Id::Damage: {
+            const int n = (static_cast<int>(cfg_.damage) + dir + 3) % 3;
+            cfg_.damage = static_cast<DamageMode>(n);
+            break;
+        }
+        case Id::AutoMoves: cfg_.nav.auto_moves = !cfg_.nav.auto_moves; break;
+        case Id::LedgeGuard: cfg_.nav.ledge_guard = !cfg_.nav.ledge_guard; break;
+        case Id::Beacon: cfg_.nav.beacon = !cfg_.nav.beacon; break;
+        case Id::Directions:
+            cfg_.nav.directions = cfg_.nav.directions == DirectionWords::Compass ? DirectionWords::Camera : DirectionWords::Compass;
+            break;
+        case Id::CueVolume: {
+            const int v = step(cfg_.nav.cue_volume, 0, 100, 10);
+            if (v == cfg_.nav.cue_volume) return {value(it)};
+            cfg_.nav.cue_volume = v;
+            break;
+        }
+        // Bindings are set by pressing the input (Confirm), not by stepping through every button.
+        case Id::ModButton:
+        case Id::PadCommand:
+        case Id::KeyCommand: return {value(it)};
+    }
+    return {value(it), true};
+}
+
+MenuReply SettingsMenu::start_capture(const Item& it) {
+    if (it.id == Id::KeyCommand) {
+        capture_ = Capture::Key;
+        return {strings::press_key_for(label(it))};
+    }
+    capture_ = Capture::PadButton;
+    const std::string cancel(cfg_.button_name(cfg_.mod_button));
+    if (it.id == Id::ModButton) return {strings::press_new_mod_button(cancel)};
+    return {strings::press_button_for(label(it), cancel)};
+}
+
+MenuReply SettingsMenu::pad_button(Button b) {
+    if (capture_ != Capture::PadButton) return {};
+    const Item& it = cats_[cat_].items[item_];
+    if (b == cfg_.mod_button) {
+        capture_ = Capture::None;
+        return {std::string(strings::cancelled)};
+    }
+    if (it.id == Id::ModButton) {
+        if (is_stick(b)) return {std::string(strings::not_a_mod_button)};
+        capture_ = Capture::None;
+        return set_mod_button(b);
+    }
+    capture_ = Capture::None;
+    return bind_pad(it.cmd, b);
+}
+
+MenuReply SettingsMenu::key(int vk) {
+    if (capture_ != Capture::Key) return {};
+    const Item& it = cats_[cat_].items[item_];
+    if (vk == kEscape) {
+        capture_ = Capture::None;
+        return {std::string(strings::cancelled)};
+    }
+    if (vk == kBackspace) {
+        capture_ = Capture::None;
+        return bind_key(it.cmd, 0);
+    }
+    if (!bindable_key(vk)) return {std::string(strings::key_not_bindable)};
+    capture_ = Capture::None;
+    return bind_key(it.cmd, vk);
+}
+
+MenuReply SettingsMenu::cancel() {
+    if (capture_ == Capture::None) return {};
+    capture_ = Capture::None;
+    return {std::string(strings::cancelled)};
+}
+
+// The new input moves from any command it clashes with; that command gets this one's old input.
+MenuReply SettingsMenu::bind_pad(Command c, std::optional<Button> b) {
+    const size_t i = static_cast<size_t>(c);
+    const std::optional<Button> old = cfg_.pad[i];
+    if (old == b) return {value({Id::PadCommand, c})};
+    MessageBuilder mb;
+    cfg_.pad[i] = b;
+    mb.add(value({Id::PadCommand, c}));
+    for (size_t j = 0; b && j < kCommandCount; ++j) {
+        const auto other = static_cast<Command>(j);
+        if (j == i || cfg_.pad[j] != b || !contexts_clash(c, other)) continue;
+        cfg_.pad[j] = old;
+        mb.add(strings::swapped_with(command_label(other), value({Id::PadCommand, other})));
+    }
+    return {mb.build(), true};
+}
+
+MenuReply SettingsMenu::bind_key(Command c, int vk) {
+    const size_t i = static_cast<size_t>(c);
+    const int old = cfg_.keys[i];
+    if (old == vk) return {value({Id::KeyCommand, c})};
+    MessageBuilder mb;
+    cfg_.keys[i] = vk;
+    mb.add(value({Id::KeyCommand, c}));
+    for (size_t j = 0; vk && j < kCommandCount; ++j) {
+        const auto other = static_cast<Command>(j);
+        if (j == i || cfg_.keys[j] != vk || !contexts_clash(c, other)) continue;
+        cfg_.keys[j] = old;
+        mb.add(strings::swapped_with(command_label(other), value({Id::KeyCommand, other})));
+    }
+    return {mb.build(), true};
+}
+
+// A command on the new mod button could never be pressed: it takes the old mod button instead.
+MenuReply SettingsMenu::set_mod_button(Button b) {
+    const Button old = cfg_.mod_button;
+    cfg_.mod_button = b;
+    MessageBuilder mb;
+    mb.add(cfg_.button_name(b));
+    for (size_t j = 0; j < kCommandCount; ++j) {
+        if (cfg_.pad[j] != b) continue;
+        cfg_.pad[j] = old;
+        mb.add(strings::swapped_with(command_label(static_cast<Command>(j)), cfg_.button_name(old)));
+    }
+    return {mb.build(), true};
+}
+
+}  // namespace e33::core

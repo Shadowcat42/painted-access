@@ -24,6 +24,12 @@ add_library(e33core STATIC
     src/core/config.cpp
     src/core/pad_filter.cpp
     src/core/nav_math.cpp
+    src/core/level_north.cpp
+    src/core/traversal.cpp
+    src/core/navgrid.cpp
+    src/core/ledge_guard.cpp
+    src/core/aim.cpp
+    src/core/settings_menu.cpp
 )
 target_include_directories(e33core PUBLIC src)
 
@@ -33,6 +39,9 @@ add_executable(e33core_tests
     tests/test_text.cpp
     tests/test_announce_gate.cpp
     tests/test_input.cpp
+    tests/test_nav.cpp
+    tests/test_aim.cpp
+    tests/test_settings_menu.cpp
 )
 target_include_directories(e33core_tests PRIVATE third_party/doctest)
 target_link_libraries(e33core_tests PRIVATE e33core)
@@ -62,7 +71,11 @@ add_library(paintedaccess SHARED
     src/ui/focus.cpp
     src/ui/screens.cpp
     src/ui/battle.cpp
+    src/ui/results.cpp
+    src/ui/combat_cues.cpp
     src/ui/nav.cpp
+    src/ui/nav_route.cpp
+    src/audio/audio.cpp
     src/ui/bindings.cpp
     src/input/input.cpp
 )

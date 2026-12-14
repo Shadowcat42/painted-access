@@ -1,4 +1,7 @@
+#include <windows.h>
+
 #include <chrono>
+#include <fstream>
 #include "ui/ui.h"
 
 #include <format>
@@ -6,6 +9,8 @@
 #include <set>
 #include <string>
 
+#include "audio/audio.h"
+#include "core/settings_menu.h"
 #include "core/strings.h"
 #include "input/input.h"
 #include "log.h"
@@ -21,6 +26,13 @@ enum Event : int {
     kActivated = 2,      // CommonActivatableWidget::BP_OnActivated: a screen or dialog opened
     kDeactivated = 3,    // CommonActivatableWidget::BP_OnDeactivated
     kBattleManager = 4,  // AC_jRPG_BattleManager_C, as a battle loads and at each turn
+    kFallKill = 5,       // the player character's fall detector: a fall counted as a kill
+    kActionBanner = 6,   // WBP_HUD_BattleActionTooltip_C.Disappear: the action-name banner leaves
+    kModalInput = 7,     // WBP_ModalPopup_C.OnInputMethodChanged: keyboard <-> controller in a dialog
+    kConstruct = 8,      // UserWidget::Construct of any Blueprint widget: the parry and dodge popups
+    kQteWindow = 9,      // WBP_HUD_QTE_C.OnAppearAnimationFinished: a QTE's ring reached its target
+    kSubtitle = 11,      // SF_SubtitlesWidget.OnSubtitleWidgetCreated_BP: a subtitle line appeared
+    kPreConstruct = 10,  // UserWidget::PreConstruct: chapter title cards, which no screen event announces
 };
 
 // Diagnostic: log every Enhanced Input mapping context (each binding: key -> action), so we
@@ -53,6 +65,7 @@ void on_event(Obj self, int event_id) {
             log::write("screen", std::format("activated {} [{}]", engine::name(self), engine::class_name(self)));
             if (engine::is_a(self, "WBP_MM_TitleScreen_C")) {
                 dump_input_mappings();
+                bindings::find_input_subsystem();
             }  // diagnostics; walks every object, so once at the title only
             nav::on_screen_activated(self);
             focus::on_activated(self);
@@ -65,14 +78,36 @@ void on_event(Obj self, int event_id) {
         case kBattleManager:
             battle::on_manager_event(self);
             break;
+        case kFallKill:
+            route::on_fall_kill();
+            break;
+        case kActionBanner:
+            battle::on_action_banner_hidden(self);
+            break;
+        case kModalInput:
+            focus::on_modal_input_changed(self);
+            break;
+        case kConstruct:
+            cues::on_construct(self);
+            break;
+        case kSubtitle:
+            screens::on_subtitle(self);
+            break;
+        case kPreConstruct:
+            screens::on_preconstruct(self);
+            break;
+        case kQteWindow:
+            cues::on_qte_window(self);
+            break;
         default:
             break;
     }
 }
 
 core::Config g_config;
+std::filesystem::path g_ini_path;
 
-// Every binding, spoken: "Hold Share, then: R1, next item; ...". Keyboard keys follow, then the
+// Every binding, spoken: "Hold Select, then: R1, next item; ...". Keyboard keys follow, then the
 // battle commands, which share buttons with the world ones.
 void speak_help() {
     std::string chords, keys, battle;
@@ -95,14 +130,118 @@ void speak_help() {
     std::string text = strings::help_controller(g_config.button_name(g_config.mod_button), chords);
     if (!keys.empty()) text += " " + strings::help_keyboard(keys);
     if (!battle.empty()) text += " " + strings::help_battle(battle);
-    speech::speak(text, true);
+    speech::speak(text);
+}
+
+// ---- Settings menu ----
+
+core::SettingsMenu g_menu;
+bool g_menu_open = false;
+
+// A changed setting takes effect at once, everywhere, and is saved.
+void apply_settings(const core::Config& c) {
+    g_config = c;
+    input::apply_config(c);
+    bindings::set_config(c);
+    screens::set_config(c);
+    battle::set_config(c);
+    route::set_config(c);
+    audio::set_volume(c.nav.cue_volume / 100.0);
+    std::ofstream out{g_ini_path, std::ios::binary | std::ios::trunc};
+    out << core::config_text(c);
+    if (!out) log::error("settings: could not write {}", g_ini_path.string());
+    else log::info("settings: saved");
+}
+
+void open_menu() {
+    if (route::walking()) route::stop("");  // the game no longer sees the controller
+    input::release_all_buttons();
+    g_menu.set_config(g_config);
+    g_menu_open = true;
+    input::set_menu_mode(true);
+    speech::speak(g_menu.open().speech);
+}
+
+void close_menu(std::string_view say) {
+    g_menu_open = false;
+    input::set_menu_mode(false);
+    if (!say.empty()) speech::speak(say);
+}
+
+core::MenuReply menu_key(core::MenuKey k) { return g_menu.press(k); }
+
+bool is_modifier(int vk) {
+    return vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || (vk >= VK_LSHIFT && vk <= VK_RMENU) || vk == VK_LWIN ||
+           vk == VK_RWIN || vk == VK_CAPITAL || vk == VK_NUMLOCK;
+}
+
+// Controller: D-pad, Cross, Circle, Square clears a binding, Options closes. Keyboard: arrows,
+// Enter, Escape, Delete or Backspace clears, the settings key closes. While a binding waits for
+// its input, the input goes to it; the other device's back (Escape, Circle) cancels.
+core::MenuReply menu_event(const input::MenuEvent& e) {
+    using core::Button;
+    using core::MenuKey;
+    switch (g_menu.capture()) {
+        case core::Capture::PadButton:
+            if (e.pad) return g_menu.pad_button(e.button);
+            return e.vk == VK_ESCAPE ? g_menu.cancel() : core::MenuReply{};
+        case core::Capture::Key:
+            if (!e.pad) return is_modifier(e.vk) ? core::MenuReply{} : g_menu.key(e.vk);
+            return e.button == Button::Circle ? g_menu.cancel() : core::MenuReply{};
+        case core::Capture::None: break;
+    }
+    if (e.pad) {
+        switch (e.button) {
+            case Button::DpadUp: return menu_key(MenuKey::Up);
+            case Button::DpadDown: return menu_key(MenuKey::Down);
+            case Button::DpadLeft: return menu_key(MenuKey::Left);
+            case Button::DpadRight: return menu_key(MenuKey::Right);
+            case Button::Cross: return menu_key(MenuKey::Confirm);
+            case Button::Circle: return menu_key(MenuKey::Back);
+            case Button::Square: return menu_key(MenuKey::Clear);
+            case Button::Options: return {std::string(strings::settings_closed), false, true};
+            default: return {};
+        }
+    }
+    switch (e.vk) {
+        case VK_UP: return menu_key(MenuKey::Up);
+        case VK_DOWN: return menu_key(MenuKey::Down);
+        case VK_LEFT: return menu_key(MenuKey::Left);
+        case VK_RIGHT: return menu_key(MenuKey::Right);
+        case VK_RETURN: return menu_key(MenuKey::Confirm);
+        case VK_ESCAPE: return menu_key(MenuKey::Back);
+        case VK_DELETE:
+        case VK_BACK: return menu_key(MenuKey::Clear);
+        default: break;
+    }
+    if (e.vk == g_config.keys[static_cast<size_t>(core::Command::Settings)]) {
+        return {std::string(strings::settings_closed), false, true};
+    }
+    return {};
+}
+
+void menu_frame() {
+    if (!g_menu_open) return;
+    for (const auto& e : input::take_menu_events()) {
+        const core::MenuReply r = menu_event(e);
+        if (r.changed) apply_settings(g_menu.config());
+        if (r.closed) {
+            close_menu(r.speech);
+            return;
+        }
+        if (r.play_cue >= 0) route::play_glossary_cue(static_cast<size_t>(r.play_cue));
+        if (r.help) speak_help();
+        else if (!r.speech.empty()) speech::speak(r.speech);
+    }
 }
 
 // A shared input queues one command per context; keep the one that applies now.
 bool applies_now(core::Command c) {
+    // The victory screen takes the battle commands, to review it.
+    const bool battle = battle::active() || results::open();
     switch (core::context_of(c)) {
-        case core::CommandContext::World: return !battle::active();
-        case core::CommandContext::Battle: return battle::active();
+        case core::CommandContext::World: return !battle;
+        case core::CommandContext::Battle: return battle;
         default: return true;
     }
 }
@@ -115,18 +254,25 @@ void run_commands() {
             case core::Command::Help:
                 speak_help();
                 break;
+            case core::Command::RepeatLast: {
+                const std::string last = speech::last_line();
+                speech::speak(last.empty() ? std::string(strings::nothing_to_repeat) : last);
+                break;
+            }
+            case core::Command::Settings:
+                if (g_menu_open) close_menu(strings::settings_closed);
+                else open_menu();
+                break;
             case core::Command::ResetSpeech:
                 speech::reset();
                 speech::speak(strings::speech_reset, true);
-                break;
-            case core::Command::Timeline:
-                battle::speak_timeline();
                 break;
             case core::Command::NextFighter:
             case core::Command::PreviousFighter:
             case core::Command::NextLine:
             case core::Command::PreviousLine:
-                battle::on_review(c);
+                if (results::open()) results::on_review(c);
+                else battle::on_review(c);
                 break;
             default:
                 nav::on_command(c);
@@ -147,45 +293,40 @@ void timed(const char* what, Fn&& fn) {
 // Which device the game is showing prompts for: its input manager (BP_InputManager_C on the
 // player controller) keeps CurrentInputType. The enum's values are unnamed in the game
 // (NewEnumerator0..2), so for now this only logs changes, to learn which number is which.
-void log_input_type() {
-    static int last = -1;
-    Obj gi = engine::obj_prop(engine::world(), "OwningGameInstance");
-    const auto locals = engine::obj_array_prop(gi, "LocalPlayers");
-    if (locals.empty()) return;
-    Obj manager = engine::obj_prop(engine::obj_prop(locals[0], "PlayerController"), "BP_InputManager");
-    const auto type = engine::byte_prop(manager, "CurrentInputType");
-    if (!type || *type == last) return;
-    last = *type;
-    log::write("input", std::format("game input type -> {} (auto switch {})", *type,
-                                    engine::bool_prop(manager, "AutoSwitchInputType").value_or(false)));
-}
-
 // Commands run about every frame (5 ms), so a mod button press is acted on at once; the readers poll every
 // 100 ms, which is plenty for them and keeps the per-frame cost down.
 void on_tick() {
     timed("commands", [] { run_commands(); });
+    timed("settings", [] { menu_frame(); });
+    timed("nav frame", [] { nav::frame(); });
+    timed("combat cues", [] { cues::frame(); });
     static auto last = std::chrono::steady_clock::time_point{};
     const auto now = std::chrono::steady_clock::now();
     if (now - last < std::chrono::milliseconds(100)) return;
     last = now;
-    timed("input type", [] { log_input_type(); });
-    timed("nav", [] { nav::tick(); });
+    timed("input type", [] { bindings::keyboard(); });  // logs each switch
     timed("focus", [] { focus::tick(); });
     timed("screens", [] { screens::tick(); });
     timed("battle", [] { battle::tick(); });
 }
 
 void on_fault() {
+    close_menu("");
     input::set_walk_stick(false);  // never leave the stick held if the mod stops
+    input::release_all_buttons();
+    input::set_stick_block(false);
     speech::speak(strings::engine_fault, true);
 }
 
 }  // namespace
 
-void register_with_engine(const core::Config& config) {
+void register_with_engine(const core::Config& config, const std::filesystem::path& ini_path) {
     g_config = config;
+    g_ini_path = ini_path;
     bindings::set_config(config);
+    screens::set_config(config);
     battle::set_config(config);
+    route::set_config(config);
     engine::watch_function("BP_OnFocusReceived", kFocusReceived);
     engine::watch_function("BP_OnActivated", kActivated);
     engine::watch_function("BP_OnDeactivated", kDeactivated);
@@ -194,6 +335,20 @@ void register_with_engine(const core::Config& config) {
     for (const char* f : {"OnBattleDependenciesFullyLoaded", "ProcessNextCharacterBattleStartEvent", "ProcessNextTurnStartListener"}) {
         engine::watch_function(f, kBattleManager);
     }
+    engine::watch_function("Disappear", kActionBanner);
+    engine::watch_function("OnInputMethodChanged", kModalInput);
+    // Popups are created and added to the viewport, so their Construct event passes through the
+    // hook (every Blueprint widget's does; on_construct checks the class). The QTE ring's appear
+    // animation ends through an animation delegate, which also passes through it.
+    engine::watch_function("Construct", kConstruct);
+    engine::watch_function("OnAppearAnimationFinished", kQteWindow);
+    // Chapter title cards are placed by the level sequence, not opened as screens, and are filled
+    // by Blueprint calls that never pass through the hook (SetTitleParameters didn't, 2026-12-10).
+    // PreConstruct does: from there the card is watched like a screen.
+    engine::watch_function("PreConstruct", kPreConstruct);
+    // Called by the game's native subtitle code for each line (seen in the log, 2026-12-10).
+    engine::watch_function("OnSubtitleWidgetCreated_BP", kSubtitle);
+    engine::watch_function("BndEvt__BP_jRPG_Character_World_BP_FallDetectorComponent_K2Node_ComponentBoundEvent_2_OnKillByFallDetected__DelegateSignature", kFallKill);
     // Not BP_OnHovered: it fires for whatever the mouse pointer rests on, which doubled every line.
     engine::set_event_handler(on_event);
     engine::set_tick_handler(on_tick, 5);  // ~every frame (the hook fires many times per frame); see on_tick

@@ -27,6 +27,10 @@ std::vector<Obj> panel_children(Obj panel);
 // Visible text under `w`, in tree order, joined with ", ". Composite text widgets are read
 // through their own content field rather than their children (see docs/ui-map.md).
 std::string text_of(Obj w);
+// Each visible text in reading order, unjoined.
+std::vector<std::string> text_parts(Obj w);
+// A DynamicEntryBox's entries (widgets it made at run time), in order.
+std::vector<Obj> dynamic_entries(Obj box);
 
 // Text of the named property on `owner`: a widget (read with text_of) or an FText field.
 std::string text_of_prop(Obj owner, std::string_view prop);

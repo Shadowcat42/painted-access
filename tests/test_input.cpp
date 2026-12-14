@@ -4,7 +4,10 @@
 
 #include <doctest/doctest.h>
 
+#include <cmath>
+
 #include "core/config.h"
+#include "core/level_north.h"
 #include "core/nav_math.h"
 #include "core/pad_filter.h"
 
@@ -12,22 +15,23 @@ using namespace e33::core;
 
 // ---- Settings ----
 
-TEST_CASE("defaults: Share is the mod button, PlayStation names, D-pad unbound") {
+TEST_CASE("defaults: Share is the mod button, PlayStation names, D-pad down free") {
     const Config c = default_config();
     CHECK(c.mod_button == Button::Share);
-    CHECK(c.hold_ms == 150);
-    CHECK(c.button_name(Button::Cross) == "Cross");
+    CHECK(c.hold_ms == 100);
+    CHECK(c.button_name(Button::Cross) == "X");
     CHECK(c.commands_for_button(Button::R1) == std::vector{Command::NextItem});
-    for (Button b : {Button::DpadUp, Button::DpadDown, Button::DpadLeft, Button::DpadRight, Button::Share}) {
-        CHECK(c.commands_for_button(b).empty());
-    }
+    CHECK(c.commands_for_button(Button::DpadUp) == std::vector{Command::LedgeGuard});
+    CHECK(c.commands_for_button(Button::DpadLeft) == std::vector{Command::Help});
+    CHECK(c.commands_for_button(Button::DpadRight) == std::vector{Command::Objective});
+    CHECK(c.commands_for_button(Button::DpadDown) == std::vector{Command::RepeatLast});
+    CHECK(c.commands_for_button(Button::Share).empty());
     CHECK(c.commands_for_key(0xDD) == std::vector{Command::NextItem, Command::NextFighter});  // ], world and battle
     // The battle review lists are on the right stick; the mod cue is off.
-    CHECK(c.commands_for_button(Button::RStickRight) == std::vector{Command::NextFighter});
-    CHECK(c.commands_for_button(Button::RStickUp) == std::vector{Command::PreviousLine});
+    CHECK(c.commands_for_button(Button::RStickRight) == std::vector{Command::SnapCameraRight, Command::NextFighter});  // world and battle
+    CHECK(c.commands_for_button(Button::RStickUp) == std::vector{Command::SnapCamera, Command::PreviousLine});  // world and battle
     CHECK_FALSE(c.announce_mod_layer);
-    // A world and a battle command share Cross and backslash.
-    CHECK(c.commands_for_button(Button::Cross) == std::vector{Command::WhereIsItem, Command::Timeline});
+    CHECK(c.commands_for_button(Button::Cross) == std::vector{Command::WhereIsItem});
     CHECK(c.problems.empty());
 }
 
@@ -50,15 +54,15 @@ TEST_CASE("Xbox preset, then a per-button override, in either order") {
 TEST_CASE("rebinding, Xbox aliases, unbinding, and ; as a key") {
     const Config c = parse_config(
         "[controller]\nmod_button = back\nhold_ms = 120\n"
-        "[controller_commands]\nnext_item = rb\nstop = none\nguide = dpad_up\n"
-        "[keyboard_commands]\nprevious_category = ;\nhelp = F2\nnext_item = Page Down\n");
+        "[controller_commands]\nnext_item = rb\nstop = none\nguide = right_stick_down\n"
+        "[keyboard_commands]\nprevious_category = ;\nhelp = F4\nnext_item = Page Down\n");
     CHECK(c.mod_button == Button::Share);
     CHECK(c.hold_ms == 120);
     CHECK(c.commands_for_button(Button::R1) == std::vector{Command::NextItem});
     CHECK_FALSE(c.pad[static_cast<size_t>(Command::Stop)]);
-    CHECK(c.commands_for_button(Button::DpadUp) == std::vector{Command::Guide});
+    CHECK(c.commands_for_button(Button::RStickDown) == std::vector{Command::Guide, Command::NextLine});
     CHECK(c.commands_for_key(0xBA) == std::vector{Command::PreviousCategory});
-    CHECK(c.commands_for_key(0x71) == std::vector{Command::Help});
+    CHECK(c.commands_for_key(0x73) == std::vector{Command::Help});
     // next_item took Page Down from next_category, which is listed after it, so that one loses it.
     CHECK(c.commands_for_key(0x22) == std::vector{Command::NextItem, Command::NextLine});
     CHECK(c.keys[static_cast<size_t>(Command::NextCategory)] == 0);
@@ -169,18 +173,88 @@ TEST_CASE("directions relative to the camera") {
     CHECK(compass_sector(-90) == 6);
 }
 
-TEST_CASE("guide directions: every change at once, and a reminder") {
+TEST_CASE("guide directions: every change at once, no reminders") {
     DirectionGate g;
     CHECK(g.update(0, 5) == 0);
     CHECK(g.update(100, 20) == -1);   // still ahead
-    CHECK(g.update(200, 25) == 1);    // past 22.5: ahead right, at once
-    CHECK(g.update(300, 20) == 0);
+    CHECK(g.update(200, 25) == -1);   // just past the edge: not yet (wobble)
+    CHECK(g.update(250, 31) == -1);
+    CHECK(g.update(300, 33) == 1);    // 10 degrees past: ahead right
+    CHECK(g.update(350, 20) == -1);   // back over the edge, but not far enough
+    CHECK(g.update(380, 12) == 0);    // clearly ahead again
     CHECK(g.update(400, 175) == 4);
     CHECK(g.update(1000, 180) == -1);
-    CHECK(g.update(5400, 180) == 4);  // reminder after 5 s
+    CHECK(g.update(60000, 180) == -1);  // unchanged: never repeated
+}
+
+TEST_CASE("distance countdown every 10 metres, both ways") {
+    DistanceCountdown c;
+    CHECK(c.update(47) == -1);  // the start only sets the count
+    CHECK(c.update(41) == -1);
+    CHECK(c.update(39.5) == 40);
+    CHECK(c.update(40.5) == -1);  // hovering on 40: quiet
+    CHECK(c.update(39.8) == -1);
+    CHECK(c.update(46) == -1);
+    CHECK(c.update(52) == 50);    // walking away: heard
+    CHECK(c.update(49) == -1);    // 50 was just said
+    CHECK(c.update(73) == 70);    // a longer route: the nearest number
+    CHECK(c.update(18) == 20);    // several at once: the nearest one
+    CHECK(c.update(9) == 10);
+    CHECK(c.update(2) == -1);
+}
+
+TEST_CASE("distance countdown: a number said with the direction isn't repeated") {
+    DistanceCountdown c;
+    CHECK(c.update(70.4) == -1);
+    c.said(70);                   // "south, 70 metres"
+    CHECK(c.update(69.5) == -1);  // was "70 metres" again
+    CHECK(c.update(59.5) == 60);
+    DistanceCountdown d;
+    CHECK(d.update(73) == -1);
+    d.said(73);
+    CHECK(d.update(69.9) == 70);
+}
+
+TEST_CASE("snap points: nearest, next left, next right") {
+    CHECK(snap_point(10, 0) == 0);
+    CHECK(snap_point(30, 0) == 1);
+    CHECK(snap_point(90, -1) == 1);   // on east: left goes to northeast
+    CHECK(snap_point(90, 1) == 3);    // right to southeast
+    CHECK(snap_point(100, -1) == 2);  // between east and southeast: left is east itself
+    CHECK(snap_point(100, 1) == 3);
+    CHECK(snap_point(91, -1) == 1);   // within 2 degrees of east counts as on it
+    CHECK(snap_point(-170, 1) == -3); // wraps: southwest, as -3 steps
+    CHECK(snap_point(170, 1) == 4);   // south
+}
+
+TEST_CASE("camera turns the game makes are reported once settled; the player's own aren't") {
+    constexpr uint64_t never = UINT64_MAX;
+    CameraTurnWatch w;
+    CHECK_FALSE(w.update(0, 10, never));     // the starting point
+    CHECK_FALSE(w.update(20, 100, never));   // the game turns it (a respawn)
+    CHECK_FALSE(w.update(300, 100, never));  // not settled yet
+    CHECK(w.update(420, 100, never));        // settled: report
+    CHECK_FALSE(w.update(900, 100, never));  // once
+    CHECK_FALSE(w.update(920, 160, 10));     // the player turns it
+    CHECK_FALSE(w.update(1400, 160, 500));   // settled, but it was the player's
+    CHECK_FALSE(w.update(1420, 175, never)); // a small turn
+    CHECK_FALSE(w.update(1900, 175, never)); // under 30 degrees: nothing
+    w.reset();
+    CHECK_FALSE(w.update(2000, -90, never)); // after a reset the new yaw is the starting point
+    CHECK_FALSE(w.update(2500, -90, never));
+}
+
+TEST_CASE("each level's north, from the game's level table") {
+    CHECK(level_north_yaw("Level_Lumiere_Main_V2") == 90.0);
+    CHECK(level_north_yaw("Level_WorldMap_Main_V2") == 0.0);
+    CHECK_FALSE(level_north_yaw("Level_Nowhere").has_value());
 }
 
 TEST_CASE("offset wording") {
+    CHECK(describe_offset(0, -100, 0, 123, 0.0) == "1 metre, west");
+    CHECK(describe_offset(-700, 700, 0, 0, 0.0) == "10 metres, southeast");
+    CHECK(describe_offset(0, 500, 0, 0, 90.0) == "5 metres, north");  // Lumiere: north is +Y
+    CHECK(describe_offset(500, 0, 0, 0, 90.0) == "5 metres, west");
     CHECK(describe_offset(1200, 0, 0, 0) == "12 metres, ahead");
     CHECK(describe_offset(0, -100, 500, 0) == "1 metre, left, above");
     CHECK(describe_offset(30, 20, -400, 0) == "here, below");
@@ -192,25 +266,49 @@ TEST_CASE("readable names") {
     CHECK(readable_name("BP_jRPG_MapTeleportPoint_C") == "Map Teleport Point");
     CHECK(readable_name("BP_C") == "BP");
     CHECK(readable_name("BP_JRPG_NPC_Dialog_NPC_Lumiere_Benoit_C") == "Lumiere Benoit");
+    CHECK(readable_name("BP_JrpgNPCDialog_Mime_LumiereAct1_C") == "Mime Lumiere Act1");
     CHECK(readable_name("BP_NPC_Dialogue_Empty_Gardens_GustaveFlower_C") == "Gardens Gustave Flower");
     CHECK(readable_name("BP_Character_Camp_Maelle_CivilianIntroSkin_C") == "Maelle Civilian Intro Skin");
 }
 
 TEST_CASE("a world command and a global one may not share; world and battle may") {
-    const Config c = parse_config("[controller_commands]\nhelp = r1\ntimeline = r2\n");
+    const Config c = parse_config("[controller_commands]\nhelp = r1\nnext_fighter = r2\n");
     // help (global) took R1 from next_item; next_item is earlier in the list, so help loses it.
     CHECK(c.commands_for_button(Button::R1) == std::vector{Command::NextItem});
     CHECK_FALSE(c.pad[static_cast<size_t>(Command::Help)]);
-    CHECK(c.commands_for_button(Button::R2) == std::vector{Command::NextCategory, Command::Timeline});
+    CHECK(c.commands_for_button(Button::R2) == std::vector{Command::NextCategory, Command::NextFighter});
     CHECK(c.problems.size() == 1);
-    CHECK(context_of(Command::Timeline) == CommandContext::Battle);
+    CHECK(context_of(Command::NextFighter) == CommandContext::Battle);
 }
 
 TEST_CASE("combat damage setting") {
-    CHECK(default_config().damage_per_hit);
-    CHECK(parse_config(default_config_text()).damage_per_hit);
-    CHECK_FALSE(parse_config("[combat]\ndamage = Total\n").damage_per_hit);
+    CHECK(default_config().damage == DamageMode::Each);
+    CHECK(parse_config(default_config_text()).damage == DamageMode::Each);
+    CHECK(parse_config("[combat]\ndamage = Total\n").damage == DamageMode::Total);
+    CHECK(parse_config("[combat]\ndamage = instant\n").damage == DamageMode::Instant);
     const Config bad = parse_config("[combat]\ndamage = some\n");
-    CHECK(bad.damage_per_hit);
+    CHECK(bad.damage == DamageMode::Each);
     CHECK(bad.problems.size() == 1);
+}
+
+TEST_CASE("navigation settings") {
+    const Config d = default_config();
+    CHECK(d.nav.auto_moves);
+    CHECK(d.nav.ledge_guard);
+    CHECK(d.nav.beacon);
+    const Config c = parse_config(
+        "[navigation]\nledge_guard = off\ncue_volume = 140\nauto_moves = no\nbeacon = false\nrouter = grid\n");
+    CHECK_FALSE(c.nav.ledge_guard);
+    CHECK(c.nav.cue_volume == 100);  // clamped, and reported
+    CHECK_FALSE(c.nav.auto_moves);
+    CHECK_FALSE(c.nav.beacon);
+    CHECK(c.problems.size() == 2);  // the clamp, and router (no longer a setting)
+    const Config t = parse_config(default_config_text());
+    CHECK(t.problems.empty());
+    CHECK(t.nav.ledge_guard);
+    CHECK(d.nav.directions == DirectionWords::Camera);
+    CHECK(parse_config("[navigation]\ndirections = Compass\n").nav.directions == DirectionWords::Compass);
+    const Config m = parse_config("[navigation]\ndirections = north\n");
+    CHECK(m.nav.directions == DirectionWords::Camera);
+    CHECK(m.problems.size() == 1);
 }

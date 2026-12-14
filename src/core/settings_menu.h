@@ -1,0 +1,86 @@
+// The in-game settings menu, as a pure model over a Config: categories of settings, the cursor,
+// and what to say after each key. No Windows, no engine: the input layer turns presses into
+// MenuKeys and the UI layer speaks the replies, saves the ini and applies the config.
+//
+// Layout: a list of categories (and Help); Confirm opens one, Back returns, Back at the top closes.
+// Up and Down move. Left and Right change a value; Confirm flips a switch or steps a value. A
+// binding (a command's chord or key, or the mod button) is set by pressing it: Confirm asks for
+// it, and the next press is taken. An input another command already uses is swapped over to
+// that command, so nothing is ever left doubly bound.
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "core/config.h"
+
+namespace e33::core {
+
+enum class MenuKey : uint8_t { Up, Down, Left, Right, Confirm, Back, Clear };
+
+struct MenuReply {
+    std::string speech;     // empty: say nothing
+    bool changed = false;   // the config changed: save and apply it
+    bool closed = false;    // the menu closed itself (Back at the top)
+    bool help = false;      // speak the help (the Help entry)
+    int play_cue = -1;      // play this sound cue (an index into strings::cue_names): the glossary
+};
+
+// What a capture is waiting for.
+enum class Capture : uint8_t { None, PadButton, Key };
+
+class SettingsMenu {
+public:
+    explicit SettingsMenu(Config c = default_config());
+
+    // Starts at the top; the reply is what to say on opening.
+    MenuReply open();
+    MenuReply press(MenuKey k);
+    // While capture() is PadButton: the controller button pressed (the mod button cancels).
+    MenuReply pad_button(Button b);
+    // While capture() is Key: the virtual key pressed (Escape cancels, Backspace unbinds).
+    MenuReply key(int vk);
+    // Ends a capture without change (the other device's cancel: Escape while a button is wanted).
+    MenuReply cancel();
+
+    Capture capture() const { return capture_; }
+    const Config& config() const { return cfg_; }
+    void set_config(const Config& c) { cfg_ = c; }
+
+private:
+    enum class Id : uint8_t {
+        AnnounceLayer, ButtonNames, ModButton, HoldMs, Damage,
+        AutoMoves, LedgeGuard, Beacon, CueVolume, Directions, PadCommand, KeyCommand,
+        Dialogue, Subtitles, GlossaryCue
+    };
+    struct Item {
+        Id id;
+        Command cmd = Command::Count;
+        size_t cue = 0;  // GlossaryCue: which sound
+    };
+    struct Category {
+        std::string name;
+        std::vector<Item> items;
+    };
+
+    std::string label(const Item& it) const;
+    std::string value(const Item& it) const;
+    std::string describe_item(size_t i) const;
+    std::string describe_category(size_t i) const;
+    MenuReply adjust(const Item& it, int dir);
+    MenuReply start_capture(const Item& it);
+    MenuReply bind_pad(Command c, std::optional<Button> b);
+    MenuReply bind_key(Command c, int vk);
+    MenuReply set_mod_button(Button b);
+
+    Config cfg_;
+    std::vector<Category> cats_;
+    bool in_category_ = false;
+    size_t cat_ = 0;
+    size_t item_ = 0;
+    Capture capture_ = Capture::None;
+};
+
+}  // namespace e33::core

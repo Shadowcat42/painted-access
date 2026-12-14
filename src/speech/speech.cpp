@@ -4,6 +4,7 @@
 
 #include <condition_variable>
 #include <deque>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -174,9 +175,45 @@ bool init(const std::filesystem::path& dll_dir) {
     return open_backend();
 }
 
-void speak(std::string_view utf8, bool interrupt) {
+// The answer to a press is spoken within this long of it; later lines are the game's own events.
+constexpr uint64_t kPressWindowMs = 50;
+std::atomic<uint64_t> g_press_at{0};
+
+void note_press() { g_press_at.store(GetTickCount64()); }
+
+namespace {
+std::mutex g_history_mutex;
+std::deque<std::pair<uint64_t, std::string>> g_history;  // newest last
+}  // namespace
+
+std::string last_line() {
+    std::lock_guard lock(g_history_mutex);
+    return g_history.empty() ? std::string() : g_history.back().second;
+}
+
+bool said_recently(std::string_view utf8, uint64_t ms) {
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_history_mutex);
+    for (const auto& [at, text] : g_history) {
+        if (now - at <= ms && text == utf8) return true;
+    }
+    return false;
+}
+
+void speak(std::string_view utf8, bool urgent) {
     if (utf8.empty()) return;
     std::string text(utf8);
+    {
+        std::lock_guard lock(g_history_mutex);
+        g_history.emplace_back(GetTickCount64(), text);
+        if (g_history.size() > 16) g_history.pop_front();
+    }
+    // The first line after a press takes the press; lines after it queue behind it.
+    bool interrupt = urgent;
+    uint64_t pressed = g_press_at.load();
+    if (pressed && GetTickCount64() - pressed <= kPressWindowMs) {
+        if (g_press_at.compare_exchange_strong(pressed, 0)) interrupt = true;
+    }
     log::write(interrupt ? "speak!" : "speak", text);
     std::lock_guard lock(g_queue_mutex);
     if (!g_worker_started) {

@@ -27,6 +27,21 @@ std::map<std::string, std::vector<std::string>> g_keys;  // action -> keys, in m
 Clock::time_point g_built{};
 Clock::time_point g_live_read{};
 bool g_scanned = false;
+// CommonUI's input subsystem: CurrentInputType is what the game's own prompts follow
+// (WBP_ModalPopup asks it via GetCurrentInputType). ECommonInputType: 0 keyboard and mouse,
+// 1 gamepad, 2 touch. Lives on the local player for the whole session: found once, at the title.
+engine::Ref g_input;
+int g_input_logged = -1;
+
+// "SpaceBar" -> "Space Bar", "LeftMouseButton" -> "Left Mouse Button".
+std::string spaced(std::string_view key) {
+    std::string out;
+    for (size_t i = 0; i < key.size(); ++i) {
+        if (i > 0 && std::isupper(static_cast<unsigned char>(key[i])) && !std::isupper(static_cast<unsigned char>(key[i - 1]))) out += ' ';
+        out += key[i];
+    }
+    return out;
+}
 std::set<std::string> g_logged_tags;
 
 void build() {
@@ -102,6 +117,29 @@ std::string spoken_key(const std::string& key) {
 
 namespace bindings {
 
+std::string for_key(std::string_view engine_key) { return spoken_key(std::string(engine_key)); }
+
+std::string for_prompt(std::string_view pad_key, std::string_view keyboard_key) {
+    if (keyboard() && !keyboard_key.empty()) return spaced(keyboard_key);
+    return for_key(pad_key);
+}
+
+void find_input_subsystem() {
+    if (engine::resolve(g_input)) return;
+    g_input = engine::ref(engine::find_object_of_class("CommonInputSubsystem"));
+    log::write("input", std::format("CommonInputSubsystem {}", g_input.p ? "found" : "not found"));
+}
+
+bool keyboard() {
+    Obj sub = engine::resolve(g_input);
+    const int type = sub ? engine::byte_prop(sub, "CurrentInputType").value_or(1) : 1;
+    if (type != g_input_logged) {
+        g_input_logged = type;
+        log::write("input", std::format("game input type -> {}", type == 0 ? "keyboard and mouse" : type == 1 ? "controller" : "touch"));
+    }
+    return type == 0;
+}
+
 void set_config(const core::Config& config) {
     g_config = config;
     core::set_icon_resolver(&resolve_icon);
@@ -110,6 +148,11 @@ void set_config(const core::Config& config) {
 std::string for_action(std::string_view action) {
     const auto* keys = keys_of(action);
     if (!keys) return {};
+    if (keyboard()) {  // the game shows keyboard prompts: name the key
+        for (const auto& k : *keys) {
+            if (!k.starts_with("Gamepad")) return spaced(k);
+        }
+    }
     for (const auto& k : *keys) {  // a button first, then a stick
         if (core::button_from_engine_key(k)) return spoken_key(k);
     }

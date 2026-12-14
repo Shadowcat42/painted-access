@@ -1,0 +1,203 @@
+#include <ostream>
+#include <string>
+
+#include <doctest/doctest.h>
+
+#include "core/config.h"
+#include "core/settings_menu.h"
+
+using namespace e33::core;
+
+namespace {
+constexpr size_t idx(Command c) { return static_cast<size_t>(c); }
+
+// Opens the menu and goes into the category at `cat` (0 = Speech).
+SettingsMenu in_category(size_t cat, Config c = default_config()) {
+    SettingsMenu m(c);
+    m.open();
+    for (size_t i = 0; i < cat; ++i) m.press(MenuKey::Down);
+    m.press(MenuKey::Confirm);
+    return m;
+}
+}  // namespace
+
+TEST_CASE("settings menu: opening and moving through categories") {
+    SettingsMenu m;
+    CHECK(m.open().speech == "Settings, Speech, 1 of 8");
+    CHECK(m.press(MenuKey::Up).speech == "Speech, 1 of 8");  // stays at the top
+    CHECK(m.press(MenuKey::Down).speech == "Controller, 2 of 8");
+    for (int i = 0; i < 10; ++i) m.press(MenuKey::Down);
+    CHECK(m.press(MenuKey::Down).speech == "Help, 8 of 8");
+    CHECK(m.press(MenuKey::Confirm).help);
+    const auto back = m.press(MenuKey::Back);
+    CHECK(back.closed);
+    CHECK(back.speech == "Settings closed");
+}
+
+TEST_CASE("settings menu: a switch flips and says its new value") {
+    auto m = in_category(3);  // Navigation: auto moves, ledge guard, beacon, cue volume, direction words
+    CHECK(m.press(MenuKey::Down).speech == "Ledge guard, on, 2 of 5");
+    const auto r = m.press(MenuKey::Confirm);
+    CHECK(r.changed);
+    CHECK(r.speech == "off");
+    CHECK_FALSE(m.config().nav.ledge_guard);
+    CHECK(m.press(MenuKey::Back).speech == "Navigation, 4 of 8");
+}
+
+TEST_CASE("settings menu: direction words switch between camera and compass") {
+    auto m = in_category(3);
+    for (int i = 0; i < 3; ++i) m.press(MenuKey::Down);
+    CHECK(m.press(MenuKey::Down).speech == "Direction words, camera, 5 of 5");
+    const auto r = m.press(MenuKey::Confirm);
+    CHECK(r.changed);
+    CHECK(r.speech == "compass");
+    CHECK(m.config().nav.directions == DirectionWords::Compass);
+    CHECK(m.press(MenuKey::Left).speech == "camera");
+}
+
+TEST_CASE("settings menu: numbers step and stop at their limits") {
+    auto m = in_category(3);
+    for (int i = 0; i < 3; ++i) m.press(MenuKey::Down);  // cue volume, 80
+    CHECK(m.press(MenuKey::Right).speech == "90 percent");
+    CHECK(m.press(MenuKey::Right).speech == "100 percent");
+    const auto top = m.press(MenuKey::Right);
+    CHECK_FALSE(top.changed);
+    CHECK(top.speech == "100 percent");
+    for (int i = 0; i < 10; ++i) m.press(MenuKey::Left);
+    CHECK(m.config().nav.cue_volume == 0);
+    CHECK(m.press(MenuKey::Up).speech == "Guide beacon, on, 3 of 5");
+    CHECK(m.press(MenuKey::Down).speech == "Sound cue volume, off, 4 of 5");
+}
+
+TEST_CASE("settings menu: damage cycles both ways") {
+    auto m = in_category(2);
+    CHECK(m.press(MenuKey::Right).speech == "total");
+    CHECK(m.press(MenuKey::Right).speech == "instant");
+    CHECK(m.press(MenuKey::Right).speech == "each hit");
+    CHECK(m.press(MenuKey::Left).speech == "instant");
+}
+
+TEST_CASE("settings menu: button names switch every button's name") {
+    auto m = in_category(0);  // Speech: conversations, subtitles, say mod, button names
+    for (int i = 0; i < 3; ++i) m.press(MenuKey::Down);
+    CHECK(m.press(MenuKey::Confirm).speech == "Xbox");
+    CHECK(m.config().button_name(Button::Cross) == "A");
+    CHECK(m.config().names == ButtonNames::Xbox);
+}
+
+TEST_CASE("settings menu: binding a chord swaps with the command that had it") {
+    auto m = in_category(4);  // controller commands, first is next item (R1)
+    CHECK(m.press(MenuKey::Confirm).speech == "Press a button for Next item. Select cancels.");
+    CHECK(m.capture() == Capture::PadButton);
+    const auto r = m.pad_button(Button::L1);  // previous item's
+    CHECK(r.changed);
+    CHECK(r.speech == "L1, Previous item now on R1");
+    CHECK(m.config().pad[idx(Command::NextItem)] == Button::L1);
+    CHECK(m.config().pad[idx(Command::PreviousItem)] == Button::R1);
+    CHECK(m.capture() == Capture::None);
+}
+
+TEST_CASE("settings menu: a battle command may share a world command's button") {
+    auto m = in_category(4);
+    for (size_t i = 0; i < idx(Command::NextFighter); ++i) m.press(MenuKey::Down);
+    m.press(MenuKey::Confirm);
+    const auto r = m.pad_button(Button::Square);  // guide's, a world command
+    CHECK(r.speech == "Square");
+    CHECK(m.config().pad[idx(Command::Guide)] == Button::Square);
+}
+
+TEST_CASE("settings menu: the mod button cancels a capture; Square or Backspace unbinds") {
+    auto m = in_category(4);
+    m.press(MenuKey::Confirm);
+    CHECK(m.pad_button(Button::Share).speech == "Cancelled");
+    CHECK(m.config().pad[0] == Button::R1);
+    CHECK(m.press(MenuKey::Clear).speech == "unbound");
+    CHECK_FALSE(m.config().pad[0]);
+}
+
+TEST_CASE("settings menu: keys are captured, checked and swapped") {
+    auto m = in_category(5);  // keyboard commands, next item (])
+    CHECK(m.press(MenuKey::Confirm).speech == "Press a key for Next item. Escape cancels, Backspace unbinds.");
+    CHECK(m.key(0x0D).speech == "That key can't be used. Press another, or Escape.");  // Enter
+    CHECK(m.capture() == Capture::Key);
+    const auto r = m.key(0xDB);  // [, previous item's
+    CHECK(r.speech == "left bracket, Previous item now on right bracket");
+    CHECK(m.config().keys[idx(Command::PreviousItem)] == 0xDD);
+    m.press(MenuKey::Confirm);
+    CHECK(m.key(0x08).speech == "unbound");
+    CHECK(m.config().keys[0] == 0);
+}
+
+TEST_CASE("settings menu: a new mod button takes no command with it") {
+    auto m = in_category(1);  // controller: mod button
+    CHECK(m.press(MenuKey::Confirm).speech == "Press the new mod button. Select keeps it.");
+    CHECK(m.pad_button(Button::RStickUp).speech == "A stick direction can't be the mod button. Press a button.");
+    const auto r = m.pad_button(Button::L3);  // reset speech's chord
+    CHECK(r.speech == "L3, Reset speech now on Select");
+    CHECK(m.config().mod_button == Button::L3);
+    CHECK(m.config().pad[idx(Command::ResetSpeech)] == Button::Share);
+}
+
+TEST_CASE("config text: what the menu writes reads back the same") {
+    Config c = default_config();
+    apply_button_names(c, ButtonNames::Xbox);
+    c.button_names[static_cast<size_t>(Button::Cross)] = "jump button";
+    c.hold_ms = 300;
+    c.damage = DamageMode::Instant;
+    c.nav.beacon = false;
+    c.nav.cue_volume = 40;
+    c.nav.directions = DirectionWords::Compass;
+    c.pad[idx(Command::Help)] = Button::RStickDown;
+    c.read_dialogue = false;
+    c.keys[idx(Command::Settings)] = 'K';
+    const Config r = parse_config(config_text(c));
+    CHECK(r.problems.empty());
+    CHECK(r.names == ButtonNames::Xbox);
+    CHECK(r.button_name(Button::Cross) == "jump button");
+    CHECK(r.button_name(Button::Circle) == "B");
+    CHECK(r.hold_ms == 300);
+    CHECK(r.damage == DamageMode::Instant);
+    CHECK_FALSE(r.nav.beacon);
+    CHECK(r.nav.cue_volume == 40);
+    CHECK(r.nav.directions == DirectionWords::Compass);
+    CHECK_FALSE(r.read_dialogue);
+    CHECK(r.read_subtitles);
+    CHECK(r.pad == c.pad);
+    CHECK(r.keys == c.keys);
+}
+
+TEST_CASE("defaults: settings on Options and F2, help on D-pad left") {
+    const Config c = default_config();
+    CHECK(c.pad[idx(Command::Settings)] == Button::Options);
+    CHECK(c.keys[idx(Command::Settings)] == 0x71);
+    CHECK(c.pad[idx(Command::Help)] == Button::DpadLeft);
+    CHECK(parse_config(default_config_text()).problems.empty());
+}
+
+TEST_CASE("an ini from before the settings menu: help leaves Options for it") {
+    const Config old = parse_config("[controller_commands]\nhelp = options\n");
+    CHECK(old.pad[idx(Command::Help)] == Button::DpadLeft);
+    CHECK(old.pad[idx(Command::Settings)] == Button::Options);
+    CHECK(old.problems.empty());
+    // Chosen on purpose in a file that knows the settings command: kept, and settings loses it.
+    const Config chosen = parse_config("[controller_commands]\nhelp = options\nsettings = dpad_down\n");
+    CHECK(chosen.pad[idx(Command::Help)] == Button::Options);
+    CHECK(chosen.pad[idx(Command::Settings)] == Button::DpadDown);
+}
+
+TEST_CASE("settings menu: speech switches and the sound glossary") {
+    auto m = in_category(0);
+    CHECK(m.press(MenuKey::Down).speech == "Read subtitles, on, 2 of 4");
+    CHECK(m.press(MenuKey::Confirm).speech == "off");
+    CHECK_FALSE(m.config().read_subtitles);
+    SettingsMenu g;
+    g.open();
+    for (int i = 0; i < 6; ++i) g.press(MenuKey::Down);
+    const auto cat = g.press(MenuKey::Confirm);
+    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 13");
+    g.press(MenuKey::Down);
+    const auto r = g.press(MenuKey::Confirm);
+    CHECK(r.play_cue == 1);
+    CHECK_FALSE(r.changed);
+    CHECK(r.speech.empty());
+}
