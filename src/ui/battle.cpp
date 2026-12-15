@@ -639,6 +639,14 @@ std::vector<std::string> timeline_lines(Obj manager) {
 // chosen (its tooltip shows while you target): that skill, then the timeline and the fighters.
 // Otherwise the timeline, then the fighters.
 std::vector<Obj> review_fighters(Obj manager) {
+    // In free aim the lists are for picking a target: the living enemies, nothing else.
+    if (cues::battle_aiming()) {
+        std::vector<Obj> enemies;
+        for (Obj c : engine::obj_array_prop(manager, "AllEnemyCharactersBySpotIndex")) {
+            if (c && info_of(c).hp > 0) enemies.push_back(c);
+        }
+        return enemies;
+    }
     std::vector<Obj> out = open_wheel_buttons();
     if (!out.empty()) return out;
     if (Obj tip = shown_skill_tooltip()) out.push_back(tip);
@@ -667,6 +675,12 @@ std::vector<std::string> review_lines(Obj fighter, Obj manager) {
     core::MessageBuilder head;
     head.add(i.name).add(hp_words(fighter, i.hp, i.max_hp, manager));
     lines.push_back(head.build());
+    // In free aim, an enemy's lines are its aim points after the headline (the centre) and nothing
+    // else, so up/down only picks what the aiming tone follows.
+    if (cues::battle_aiming()) {
+        for (auto& point : cues::aim_point_names(fighter)) lines.push_back(std::move(point));
+        return lines;
+    }
     const bool party = contains(engine::obj_array_prop(manager, "PlayerCharacters"), fighter);
     if (party) lines.push_back(strings::ap_line(format_number(i.ap)));
     // The portrait's shield counter shows only when there is a shield.
@@ -709,6 +723,12 @@ void on_review_inner(core::Command c) {
     if (fighters.empty()) {
         speech::speak(strings::no_fighters);
         return;
+    }
+    // Free aim starting or ending changes what the lists hold: start over from the first entry.
+    static bool reviewed_aiming = false;
+    if (cues::battle_aiming() != reviewed_aiming) {
+        reviewed_aiming = cues::battle_aiming();
+        g_review = {};
     }
     Obj current = engine::resolve(g_review.fighter);
     auto it = std::find(fighters.begin(), fighters.end(), current);
@@ -841,6 +861,7 @@ bool active() {
     return manager && !engine::obj_array_prop(manager, "Enemies").empty();
 }
 Obj manager() { return active() ? engine::resolve(g_manager) : Obj{}; }
+size_t reviewed_line() { return g_review.line; }
 Obj reviewed_fighter() {
     Obj f = engine::resolve(g_review.fighter);
     return engine::is_a(f, "BP_jRPG_Character_Battle_Base_C") ? f : Obj{};

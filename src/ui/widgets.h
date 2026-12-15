@@ -29,6 +29,9 @@ std::vector<Obj> panel_children(Obj panel);
 std::string text_of(Obj w);
 // Each visible text in reading order, unjoined.
 std::vector<std::string> text_parts(Obj w);
+// A widget in a UserWidget's own designer tree, by its name there ("PictosHeading"), for the
+// ones the Blueprint doesn't expose as a variable. Walks panels only, from the root.
+Obj named_widget(Obj user_widget, std::string_view name);
 // A DynamicEntryBox's entries (widgets it made at run time), in order.
 std::vector<Obj> dynamic_entries(Obj box);
 

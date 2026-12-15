@@ -21,7 +21,7 @@ static string Root() {
     return d?.FullName ?? throw new Exception("game folder not found above the tool");
 }
 
-if (args.Length < 2 || (args[0] != "list" && args[0] != "dump" && args[0] != "raw" && args[0] != "find")) {
+if (args.Length < 2 || (args[0] != "list" && args[0] != "dump" && args[0] != "raw" && args[0] != "find" && args[0] != "findin" && args[0] != "grep")) {
     Console.Error.WriteLine("usage: assetdump list <filter...> | assetdump dump <out dir> <filter...>");
     return 2;
 }
@@ -62,6 +62,48 @@ if (args[0] == "raw") {
         File.WriteAllBytes(file, provider.SaveAsset(p));
         Console.WriteLine(file);
     }
+    return 0;
+}
+
+if (args[0] == "grep") {
+    // Which assets mention a name (an import, a function, a property): grep <text> <filter...>.
+    // Searches each asset's unpacked bytes (its name table holds every name it uses), in memory.
+    var needle = System.Text.Encoding.ASCII.GetBytes(args[1]);
+    var grepFilters = args.Skip(2).ToArray();
+    var hits = 0;
+    foreach (var p in provider.Files.Keys.Where(p => p.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".umap", StringComparison.OrdinalIgnoreCase))
+                 .Where(p => grepFilters.All(f => p.Contains(f, StringComparison.OrdinalIgnoreCase))).OrderBy(p => p)) {
+        try {
+            var bytes = provider.SaveAsset(p);
+            if (bytes.AsSpan().IndexOf(needle) >= 0) {
+                Console.WriteLine(p);
+                ++hits;
+            }
+        } catch (Exception) {
+        }
+    }
+    Console.Error.WriteLine($"{hits} assets");
+    return 0;
+}
+
+if (args[0] == "findin") {
+    // findin <text> <file of package paths>: every export in those packages whose type or outer
+    // contains the text, one JSON line each (as find, without searching every package).
+    var text = args[1];
+    var found = 0;
+    foreach (var p in File.ReadAllLines(args[2]).Select(l => l.Trim()).Where(l => l.Length > 0)) {
+        try {
+            foreach (var e in provider.LoadPackage(p).GetExports()) {
+                var outer = e.Outer?.Name ?? "";
+                if (!e.ExportType.Contains(text, StringComparison.OrdinalIgnoreCase) && !outer.Contains(text, StringComparison.OrdinalIgnoreCase)) continue;
+                Console.WriteLine(JsonConvert.SerializeObject(new { package = p, export = Newtonsoft.Json.Linq.JToken.Parse(JsonConvert.SerializeObject(e)) }));
+                ++found;
+            }
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"{p}: {ex.Message}");
+        }
+    }
+    Console.Error.WriteLine($"{found} exports");
     return 0;
 }
 

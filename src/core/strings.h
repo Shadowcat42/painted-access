@@ -70,6 +70,14 @@ inline std::string ap_cost(std::string_view ap) { return std::format("{} AP", ap
 inline std::string stock(std::string_view n) { return std::format("{} left", n); }
 inline constexpr std::string_view locked = "locked";
 inline constexpr std::string_view empty_slot = "empty";
+// The character page: labels for what the game shows as bars and icons beside its numbers.
+inline constexpr std::string_view experience = "experience";
+inline constexpr std::string_view health = "health";
+inline constexpr std::string_view scaling = "scaling";  // a weapon's grade letter for an attribute
+// Skill tree nodes: what the game shows by colour and by whether a cost shows.
+inline constexpr std::string_view learned = "learned";
+inline constexpr std::string_view cant_afford = "can't afford";
+inline std::string skill_points(std::string_view n) { return std::format("{} points", n); }
 inline constexpr std::string_view enemy = "enemy";
 inline constexpr std::string_view timeline = "Timeline";
 inline constexpr std::string_view not_in_battle = "Not in battle.";
@@ -77,6 +85,37 @@ inline constexpr std::string_view not_in_battle = "Not in battle.";
 inline std::string popup_on(std::string_view who, std::string_view text) { return std::format("{}, {}", who, text); }
 // Free aim opened; shots cost AP, which the AP counter shows.
 inline std::string free_aim(std::string_view ap) { return std::format("Free aim, {} AP", ap); }
+// Free aim points on an enemy, by the game's part types (Body, Head, Legs, Custom) and separate
+// targets; never a word about damage. Placement as the camera sees it, rows then columns.
+inline constexpr std::array<std::string_view, 5> part_kinds = {"body", "head", "legs", "part", "part"};
+inline constexpr std::array<std::string_view, 9> placements = {
+    "upper left", "upper", "upper right", "left", "middle", "right", "lower left", "lower", "lower right"};
+inline std::string aim_point(std::string_view kind, std::string_view place) {
+    return place.empty() ? std::string(kind) : std::format("{}, {}", kind, place);
+}
+// Names for free-aim parts, from the words in the part's component name or the bone it rides on
+// (or a separate target's class): the first key found, in this order, gives the word. Keys are
+// lowercase substrings. Nothing here names a weak point: "WeakPoint" components fall back to their
+// bone, or to "part".
+struct PartWord {
+    std::string_view key, word;
+};
+inline constexpr std::array<PartWord, 37> part_words = {{
+    {"helmet", "helmet"}, {"glove", "glove"}, {"mask", "mask"}, {"lamp", "lamp"}, {"mirror", "mirror"},
+    {"balloon", "balloon"}, {"bubble", "bubble"}, {"orb", "orb"}, {"candy", "candy"}, {"mine", "mine"},
+    {"darkhole", "dark hole"}, {"blackhole", "dark hole"}, {"sword", "sword"}, {"stick", "stick"},
+    {"rocher", "rock"}, {"tail", "tail"}, {"pupil", "eye"}, {"eye", "eye"}, {"shoulder", "shoulder"},
+    {"chest", "chest"}, {"head", "head"}, {"upperarm", "upper arm"}, {"lowerarm", "forearm"},
+    {"hand", "hand"}, {"arm", "arm"}, {"thigh", "thigh"}, {"calf", "lower leg"}, {"foot", "foot"},
+    {"leg", "leg"}, {"wing", "wing"}, {"pelvis", "hips"}, {"spine", "body"}, {"body", "body"},
+    {"ball", "ball"}, {"rod", "rod"}, {"horn", "horn"}, {"floaty", "floating piece"},
+}};
+inline constexpr std::string_view side_left = "left";
+inline constexpr std::string_view side_right = "right";
+inline std::string sided(std::string_view side, std::string_view word) { return std::format("{} {}", side, word); }
+
+inline std::string numbered(std::string_view name, int n) { return std::format("{} {}", name, n); }
+inline std::string aim_point_gone(std::string_view name) { return std::format("{}, gone", name); }
 
 // Battle review lists: one per fighter, a line per detail.
 inline std::string shield(std::string_view n) { return std::format("Shield {}", n); }
@@ -145,6 +184,9 @@ inline constexpr std::string_view set_directions = "Direction words";
 inline constexpr std::string_view directions_camera = "camera";
 inline constexpr std::string_view directions_compass = "compass";
 inline constexpr std::string_view set_cue_volume = "Sound cue volume";
+inline constexpr std::string_view set_climb_guide = "Climbing wall guidance";
+// In ClimbGuide's order.
+inline constexpr std::array<std::string_view, 4> climb_guide_values = {"speech and sounds", "speech", "sounds", "off"};
 inline constexpr std::string_view names_playstation = "PlayStation";
 inline constexpr std::string_view names_xbox = "Xbox";
 inline constexpr std::string_view damage_each = "each hit";
@@ -225,6 +267,8 @@ inline constexpr std::string_view route_no_further = "Can't find a way any furth
 // After route_no_further, when the target is overhead or underfoot: "it's 3 metres above".
 inline std::string target_height(int m, bool up) { return std::format("it's {} {}", metres(m), up ? above : below); }
 inline constexpr std::string_view move_failed = "That didn't work; trying another way.";
+// Autowalk couldn't move on along a climbing wall: the player climbs on, with the ways said.
+inline constexpr std::string_view climb_yours = "Autowalk stopped on the wall; climbing is yours.";
 // Moves, as the guide names them. Buttons are the player's own button names.
 inline std::string drop_down(int m) { return std::format("drop down, about {}", metres(m)); }
 inline std::string climb_ledge(std::string_view jump) { return std::format("climb the ledge, {}", jump); }
@@ -244,6 +288,17 @@ inline constexpr std::string_view jump_spot = "jump spot, walk into it";
 inline constexpr std::string_view ladder = "ladder";
 inline constexpr std::string_view rope = "rope";
 inline constexpr std::string_view grapple_point = "grapple point";
+inline constexpr std::string_view climbing_wall = "climbing wall";
+// Ways on from a handhold, in WallDir's order (clockwise from up).
+inline constexpr std::array<std::string_view, 8> wall_dirs = {"up", "up right", "right", "down right", "down", "down left", "left", "up left"};
+// On a handhold: the ways to other holds ("up, left"), then getting off if this hold allows it.
+inline std::string climb_ways(std::string_view ways, bool off_up, bool off_down) {
+    std::string s(ways);
+    auto add = [&](std::string_view part) { s += s.empty() ? std::string(part) : std::format(". {}", part); };
+    if (off_up) add("push up to get off");
+    if (off_down) add("push down to get off");
+    return s.empty() ? std::string("no way on") : s;
+}
 inline constexpr std::string_view going_up = "up";
 inline constexpr std::string_view going_down = "down";
 inline std::string use_point(std::string_view what, std::string_view direction, std::string_view interact) {
@@ -256,9 +311,10 @@ inline std::string now(std::string_view what) { return std::format("Now: {}", wh
 inline constexpr std::string_view ledge_guard_on = "Ledge guard on.";
 inline constexpr std::string_view ledge_guard_off = "Ledge guard off.";
 inline constexpr std::string_view cues_off = "Navigation sounds are off in the settings.";
-inline constexpr std::array<std::string_view, 13> cue_names = {
-    "edge warning", "warning for a drop that sends you back to a checkpoint", "jump coming up", "ladder, rope or grapple coming up",
+inline constexpr std::array<std::string_view, 14> cue_names = {
+    "edge warning", "warning for a drop that sends you back to a checkpoint", "jump coming up", "ladder, rope, grapple or climbing wall coming up",
     "beacon, towards the next turn", "arrived",
+    "climbing wall: a way on from your handhold, one each, panned left or right and higher for up",
     "battle: this attack can only be parried", "battle: this attack can only be dodged", "battle: gradient attack, counter it",
     "battle: jump counter, press now", "battle: Q T E, press now",
     "free aim: tone from the nearest target, higher when it's above, quicker when you're close", "free aim: on target"};

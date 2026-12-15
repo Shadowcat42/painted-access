@@ -4,6 +4,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 #include <string_view>
 
 #include "core/config.h"
@@ -32,6 +33,8 @@ void tick();
 // placed by the level sequence) start being watched here.
 void on_preconstruct(Obj widget);
 void set_config(const core::Config& c);  // read_dialogue, read_subtitles
+// Starts reading a widget with a spec that's never activated, unless it's already read.
+void watch(Obj widget);
 // The subtitle widget made a line (SF_SubtitlesWidget.OnSubtitleWidgetCreated_BP): its lines are read.
 void on_subtitle(Obj widget);
 }  // namespace screens
@@ -91,9 +94,17 @@ void on_manager_event(Obj self);  // a battle manager function ran: that manager
 void on_action_banner_hidden(Obj banner);  // WBP_HUD_BattleActionTooltip_C.Disappear ran
 Obj manager();           // the live battle manager while a battle is on, else null
 Obj reviewed_fighter();  // the character picked in the review lists, if any
+size_t reviewed_line();  // the line picked in that fighter's list (0 = its headline)
 }  // namespace battle
 
 // The victory screen: a headline, then sections on the battle review commands. (results.cpp)
+// The game menu's character page: headline, and stats reviewed by section. (sheet.cpp)
+namespace sheet {
+std::string summary(Obj overview);  // the headline; remembers the page for review
+bool open();                        // the character page is up
+void on_review(core::Command c);    // fighter: section (the headline first); line: a line in it
+}  // namespace sheet
+
 namespace results {
 std::string summary(Obj panel);   // the headline; remembers the panel for review
 bool open();                      // the victory screen is up
@@ -106,6 +117,10 @@ void on_construct(Obj widget);  // a widget's Construct ran: the parry and dodge
 void on_qte_window(Obj qte);    // WBP_HUD_QTE_C.OnAppearAnimationFinished: the ring reached its target
 void frame();                   // every engine tick: attack kinds, jump counter window, free aim
 void reset();                   // a battle starts or ends
+bool battle_aiming();            // free aim is open in battle
+// While aiming in battle: a line per aim point after the enemy's centre ("head, upper"), in the
+// order the review lines use; empty when not aiming.
+std::vector<std::string> aim_point_names(Obj enemy);
 }  // namespace cues
 
 // The game's input bindings, named for speech. (bindings.cpp)

@@ -28,6 +28,8 @@ def e(x):
         return ""
     if isinstance(x, list):
         return ", ".join(e(i) for i in x)
+    if not isinstance(x, dict):
+        return str(x)
     i = x.get("Inst", "")
     if i in ("EX_LocalVariable", "EX_InstanceVariable", "EX_LocalOutVariable", "EX_DefaultVariable"):
         v = prop(x.get("Variable"))

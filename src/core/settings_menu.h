@@ -52,7 +52,7 @@ public:
 private:
     enum class Id : uint8_t {
         AnnounceLayer, ButtonNames, ModButton, HoldMs, Damage,
-        AutoMoves, LedgeGuard, Beacon, CueVolume, Directions, PadCommand, KeyCommand,
+        AutoMoves, LedgeGuard, Beacon, CueVolume, Directions, ClimbGuide, PadCommand, KeyCommand,
         Dialogue, Subtitles, GlossaryCue
     };
     struct Item {

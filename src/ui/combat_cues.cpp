@@ -112,6 +112,10 @@ std::optional<View> camera_view() {
     return v;
 }
 
+core::AimOffset offset_to(const View& view, const Vec3& p) {
+    return core::aim_offset(view.loc.x, view.loc.y, view.loc.z, view.yaw, view.pitch, p.x, p.y, p.z);
+}
+
 std::optional<Vec3> actor_location(Obj actor) {
     engine::Call c(actor, "K2_GetActorLocation");
     if (c && c.invoke()) return c.vec();
@@ -130,6 +134,93 @@ std::optional<Vec3> aim_point(Obj character) {
     return actor_location(character);
 }
 
+// ---- Aim points: an enemy's centre, each of its free-aim parts, each separate target ----
+// Parts are BP_FreeAimTargetPart components (FreeAimTargetParts): BodyPartType 0 Body, 1 Head,
+// 2 Legs, 3 Custom; their child shapes (ValidChildren) are what a shot overlaps. Separate targets
+// (lamps, masks, bubbles) are actors in ExternalFreeAimTargetActors. Every one is listed, named by
+// kind and place only: the player learns what pays off from the damage numbers and hit sounds.
+
+struct AimPoint {
+    int kind = -1;         // -1 centre, 0..3 BodyPartType, 4 separate target
+    engine::Ref obj;       // the part component or target actor; empty for the centre
+};
+
+// A point's position and size (radius in cm) as it is now.
+struct Spot {
+    Vec3 at;
+    double radius = 0;
+};
+
+std::optional<Vec3> component_location(Obj comp) {
+    engine::Call c(comp, "K2_GetComponentLocation");
+    if (c && c.invoke()) return c.vec();
+    return std::nullopt;
+}
+
+double shape_radius(Obj shape) {
+    double r = 0;
+    if (auto sphere = engine::number_prop(shape, "SphereRadius")) r = *sphere;
+    else if (auto capsule = engine::number_prop(shape, "CapsuleRadius")) r = *capsule;
+    else if (auto e = engine::vector_field(engine::struct_prop(shape, "BoxExtent"))) r = (e->x + e->y + e->z) / 3;
+    engine::Call sc(shape, "K2_GetComponentScale");
+    if (sc && sc.invoke()) {
+        if (auto s = sc.vec()) r *= std::max({std::abs(s->x), std::abs(s->y), std::abs(s->z)});
+    }
+    return r;
+}
+
+bool collides(Obj shape) {
+    engine::Call c(shape, "IsCollisionEnabled");
+    return !(c && c.invoke()) || c.boolean().value_or(true);
+}
+
+std::optional<Spot> spot_of(Obj enemy, const AimPoint& p) {
+    if (p.kind < 0) {
+        if (auto v = aim_point(enemy)) return Spot{*v, 50};
+        return std::nullopt;
+    }
+    Obj o = engine::resolve(p.obj);
+    if (!o) return std::nullopt;
+    if (p.kind == 4) {
+        if (engine::bool_prop(o, "bHidden").value_or(false)) return std::nullopt;
+        engine::Call b(o, "GetActorBounds");
+        if (b && b.bool_arg("bOnlyCollidingComponents", true).invoke()) {
+            const auto origin = b.vec("Origin"), extent = b.vec("BoxExtent");
+            if (origin && extent) return Spot{*origin, (extent->x + extent->y + extent->z) / 3};
+        }
+        if (auto v = actor_location(o)) return Spot{*v, 30};
+        return std::nullopt;
+    }
+    // A part: the middle of its live shapes, big enough to cover them.
+    std::vector<std::pair<Vec3, double>> shapes;
+    for (Obj sh : engine::obj_array_prop(o, "ValidChildren")) {
+        if (!sh || !collides(sh)) continue;
+        if (auto v = component_location(sh)) shapes.emplace_back(*v, shape_radius(sh));
+    }
+    if (shapes.empty()) return std::nullopt;  // no shape left to hit (broken off, switched off)
+    Vec3 mid;
+    for (const auto& [v, r] : shapes) {
+        mid.x += v.x / shapes.size();
+        mid.y += v.y / shapes.size();
+        mid.z += v.z / shapes.size();
+    }
+    double radius = 0;
+    for (const auto& [v, r] : shapes) radius = std::max(radius, std::hypot(v.x - mid.x, v.y - mid.y, v.z - mid.z) + r);
+    return Spot{mid, radius};
+}
+
+// Centre first, then parts in the game's order, then separate targets: the review list's order.
+std::vector<AimPoint> aim_points_of(Obj enemy) {
+    std::vector<AimPoint> out{{}};
+    for (Obj part : engine::obj_array_prop(enemy, "FreeAimTargetParts")) {
+        if (part) out.push_back({std::clamp<int>(engine::byte_prop(part, "BodyPartType").value_or(0), 0, 3), engine::ref(part)});
+    }
+    for (Obj a : engine::obj_array_prop(enemy, "ExternalFreeAimTargetActors")) {
+        if (a) out.push_back({4, engine::ref(a)});
+    }
+    return out;
+}
+
 struct Aim {
     bool aiming = false;
     bool world = false;
@@ -139,9 +230,33 @@ struct Aim {
     // World: the shootable actors nearby, refreshed every 2 s while aiming.
     std::vector<engine::Ref> world_targets;
     Clock::time_point targets_at{};
+    std::vector<engine::Ref> logged;  // enemies whose aim points were logged this aim
+    bool on_part = false;             // the crosshair was on the chosen part at the last pulse
 } g_aim;
 
 // Pulses: on target, a steady tick in the middle; otherwise a tone from the target's direction.
+// A chosen part: a tone towards it, and a higher tick while the crosshair is on it. The game's
+// crosshair only shows being on the enemy, so the enemy's own hover tick gives way to this.
+bool pulse_part(const View& view, const Spot& part) {
+    const auto now = Clock::now();
+    const auto o = offset_to(view, part.at);
+    const double dist = std::hypot(part.at.x - view.loc.x, part.at.y - view.loc.y, part.at.z - view.loc.z);
+    const bool on = core::on_point(o, core::angular_radius(part.radius, dist));
+    if (on != g_aim.on_part) {
+        g_aim.on_part = on;
+        g_aim.next_pulse = {};
+    }
+    if (now < g_aim.next_pulse) return true;
+    if (on) {
+        audio::play(audio::Cue::AimOn, 0, 1.5f);
+        g_aim.next_pulse = now + std::chrono::milliseconds(250);
+    } else {
+        audio::play(audio::Cue::AimTone, core::aim_pan(o, view.half_fov), core::aim_pitch(o, view.half_vfov));
+        g_aim.next_pulse = now + std::chrono::milliseconds(core::aim_interval_ms(o));
+    }
+    return true;
+}
+
 void pulse(const View& view, Obj hovered, const std::vector<Obj>& candidates, Obj preferred) {
     const auto now = Clock::now();
     if (now < g_aim.next_pulse) return;
@@ -207,9 +322,35 @@ void battle_aim(Obj manager) {
     for (Obj e : engine::obj_array_prop(manager, "Enemies")) {
         if (e && engine::number_prop(stats_of(e), "CurrentHP").value_or(0) > 0) enemies.push_back(e);
     }
-    // The fighter picked in the review lists (Share + right stick left/right), if it's an enemy.
+    for (Obj e : enemies) {
+        const engine::Ref r = engine::ref(e);
+        if (std::find(g_aim.logged.begin(), g_aim.logged.end(), r) != g_aim.logged.end()) continue;
+        g_aim.logged.push_back(r);
+        for (const AimPoint& p : aim_points_of(e)) {
+            if (p.kind < 0) continue;
+            Obj o = engine::resolve(p.obj);
+            const auto sp = spot_of(e, p);
+            log::write("aim", std::format("{}: {} kind {} multiplier {} bone {} radius {:.0f}{}", name_of(e), engine::name(o), p.kind,
+                                          format_number(engine::number_prop(o, "DamageMultiplier").value_or(-1)),
+                                          engine::name_prop(o, "AttachSocketName").value_or("?"), sp ? sp->radius : 0,
+                                          sp ? "" : " (nothing to hit now)"));
+        }
+    }
+    // The fighter picked in the review lists (Select + right stick left/right), if it's an enemy,
+    // and the aim point picked among its lines (up/down).
     Obj preferred = battle::reviewed_fighter();
     if (std::find(enemies.begin(), enemies.end(), preferred) == enemies.end()) preferred = {};
+    if (preferred) {
+        const auto points = aim_points_of(preferred);
+        const size_t line = battle::reviewed_line();
+        if (line >= 1 && line < points.size()) {
+            if (const auto sp = spot_of(preferred, points[line])) {
+                pulse_part(*view, *sp);
+                return;
+            }
+        }
+    }
+    g_aim.on_part = false;
     pulse(*view, hovered, enemies, preferred);
 }
 
@@ -264,6 +405,42 @@ Clock::time_point g_next_poll{};
 }  // namespace
 
 namespace cues {
+
+bool battle_aiming() { return g_aim.aiming && !g_aim.world; }
+
+std::vector<std::string> aim_point_names(Obj enemy) {
+    std::vector<std::string> names;
+    if (!g_aim.aiming || g_aim.world) return names;
+    const auto enemies = engine::obj_array_prop(battle::manager(), "Enemies");
+    if (std::find(enemies.begin(), enemies.end(), enemy) == enemies.end()) return names;
+    const auto view = camera_view();
+    const auto points = aim_points_of(enemy);
+    const auto centre = view ? spot_of(enemy, points[0]) : std::nullopt;
+    std::vector<std::string> seen;
+    for (size_t k = 1; k < points.size(); ++k) {
+        const auto sp = spot_of(enemy, points[k]);
+        // What it is, from its component name and bone ("helmet", "left upper arm"), or a separate
+        // target's class ("lamp"); failing that, its kind and where it sits ("part, upper left").
+        Obj o = engine::resolve(points[k].obj);
+        std::string name = points[k].kind == 4 ? core::part_name(engine::class_name(o), "")
+                                               : core::part_name(engine::name(o), engine::name_prop(o, "AttachSocketName").value_or(""));
+        if (name.empty()) {
+            std::string place;
+            if (sp && centre) {
+                const auto pl = core::placement(offset_to(*view, sp->at), offset_to(*view, centre->at));
+                place = strings::placements[static_cast<size_t>(pl.row * 3 + pl.column)];
+            }
+            name = strings::aim_point(strings::part_kinds[static_cast<size_t>(points[k].kind)], place);
+        }
+        // Two alike ("part, upper left") get a number to tell them apart.
+        const auto alike = std::count(seen.begin(), seen.end(), name);
+        seen.push_back(name);
+        if (alike) name = strings::numbered(name, static_cast<int>(alike) + 1);
+        if (!sp) name = strings::aim_point_gone(name);
+        names.push_back(name);
+    }
+    return names;
+}
 
 void reset() {
     g_attack_bits.clear();

@@ -150,6 +150,8 @@ void apply_walk(XINPUT_GAMEPAD& g) {
 
 // Camera look input from the player: the right stick past its dead zone, or the mouse moving.
 std::atomic<uint64_t> g_look_at{0};
+std::atomic<uint32_t> g_square_presses{0};
+bool g_square_down = false;  // under g_pad_mutex
 constexpr int kRightStickDeadzone = 8689;  // XInput's right-stick dead zone
 
 // The player's own stick, for the ledge guard, and its block.
@@ -242,6 +244,9 @@ DWORD WINAPI get_state_detour(DWORD user, XINPUT_STATE* state) {
         apply_walk(state->Gamepad);
         apply_block(state->Gamepad);
         apply_injected(state->Gamepad);
+        const bool square = to_mask(state->Gamepad) & core::bit(Button::Square);
+        if (square && !g_square_down) ++g_square_presses;
+        g_square_down = square;
     }
     if (std::memcmp(&state->Gamepad, &pad.last_out, sizeof pad.last_out) != 0) {
         pad.last_out = state->Gamepad;
@@ -389,6 +394,8 @@ void set_walk_stick(bool on, float x, float y) {
 }
 
 bool take_stick_override() { return g_walk_override.exchange(false); }
+
+uint32_t square_presses() { return g_square_presses.load(); }
 
 uint64_t look_input_age_ms() {
     const uint64_t at = g_look_at.load();

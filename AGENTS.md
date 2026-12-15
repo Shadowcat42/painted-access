@@ -150,6 +150,9 @@ the game belongs there and gets a doctest.
 - **Read the game's logic before asking for a test.** `tools/assetdump` exports any asset with its
   Blueprint bytecode, and `kismet.py` prints it as pseudo-code (see its README). Use it to answer
   "when does X show / hide / get called" before guessing from the SDK dump or adding diagnostics.
+- **`[pe] first call` lines are logged once per function per session,** not per call. One such
+  line means "this ran at least once", never "this ran once". Count the effect it causes instead
+  (e.g. `subtitle ->` lines). Misreading it led to a needless polling rework, reverted (2026-12-14).
 - **Prefer events to polling.** With the scripts readable, find the game event that marks the
   moment (a widget filled, an animation finished) and hook it, rather than polling and waiting for
   text to settle. First confirm in a log that the event passes through the ProcessEvent hook:

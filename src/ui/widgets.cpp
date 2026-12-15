@@ -39,6 +39,20 @@ std::vector<Obj> panel_children(Obj panel) {
     return out;
 }
 
+namespace {
+Obj find_named(Obj w, std::string_view name, int depth) {
+    if (!w || depth > 16) return {};
+    if (engine::name(w) == name) return w;
+    for (Obj c : panel_children(w))
+        if (Obj f = find_named(c, name, depth + 1)) return f;
+    return {};
+}
+}  // namespace
+
+Obj named_widget(Obj user_widget, std::string_view name) {
+    return find_named(engine::obj_prop(engine::obj_prop(user_widget, "WidgetTree"), "RootWidget"), name, 0);
+}
+
 std::vector<Obj> dynamic_entries(Obj box) {
     return engine::obj_array_field(engine::struct_prop(box, "EntryWidgetPool"), "ActiveWidgets");
 }

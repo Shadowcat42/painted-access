@@ -23,7 +23,12 @@ using engine::Obj;
 // ---- Settings value selectors ----
 
 // A cheap number that changes whenever the selector's value does, polled by the tick.
+std::string attribute_change(Obj row);
+
 std::optional<double> value_key(Obj sel) {
+    if (engine::is_a(sel, "WBP_Raw_Attributes_Display_C")) {
+        if (auto i = engine::int_prop(sel, "CurrentPreviewValue")) return static_cast<double>(*i);
+    }
     if (engine::is_a(sel, "WBP_SliderSelector_C")) return engine::number_prop(sel, "CurrentValue");
     if (engine::is_a(sel, "WBP_NamedValueSelector_C")) {
         if (auto i = engine::int_prop(sel, "SelectedEntryIndex")) return static_cast<double>(*i);
@@ -34,6 +39,7 @@ std::optional<double> value_key(Obj sel) {
 // with_position adds "2 of 19" for multi-choice values: wanted when the value changes, but not in
 // the row's focus line, which already ends with the row's own position.
 std::string value_text(Obj sel, bool with_position = true) {
+    if (engine::is_a(sel, "WBP_Raw_Attributes_Display_C")) return attribute_change(sel);
     if (engine::is_a(sel, "WBP_SliderSelector_C")) {
         std::string shown = text_of(engine::obj_prop(sel, "TextBlock_ValueName"));
         if (!shown.empty()) return shown;
@@ -89,6 +95,125 @@ bool is_selector_part(Obj button, Obj owner) {
            (owner && (engine::is_a(owner, "WBP_NamedValueSelector_C") || engine::is_a(owner, "WBP_SliderSelector_C")));
 }
 
+// The character page's slots (WBP_GM_CharacterOverview): the weapon and pictos
+// (WBP_GM_COV_WeaponPictosPanel: WeaponHeading, PictosHeading) and skills (WBP_GM_AssignedSkillsShort:
+// Heading). An empty slot shows a dash. The section's heading is said when focus moves into it.
+// Kept a pure function of the focused slot: the section said last changes only when the slot does.
+engine::Ref g_slot;
+std::string g_slot_section, g_prev_section;
+
+std::string slot_join(Obj w) {
+    if (!w || hidden(w)) return {};
+    std::string out;
+    for (const std::string& p : text_parts(w)) out += (out.empty() ? "" : " ") + p;
+    return out;
+}
+
+bool is_dash(const std::string& s) { return s.empty() || s == "\xE2\x80\x93" || s == "-"; }
+
+// ---- Attribute points (WBP_AttributesStatsPanel) ----
+// A row per attribute (WBP_Raw_Attributes_Display): name, value, and while points are being
+// added a preview value (HorizontalBox_ValueModificationContainer); a grade letter where the
+// weapon scales with it. Left and right change the preview: the row is tracked like a settings
+// value, saying the new value, the combat stats it changes (WBP_Raw_Stats_Display: value and
+// preview) and the points left.
+std::string attribute_line(Obj row) {
+    std::string out = std::format("{} {}", text_of_prop(row, "TextBlock_Name"), text_of_prop(row, "TextBlock_Number_Stat"));
+    return out;
+}
+
+std::string attribute_change(Obj row) {
+    core::MessageBuilder mb;
+    mb.add(text_of_prop(row, "TextBlock_Number_Stat_UpgradeResult"));
+    Obj panel = owning_user_widget(row);
+    for (const char* name : {"HealthStatDisplay", "APStatDisplay", "SpeedStatDisplay", "DefenseStatDisplay", "CritRateStatDisplay"}) {
+        Obj s = engine::obj_prop(panel, name);
+        Obj preview = engine::obj_prop(s, "TextBlock_Number_Stat_PreviewValue");
+        if (!s || !preview || hidden(preview)) continue;
+        const std::string now = text_of_prop(s, "TextBlock_Number_Stat");
+        const std::string next = text_of(preview);
+        if (!next.empty() && next != now) mb.add(std::format("{} {}", text_of_prop(s, "TextBlock_Name"), next));
+    }
+    if (std::string pts = text_of_prop(panel, "AttributePointsText"); !pts.empty())
+        mb.add(std::format("{} {}", pts, text_of(named_widget(panel, "CommonTextBlock"))));
+    return mb.build();
+}
+
+std::optional<Description> describe_attribute(Obj owner) {
+    if (!engine::is_a(owner, "WBP_Raw_Attributes_Display_C")) return std::nullopt;
+    Description d;
+    core::MessageBuilder mb;
+    mb.add(attribute_line(owner));
+    if (Obj mod = engine::obj_prop(owner, "HorizontalBox_ValueModificationContainer"); mod && !hidden(mod))
+        mb.add(text_of_prop(owner, "TextBlock_Number_Stat_UpgradeResult"));
+    if (std::string grade = text_of_prop(owner, "AttributeScaling"); !grade.empty() && !hidden(engine::obj_prop(owner, "AttributeScaling")))
+        mb.add(std::format("{} {}", strings::scaling, grade));
+    mb.add(position_of(owner));
+    d.text = mb.build();
+    d.selector = owner;
+    return d;
+}
+
+// ---- Skill tree (WBP_Panel_SkillTree) ----
+// A node (WBP_SkillTreeElement) shows the skill's icon and, unless learnt, its cost in skill
+// points; the name is in the tooltip beside the tree. Its state (ESkillNodeState: 1 Learnt,
+// 2 Learnable, 3 Locked, 4 Unaffordable) shows as the cost's colour. A secret skill hides its icon
+// (SetSkillSecretLocked) and the tooltip hides its name: then the mod says neither. The name is
+// read from the node's own skill (SkillUnlock.Skill.Name), so it's right however the tooltip's
+// update is timed; the tooltip's details follow (screens: WBP_SkillTooltip_C).
+std::optional<std::string> describe_skill_node(Obj owner) {
+    if (!engine::is_a(owner, "WBP_SkillTreeElement_C")) return std::nullopt;
+    if (Obj panel = ancestor_of_class(owner, "WBP_Panel_SkillTree_C"))
+        if (Obj tip = engine::obj_prop(panel, "SkillTooltip")) screens::watch(tip);
+    core::MessageBuilder mb;
+    Obj icon = engine::obj_prop(owner, "SkillIcon");
+    const bool secret = icon && hidden(icon);
+    if (secret) {
+        mb.add(strings::locked);
+        return mb.build();
+    }
+    Obj skill = engine::obj_field(engine::struct_prop(owner, "SkillUnlock"), "Skill");
+    mb.add(engine::text_prop(skill, "Name").value_or(""));
+    const auto state = engine::byte_prop(owner, "SkillNodeState").value_or(0);
+    Obj cost = engine::obj_prop(owner, "CostText");
+    const std::string points = cost && !hidden(cost) ? text_of(cost) : std::string();
+    if (state == 1) mb.add(strings::learned);
+    else if (!points.empty()) mb.add(strings::skill_points(points));
+    mb.add_if(state == 3, strings::locked);
+    mb.add_if(state == 4, strings::cant_afford);
+    return mb.build();
+}
+
+std::optional<std::string> describe_slot(Obj owner) {
+    const bool weapon = engine::is_a(owner, "WBP_COV_WeaponElement_C");
+    const bool pictos = engine::is_a(owner, "WBP_COV_PictosElement_C");
+    const bool skill = engine::is_a(owner, "WBP_GM_SkillElementShort_C");
+    if (!weapon && !pictos && !skill) {
+        g_slot = {};
+        g_slot_section.clear();
+        return std::nullopt;
+    }
+    Obj panel = owning_user_widget(owner);
+    const std::string section = text_of(named_widget(panel, weapon ? "WeaponHeading" : pictos ? "PictosHeading" : "Heading"));
+    if (engine::ref(owner) != g_slot) {
+        g_slot = engine::ref(owner);
+        g_prev_section = g_slot_section;
+        g_slot_section = section;
+    }
+    core::MessageBuilder mb;
+    mb.add_if(section != g_prev_section, section);
+    const std::string name = text_of_prop(owner, weapon ? "WeaponName" : pictos ? "PictoName" : "SkillName");
+    if (is_dash(name)) {
+        mb.add(strings::empty_slot);
+    } else if (skill) {
+        mb.add(name);
+        if (std::string ap = text_of_prop(owner, "APIcon"); !ap.empty()) mb.add(strings::ap_cost(ap));
+    } else {
+        mb.add(name).add(slot_join(engine::obj_prop(owner, weapon ? "WeaponLevel" : "PictoLevel")));
+    }
+    return mb.build();
+}
+
 Description describe(Obj button) {
     Description d;
     core::MessageBuilder mb;
@@ -107,6 +232,27 @@ Description describe(Obj button) {
         d.page = settings_category(owner);
         return d;
     }
+
+    // Expedition journal (WBP_JournalEntry): an entry not found yet still holds its real title,
+    // drawn at 10% opacity (WBP_JournalEntry: SelectFloat(1.0, 0.1, IsOwned)), a faint ghost on
+    // screen. Its name would be a spoiler the screen doesn't give, so it's just "locked".
+    if (owner && engine::is_a(owner, "WBP_JournalEntry_C") &&
+        engine::number_prop(engine::obj_prop(owner, "JournalEntryIndex"), "RenderOpacity").value_or(1) < 0.5) {
+        mb.add(strings::locked);
+        mb.add(position_of(button));
+        d.text = mb.build();
+        return d;
+    }
+
+    if (auto slot = describe_slot(owner)) {
+        d.text = *slot;
+        return d;
+    }
+    if (auto node = describe_skill_node(owner)) {
+        d.text = *node;
+        return d;
+    }
+    if (auto attr = describe_attribute(owner)) return *attr;
 
     std::string label = text_of(button);
     // Title-screen style: the label is a sibling named after the button (ContinueButton -> ContinueText).

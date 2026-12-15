@@ -49,6 +49,7 @@ bool is_a(Obj o, std::string_view class_name);
 // Reflected properties by name, searched through the class and its superclasses (cached).
 // Each returns nullopt/empty when the property is missing or has a different type.
 Obj obj_prop(Obj o, std::string_view prop);                           // null if missing or unset
+Obj interface_prop(Obj o, std::string_view prop);                     // a TScriptInterface's object
 std::optional<std::string> text_prop(Obj o, std::string_view prop);  // FText, as UTF-8
 std::optional<int32_t> int_prop(Obj o, std::string_view prop);
 std::optional<double> number_prop(Obj o, std::string_view prop);     // double or float

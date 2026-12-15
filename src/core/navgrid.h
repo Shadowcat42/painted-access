@@ -29,16 +29,29 @@ struct P3 {
 };
 double flat_distance(const P3& a, const P3& b);
 
-enum class Move : uint8_t { Walk, Drop, Mantle, Jump, SprintJump, ShortJump, Ladder, Rope, Grapple };
+// Walking a route: the player within 2 m of waypoint `wp` counts as past it when already on the
+// leg after it (beyond wp towards `next`, within 75 cm of that leg), so a corner isn't walked back
+// to. Being merely "beyond" it isn't enough: after a stall the detour's first waypoints all lie
+// within 2 m, and that skipped the whole detour, straight back into the gap (Lumière, 2026-12-14).
+bool on_next_leg(const P3& feet, const P3& wp, const P3& next);
+
+enum class Move : uint8_t { Walk, Drop, Mantle, Jump, SprintJump, ShortJump, Ladder, Rope, Grapple, Climb };
 std::string_view move_id(Move m);  // for the log
 bool is_link_move(Move m);         // one of the game's own traversal points
+
+// A floor a character can stand on: its height, and where in the column the body fits (offset from
+// the column's centre; non-zero beside a wall, where it only fits moved away from it).
+struct Floor {
+    double z = 0;
+    double dx = 0, dy = 0;
+};
 
 class WorldOracle {
 public:
     virtual ~WorldOracle() = default;
-    // Heights of the floors a character can stand on in the column around (x, y): walkable slope and
-    // room for the capsule. Searched from `top` down to `bottom`, any order.
-    virtual std::vector<double> floors(double x, double y, double top, double bottom) = 0;
+    // The floors a character can stand on in the column around (x, y): walkable slope and room for
+    // the capsule. Searched from `top` down to `bottom`, any order.
+    virtual std::vector<Floor> floors(double x, double y, double top, double bottom) = 0;
     // True if nothing solid lies on the straight line from a to b.
     virtual bool clear(const P3& a, const P3& b) = 0;
     // True if a capsule (radius, half height) centred at a can move to b without hitting anything.
@@ -50,6 +63,9 @@ public:
     virtual bool climbable(const P3& a, const P3& b) = 0;
     // True when this tick's time for world queries is used up; the planner pauses until next time.
     virtual bool out_of_time() = 0;
+    // A walking step from a to b (feet) that the thin lines let through but the body doesn't fit:
+    // a gap narrower than the character. For the log.
+    virtual void too_narrow(const P3& /*a*/, const P3& /*b*/) {}
 };
 
 // One of the game's own ways from one place to another. `from` is where the player starts it.
@@ -97,6 +113,9 @@ public:
     const std::vector<double>& column(WorldOracle& o, int ix, int iy, double ref_z);
     // Only what's cached; null if never sampled.
     const std::vector<double>* cached_column(int ix, int iy) const;
+    // Where the body fits on the floor at height z in column (ix, iy) (feet height): the column's
+    // centre, or beside it for a floor against a wall. The centre if the column isn't sampled.
+    P3 stand_at(int ix, int iy, double z) const;
     size_t column_count() const { return cols_.size(); }
 
     // Results of edge checks, by kind (walk, mantle, drop, jump), so a replan doesn't trace again.
@@ -107,6 +126,7 @@ private:
     struct Column {
         double top = 0, bottom = 0;
         std::vector<double> floors;
+        std::vector<Floor> fits;  // the same floors, with where the body fits
     };
     struct EdgeKey {
         uint64_t a, b;

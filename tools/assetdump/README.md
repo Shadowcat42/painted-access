@@ -28,6 +28,13 @@ Other packed files (config `.ini` files and the like) come out as they are:
 dotnet run -c Release --project tools/assetdump -- raw assets Config/DefaultEngine.ini
 ```
 
+To find which assets use a name (a widget class, a function, a property), search every asset's
+bytes; it takes a few minutes and lists the matching paths:
+
+```powershell
+dotnet run -c Release --project tools/assetdump -- grep WBP_Subtitle [path filter...]
+```
+
 Then read a Blueprint's functions as pseudo-code:
 
 ```powershell

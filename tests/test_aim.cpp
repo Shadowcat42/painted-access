@@ -34,3 +34,38 @@ TEST_CASE("aim cues: pan, pitch, interval") {
     CHECK(aim_interval_ms({90, 0}) == 600);
     CHECK(aim_interval_ms({20, 0}) == 360);
 }
+
+TEST_CASE("angular radius and on_point") {
+    CHECK(angular_radius(100, 100) == doctest::Approx(45));
+    CHECK(angular_radius(10, 1000) == doctest::Approx(0.573).epsilon(0.01));
+    CHECK(on_point({1, 1}, 2));
+    CHECK_FALSE(on_point({3, 0}, 2));
+    CHECK(on_point({1.2, 0}, 0.2));  // the minimum
+}
+
+TEST_CASE("placement on the enemy") {
+    const AimOffset c{10, 0};
+    CHECK(placement({10, 5}, c).row == 0);       // above
+    CHECK(placement({10, 5}, c).column == 1);
+    CHECK(placement({12, 5}, c).column == 1);    // a little sideways stays middle
+    CHECK(placement({6, -4}, c).row == 2);       // lower left
+    CHECK(placement({6, -4}, c).column == 0);
+    CHECK(placement({10.2, 0.1}, c).row == 1);   // the centre itself
+    CHECK(placement({10.2, 0.1}, c).column == 1);
+}
+
+TEST_CASE("part names from components and bones") {
+    CHECK(part_name("BP_FreeAimTargetPart_helmet", "head") == "helmet");
+    CHECK(part_name("BP_FreeAimTargetPart", "upperarm_l") == "left upper arm");
+    CHECK(part_name("TargetPart_Shoulder_L", "upperarm_l") == "left shoulder");
+    CHECK(part_name("BP_FreeAimTargetPart_armR", "lowerarm_r_Middle") == "right arm");
+    CHECK(part_name("BP_FreeAimTargetPart_CalfR", "calf_r") == "right lower leg");
+    CHECK(part_name("BP_FreeAimTarget_LampL1", "LampMaster_Lam") == "left lamp");
+    CHECK(part_name("BP_FreeAimTargetPart_Right", "licorne_eye_pupil_R") == "right eye");
+    CHECK(part_name("BP_FreeAimTargetPart_WeakPoint", "spine_02") == "body");  // never "weak point"
+    CHECK(part_name("BP_FreeAimTargetPartGloveLeft", "Licornapied_L_Hand") == "left glove");
+    CHECK(part_name("BP_FreeAimLampmaster_External_C", "") == "lamp");
+    CHECK(part_name("BP_CrulerFreeAimWeakSpot_C", "") == "");
+    CHECK(part_name("BP_FreeAimTargetPart1", "") == "");
+    CHECK(part_name("BP_FreeAimTargetPart_Body", "pelvis") == "body");
+}

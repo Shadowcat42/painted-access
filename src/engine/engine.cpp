@@ -438,6 +438,12 @@ Obj obj_prop(Obj o, std::string_view prop) {
     return p ? Obj{rd<void*>(at(o, p), 0)} : Obj{};
 }
 
+// TScriptInterface: the object pointer first, then the interface pointer.
+Obj interface_prop(Obj o, std::string_view prop) {
+    const Prop* p = typed_prop(o, prop, {"InterfaceProperty"});
+    return p ? Obj{rd<void*>(at(o, p), 0)} : Obj{};
+}
+
 std::optional<std::string> text_prop(Obj o, std::string_view prop) {
     const Prop* p = typed_prop(o, prop, {"TextProperty"});
     if (!p) return std::nullopt;

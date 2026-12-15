@@ -106,7 +106,7 @@ sibling field named after it (`ContinueButton` -> `ContinueText` / `ContinueText
 | Battle start/end | same; `WBP_HUD_GM_EndBattle_Panel_C` | enemy names at start; end panel's whole text | untested |
 | Action wheel | `WBP_BattleWheel_C` buttons | logged every player turn, spoken once per session | untested |
 | Skills / items wheels | `WBP_HUD_SkillWheel_C`, `WBP_HUD_SkillList_Active_C` | not read yet | todo |
-| Attack timing, defense, QTE, free aim | `WBP_JRPG_Countered_C` / `WBP_JRPG_Missed_C` Construct, stats `IsCurrentAttack*` flags, `CanDoJumpCounterAttack`, `WBP_HUD_QTE_C.OnAppearAnimationFinished`, manager `CurrentHoveredCharacterFreeAim`, `BP_FreeAim` | combat_cues.cpp; see docs/combat-reader.md | first pass, untested in game |
+| Attack timing, defense, QTE, free aim | `WBP_JRPG_Countered_C` / `WBP_JRPG_Missed_C` Construct, stats `IsCurrentAttack*` flags, `CanDoJumpCounterAttack`, `WBP_HUD_QTE_C.OnAppearAnimationFinished`, manager `CurrentHoveredCharacterFreeAim`, `BP_FreeAim`, enemy `FreeAimTargetParts` / `ExternalFreeAimTargetActors` | combat_cues.cpp; see docs/combat-reader.md | first pass, untested in game |
 | Battle tooltips | `WBP_Tooltip_BattleScreen_C` | name + description, queued | untested |
 | Game over | `WBP_jRPG_GameOverScreen_C` | fail text | untested |
 

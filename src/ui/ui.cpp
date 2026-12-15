@@ -237,8 +237,8 @@ void menu_frame() {
 
 // A shared input queues one command per context; keep the one that applies now.
 bool applies_now(core::Command c) {
-    // The victory screen takes the battle commands, to review it.
-    const bool battle = battle::active() || results::open();
+    // The victory screen and the character page take the battle commands, to review them.
+    const bool battle = battle::active() || results::open() || sheet::open();
     switch (core::context_of(c)) {
         case core::CommandContext::World: return !battle;
         case core::CommandContext::Battle: return battle;
@@ -272,6 +272,7 @@ void run_commands() {
             case core::Command::NextLine:
             case core::Command::PreviousLine:
                 if (results::open()) results::on_review(c);
+                else if (sheet::open()) sheet::on_review(c);
                 else battle::on_review(c);
                 break;
             default:

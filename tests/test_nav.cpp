@@ -43,15 +43,35 @@ struct TestWorld : WorldOracle {
     int tick_budget = -1;
     int used = 0;
     int total = 0;
+    int narrow = 0;
 
-    std::vector<double> floors(double x, double y, double top, double bottom) override {
+    std::vector<Floor> floors(double x, double y, double top, double bottom) override {
         ++used;
         ++total;
-        std::vector<double> out;
+        std::vector<Floor> out;
+        // As the game's floor check does: the standing capsule (from a step up to head height, 0.9 x
+        // the radius) at the column's centre, or moved 20 cm along an axis; no room anywhere, no floor.
+        const MoveLimits L;
+        const double r = L.capsule_radius * 0.9, half = L.capsule_half_height - L.step_height / 2;
         for (double f : floors_at(x, y)) {
-            if (f <= top && f >= bottom) out.push_back(f);
+            if (f > top || f < bottom) continue;
+            const double cz = f + L.step_height + half + 5;
+            for (const auto& [dx, dy] : {std::pair{0.0, 0.0}, {20.0, 0.0}, {-20.0, 0.0}, {0.0, 20.0}, {0.0, -20.0}}) {
+                const P3 c{x + dx, y + dy, cz};
+                if (fits(c, r, half)) {
+                    out.push_back({f, dx, dy});
+                    break;
+                }
+            }
         }
         return out;
+    }
+    void too_narrow(const P3&, const P3&) override { ++narrow; }
+    bool fits(const P3& c, double radius, double half_height) const {
+        return std::none_of(solids.begin(), solids.end(), [&](const Box& s) {
+            const Box g{s.x0 - radius, s.y0 - radius, s.z0 - half_height, s.x1 + radius, s.y1 + radius, s.z1 + half_height};
+            return hits(g, c, c);
+        });
     }
     bool clear(const P3& a, const P3& b) override {
         ++used;
@@ -156,6 +176,63 @@ TEST_CASE("goes round someone standing in the way, and through a crowd with no w
     Planner p2;
     g2.set_people({{500, 25, 0}, {500, 75, 0}}, 75);
     CHECK(plan(c, g2, p2, {25, 25, 0}, {1000, 25, 0}) == PlanStatus::Found);
+}
+
+// Stuck recovery marks where auto-walk stalled. Smoothing used to pull the route straight back
+// through it (a gap by a crate, Lumière festival, 2026-12-14: three tries the same way).
+TEST_CASE("a spot marked stuck stays out of the smoothed route") {
+    TestWorld w;
+    NavGrid g;
+    Planner p;
+    g.penalize({510, 10, 0}, 75);
+    REQUIRE(plan(w, g, p, {10, 10, 0}, {1010, 10, 0}) == PlanStatus::Found);
+    const auto& r = p.route();
+    for (size_t i = 1; i < r.size(); ++i) {
+        for (int k = 0; k <= 20; ++k) {
+            const double t = k / 20.0;
+            const P3 at{r[i - 1].pos.x + (r[i].pos.x - r[i - 1].pos.x) * t, r[i - 1].pos.y + (r[i].pos.y - r[i - 1].pos.y) * t, 0};
+            CHECK(flat_distance(at, {510, 10, 0}) > 75);
+        }
+    }
+}
+
+// A crate beside a low wall at the Lumière festival left a gap the thin lines passed and the body
+// didn't (2026-12-14). Here a wall with a 50 cm slot, the body 70 cm wide: the route goes round.
+TEST_CASE("doesn't route through a gap narrower than the body") {
+    TestWorld w;
+    const Box below{480, -1000, -100, 520, 0, 1000}, above{480, 50, -100, 520, 1000, 1000};
+    w.solids = {below, above};
+    w.floors_at = [&](double x, double y) {
+        for (const Box& b : {below, above}) {
+            if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return std::vector<double>{};
+        }
+        return std::vector<double>{0};
+    };
+    NavGrid g;
+    Planner p;
+    REQUIRE(plan(w, g, p, {10, 25, 0}, {1010, 25, 0}) == PlanStatus::Found);
+    const auto& r = p.route();
+    bool went_round = false;
+    for (size_t i = 0; i < r.size(); ++i) {
+        if (std::fabs(r[i].pos.y) > 1000) went_round = true;
+        if (i == 0) continue;
+        CHECK_FALSE(hits(Box{480, 0, -100, 520, 50, 1000}, {r[i - 1].pos.x, r[i - 1].pos.y, 50}, {r[i].pos.x, r[i].pos.y, 50}));
+    }
+    CHECK(went_round);
+    CHECK(w.narrow > 0);  // and the log hears of it
+}
+
+// A corridor 1 m wide: at a 50 cm cell's centre the body (70 cm) touches a wall; it fits moved
+// 20 cm away from it, which is where the floor check says it stands. Walking it must still work.
+TEST_CASE("walks a corridor where the body fits only beside the walls") {
+    TestWorld w;
+    const Box left{-100, -100, -100, 2000, 0, 1000}, right{-100, 100, -100, 2000, 200, 1000};
+    w.solids = {left, right};
+    w.floors_at = [](double, double y) { return y >= 0 && y < 100 ? std::vector<double>{0} : std::vector<double>{}; };
+    NavGrid g;
+    Planner p;
+    CHECK(plan(w, g, p, {25, 25, 0}, {1500, 25, 0}) == PlanStatus::Found);
+    CHECK(w.narrow == 0);
 }
 
 TEST_CASE("walks around a wall instead of into it") {
@@ -666,4 +743,18 @@ TEST_CASE("no drop onto a floor below when something is under the edge first") {
     Planner p;
     plan(w, g, p, {10, 10, 0}, {400, 10, -400});
     CHECK(std::none_of(p.route().begin(), p.route().end(), [](const Waypoint& x) { return x.move == Move::Drop; }));
+}
+
+// The stall at the crate gap (Lumière festival, 2026-12-14): the player at 10271 1542, the detour
+// 10275 1525 -> 10225 1525 -> 10225 1375 -> 10825 1425. The third waypoint is 1.7 m away and the
+// player is a little "beyond" it towards the fourth, but not on that leg: it must still be walked to.
+TEST_CASE("a waypoint counts as passed only from the leg after it") {
+    const P3 feet{10271, 1542, 3443};
+    CHECK_FALSE(on_next_leg(feet, {10225, 1375, 3450}, {10825, 1425, 3444}));
+    // Cutting a corner: already on the next leg, a little past the waypoint.
+    CHECK(on_next_leg({160, 30, 0}, {100, 0, 0}, {600, 0, 0}));
+    // Not yet at it, on the near side.
+    CHECK_FALSE(on_next_leg({40, 0, 0}, {100, 0, 0}, {600, 0, 0}));
+    // Too far from it.
+    CHECK_FALSE(on_next_leg({400, 0, 0}, {100, 0, 0}, {600, 0, 0}));
 }

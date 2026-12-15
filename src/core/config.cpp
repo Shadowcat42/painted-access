@@ -144,6 +144,15 @@ bool bindable_key(int vk) {
     }
     return false;
 }
+std::string_view climb_guide_id(ClimbGuide g) {
+    switch (g) {
+        case ClimbGuide::Speech: return "speech";
+        case ClimbGuide::Sounds: return "sounds";
+        case ClimbGuide::Off: return "off";
+        default: return "both";
+    }
+}
+
 std::string_view button_id(Button b) { return kButtonIds[static_cast<size_t>(b)]; }
 
 std::optional<Button> parse_button(std::string_view name) {
@@ -359,6 +368,15 @@ Config parse_config(std::string_view text) {
                 else if (v == "compass") n.directions = DirectionWords::Compass;
                 else bad(l, "use camera or compass");
             }
+            else if (key == "climbguide") {
+                std::string v = l.value;
+                for (auto& ch : v) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (v == "both") n.climb_guide = ClimbGuide::Both;
+                else if (v == "speech") n.climb_guide = ClimbGuide::Speech;
+                else if (v == "sounds") n.climb_guide = ClimbGuide::Sounds;
+                else if (v == "off") n.climb_guide = ClimbGuide::Off;
+                else bad(l, "use both, speech, sounds or off");
+            }
             else bad(l, "unknown setting");
         } else if (l.section == "buttonnames") {
             auto b = parse_button(l.key);
@@ -462,14 +480,17 @@ std::string config_text(const Config& d) {
         "# While guiding: a tick from the direction of the next turn.\n"
         "beacon = " + flag(d.nav.beacon) + "\n"
         "# Sound cues, navigation and battle, 0 to 100 (0 = none). Put your own in a sounds folder next\n"
-        "# to the mod (16-bit PCM): edge.wav, jump.wav, action.wav, beacon.wav, arrived.wav, and for\n"
-        "# battle parry_only.wav, dodge_only.wav, gradient.wav, jump_counter.wav, qte_window.wav,\n"
+        "# to the mod (16-bit PCM): edge.wav, jump.wav, action.wav, beacon.wav, arrived.wav, climb_hold.wav,\n"
+        "# and for battle parry_only.wav, dodge_only.wav, gradient.wav, jump_counter.wav, qte_window.wav,\n"
         "# aim_tone.wav, aim_on.wav.\n"
         "cue_volume = " + std::to_string(d.nav.cue_volume) + "\n"
         "# How guide and the scanner say where things are. camera: relative to where the camera looks\n"
         "# (\"ahead left\"). compass: the level's compass points, as the game's compass shows them\n"
         "# (\"northwest\"); the snap camera command turns the camera to one.\n"
         "directions = " + std::string(d.nav.directions == DirectionWords::Compass ? "compass" : "camera") + "\n"
+        "# On a climbing wall, the ways on from each handhold: both, speech, sounds (one per way,\n"
+        "# panned left or right, higher for up; climb_hold.wav) or off.\n"
+        "climb_guide = " + std::string(climb_guide_id(d.nav.climb_guide)) + "\n"
         "\n"
         "[button_names]\n"
         "# Your own name for any button, for example:\n"

@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <regex>
+
+#include "core/strings.h"
 
 namespace e33::core {
 
@@ -35,6 +38,82 @@ float aim_pitch(const AimOffset& o, double half_vfov) {
 int aim_interval_ms(const AimOffset& o) {
     const double angle = std::min(40.0, std::hypot(o.yaw, o.pitch));
     return static_cast<int>(120 + (600 - 120) * angle / 40.0);
+}
+
+double angular_radius(double radius, double distance) {
+    if (distance <= 0) return 90;
+    return std::atan2(radius, distance) * kDeg;
+}
+
+bool on_point(const AimOffset& o, double angular_radius_deg, double min_deg) {
+    return std::hypot(o.yaw, o.pitch) <= std::max(angular_radius_deg, min_deg);
+}
+
+Placement placement(const AimOffset& part, const AimOffset& centre) {
+    const double dx = part.yaw - centre.yaw, dy = part.pitch - centre.pitch;
+    const double t = std::max(0.5, std::max(std::abs(dx), std::abs(dy)) / 2);
+    Placement p;
+    if (dy > t) p.row = 0;
+    else if (dy < -t) p.row = 2;
+    if (dx < -t) p.column = 0;
+    else if (dx > t) p.column = 2;
+    return p;
+}
+
+namespace {
+
+std::string lower(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+// The words that say nothing about what a part looks like, cut before matching.
+std::string strip_generic(std::string_view name) {
+    std::string s = lower(name);
+    if (s.ends_with("_c")) s.resize(s.size() - 2);  // a class name's suffix
+    for (std::string_view w : {"bp_", "freeaimtargetpart", "freeaimtarget", "freeaim", "targetpart", "weakpoint", "weakspot",
+                               "external"}) {
+        for (size_t at; (at = s.find(w)) != std::string::npos;) s.erase(at, w.size());
+    }
+    return s;
+}
+
+std::string_view word_in(const std::string& lowered) {
+    for (const auto& pw : strings::part_words) {
+        if (lowered.find(pw.key) != std::string::npos) return pw.word;
+    }
+    return {};
+}
+
+// Left or right from the name's own spelling: "Left", "_l", "L_", "armL", "LampR1", "pupil_R".
+std::string_view side_in(std::string_view name) {
+    const std::string l = lower(name);
+    if (l.find("left") != std::string::npos) return strings::side_left;
+    if (l.find("right") != std::string::npos) return strings::side_right;
+    static const std::regex lower_side(R"((?:^|_)([lr])(?:_|\d|$))");
+    static const std::regex camel_side(R"([a-z]([LR])\d*$)");
+    std::smatch m;
+    const std::string n(name);
+    if (std::regex_search(l, m, lower_side)) return m[1] == "l" ? strings::side_left : strings::side_right;
+    if (std::regex_search(n, m, camel_side)) return m[1] == "L" ? strings::side_left : strings::side_right;
+    return {};
+}
+
+}  // namespace
+
+std::string part_name(std::string_view component, std::string_view bone) {
+    const std::string comp = strip_generic(component);
+    std::string_view word = word_in(comp);
+    std::string_view side = side_in(component);
+    if (word.empty()) {
+        word = word_in(lower(bone));
+        if (word.empty()) return {};
+        if (side.empty()) side = side_in(bone);
+    } else if (side.empty()) {
+        side = side_in(bone);
+    }
+    return side.empty() ? std::string(word) : strings::sided(side, word);
 }
 
 }  // namespace e33::core

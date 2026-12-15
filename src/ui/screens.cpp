@@ -3,6 +3,7 @@
 // watching the fields listed for its class, and speak their joined text whenever it changes,
 // because the game often fills the text in after activation or updates it in place.
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <format>
 #include <functional>
@@ -108,6 +109,43 @@ std::string read_loot_currency(Obj w) {
     return strings::obtained(what);
 }
 
+// In-world dialogue: party lines while exploring, with no conversation box (story triggers,
+// pick-up remarks). BP_DialogueSystemComponent.PlayInWorldDialogue adds a WBP_DialogNotifBox to
+// the viewport; for each line it spawns a WBP_DialogNotifLine (outer: the box) and sets its
+// DialogText. The speaker shows only as a portrait, picked by the box's CharacterWhoTalk
+// (E_DialoguesPortraitsCharacters); the mod says that character's name. The enum's names are
+// internal ("Noah" is Gustave's portrait, T_HUD_Gustave), so the names here are the game's.
+// The last value, "Unknown", is a hooded portrait with no name: nothing is said for it.
+constexpr std::array<std::string_view, 9> kPortraitNames = {
+    "Gustave", "Maelle", "Lune", "Verso", "Sciel", "Monoco", "Noco", "Esquie", "Sophie"};
+
+std::string read_notif_line(Obj line) {
+    const std::string text = text_of_prop(line, "DialogText");
+    // The designer's sample line, there until the box sets the real one (seen read once,
+    // 2026-12-14): never on screen.
+    if (text.empty() || text.starts_with("Hey Lucien look at frey")) return {};
+    std::string speaker;
+    if (Obj box = engine::outer(line); box && engine::is_a(box, "WBP_DialogNotifBox_C")) {
+        if (auto who = engine::byte_prop(box, "CharacterWhoTalk"); who && *who < kPortraitNames.size())
+            speaker = kPortraitNames[*who];
+    }
+    return core::MessageBuilder().add(speaker).add(text).build();
+}
+
+// The skill tooltip beside the skill tree (WBP_SkillTooltip, from WBP_Panel_SkillTree's
+// OnSkillNodeSelected: SetSkillUnlockData). Its name is said by the focused node (focus.cpp), so
+// this is the rest: description and AP cost. For a secret skill the game hides all that
+// (TooltipGrid) and shows only LockedBox (LockItemText: what unlocks it).
+std::string read_skill_tooltip(Obj t) {
+    if (Obj locked = engine::obj_prop(t, "LockedBox"); locked && !hidden(locked)) return text_of_prop(t, "LockItemText");
+    if (Obj grid = engine::obj_prop(t, "TooltipGrid"); grid && hidden(grid)) return {};
+    core::MessageBuilder mb;
+    if (std::string ap = text_of_prop(t, "APIcon"); !ap.empty()) mb.add(strings::ap_cost(ap));
+    mb.add(text_of_prop(t, "SkillDescription"));
+    for (Obj e : dynamic_entries(engine::obj_prop(t, "DynamicEntryBox_AdditionalEffects"))) mb.add(text_of(e));
+    return mb.build();
+}
+
 // Class names and fields from the SDK (see docs/ui-map.md, "Coverage").
 const std::vector<Spec>& specs() {
     static const std::vector<Spec> s = {
@@ -130,6 +168,11 @@ const std::vector<Spec>& specs() {
         {"WBP_CinematicControls_C", {}, Mode::Context, read_cinematic_controls},
         {"WBP_SequencerTitleWidget_C", {}, Mode::Context, read_title_card, 300},
         {"WBP_Tooltip_BattleScreen_C", {"TooltipName", "TooltipDescription"}, Mode::Queue},
+        {"WBP_DialogNotifLine_C", {}, Mode::Queue, read_notif_line, 150},
+        // The game menu's character page; again when the character is switched.
+        {"WBP_GM_CharacterOverview_C", {}, Mode::Context, sheet::summary, 300},
+        // Started by focus on a skill tree node; queued after the node's own line.
+        {"WBP_SkillTooltip_C", {}, Mode::Queue, read_skill_tooltip, 200},
     };
     return s;
 }
@@ -155,10 +198,10 @@ bool g_read_subtitles = true;
 // ---- Subtitles ----
 // WBP_Subtitles_C (native SF_SubtitlesWidget) is always in the viewport. Each line is a widget it
 // creates (an SF_SubtitlesLineWidget: SpeakerSubtitleText, MainSubtitleText) in SubLinesContainer,
-// and the native code then calls OnSubtitleWidgetCreated_BP, which passes through the hook. From
-// that event the lines are read until the container is empty again; a line's text may be set
-// just after the event, so it's read when it appears. A line just said by the conversation box
-// (the same speaker and text) isn't said again.
+// and the native code then calls OnSubtitleWidgetCreated_BP, which passes through the hook (every
+// cutscene line, confirmed 2026-12-14). From that event the lines are read until the container is
+// empty again; a line's text may be set just after the event, so it's read when it appears. A line
+// just said by the conversation box (the same speaker and text) isn't said again.
 engine::Ref g_subtitles;
 std::vector<std::pair<engine::Ref, std::string>> g_sub_said;  // each line widget, and what it said
 
@@ -220,6 +263,7 @@ void check(Watch& w, Obj obj) {
     if (text.empty()) return;  // hidden or cleared: speak again when it comes back
     const bool conversation = engine::is_a(obj, "WBP_DialogueContainer_C");
     if (!g_read_dialogue && conversation) return;  // the player turned it off
+    if (!g_read_subtitles && engine::is_a(obj, "WBP_DialogNotifLine_C")) return;
     log::write("screen", std::format("{} -> \"{}\"", w.spec->cls, text));
     // A new conversation line cuts off the last one, so skipping through (on a replay) keeps up.
     if (w.spec->mode == Mode::Context) speak_context(text, conversation);
@@ -258,6 +302,13 @@ void on_activated(Obj screen) {
     g_watches.push_back({r, spec, first, not_before});
 }
 
+void watch(Obj widget) {
+    const engine::Ref r = engine::ref(widget);
+    for (const auto& w : g_watches)
+        if (w.ref == r) return;
+    if (const Spec* spec = spec_for(widget)) g_watches.push_back({r, spec, {}, Clock::now()});
+}
+
 void on_deactivated(Obj screen) {
     const engine::Ref r = engine::ref(screen);
     std::erase_if(g_watches, [&](const Watch& w) { return w.ref == r; });
@@ -286,7 +337,9 @@ void tick() {
 }
 
 void on_preconstruct(Obj widget) {
-    if (engine::is_a(widget, "WBP_SequencerTitleWidget_C")) on_activated(widget);
+    // Neither is ever activated: a title card, and an in-world dialogue line (made per line).
+    if (engine::is_a(widget, "WBP_SequencerTitleWidget_C") || engine::is_a(widget, "WBP_DialogNotifLine_C"))
+        on_activated(widget);
 }
 
 }  // namespace screens

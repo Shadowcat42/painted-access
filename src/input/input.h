@@ -50,6 +50,10 @@ bool game_in_front();
 // controller 0, as the game sees it, or any mouse movement); UINT64_MAX if never.
 uint64_t look_input_age_ms();
 
+// How many times Square has gone down on controller 0 as the game sees it (the player's or the
+// mod's press), for the log.
+uint32_t square_presses();
+
 // Auto-moves: buttons pressed for the player on controller 0, after the mod's own filtering, so the
 // game sees an ordinary press. press_button holds the button for `ms`; hold_button keeps it down
 // until released. L2/R2 are pressed fully.

@@ -43,11 +43,12 @@ std::string_view move_id(Move m) {
         case Move::Ladder: return "ladder";
         case Move::Rope: return "rope";
         case Move::Grapple: return "grapple";
+        case Move::Climb: return "climb";
     }
     return "?";
 }
 
-bool is_link_move(Move m) { return m == Move::ShortJump || m == Move::Ladder || m == Move::Rope || m == Move::Grapple; }
+bool is_link_move(Move m) { return m == Move::ShortJump || m == Move::Ladder || m == Move::Rope || m == Move::Grapple || m == Move::Climb; }
 
 std::string_view status_id(PlanStatus s) {
     switch (s) {
@@ -86,6 +87,17 @@ void NavGrid::clear() {
 
 int NavGrid::cell_of(double v) const { return static_cast<int>(std::floor(v / s_.cell)); }
 double NavGrid::centre(int i) const { return (i + 0.5) * s_.cell; }
+
+bool on_next_leg(const P3& feet, const P3& wp, const P3& next) {
+    if (flat_distance(feet, wp) >= 200) return false;
+    const double lx = next.x - wp.x, ly = next.y - wp.y;
+    const double l2 = lx * lx + ly * ly;
+    if (l2 < 1) return false;
+    const double t = ((feet.x - wp.x) * lx + (feet.y - wp.y) * ly) / l2;
+    if (t <= 0) return false;
+    const double c = std::min(t, 1.0);
+    return std::hypot(feet.x - (wp.x + lx * c), feet.y - (wp.y + ly * c)) < 75;
+}
 
 void NavGrid::forget_near(const P3& p, double radius) {
     const int r = static_cast<int>(std::ceil(radius / s_.cell));
@@ -147,19 +159,20 @@ const std::vector<double>& NavGrid::column(WorldOracle& o, int ix, int iy, doubl
     const double top = ref_z + s_.band_up, bottom = ref_z - s_.band_down;
     auto [it, fresh] = cols_.try_emplace(column_key(ix, iy));
     Column& c = it->second;
+    auto add = [&](double t, double b) {
+        for (const Floor& f : o.floors(centre(ix), centre(iy), t, b)) {
+            if (std::none_of(c.floors.begin(), c.floors.end(), [&](double g) { return std::fabs(g - f.z) < 5; })) {
+                c.floors.push_back(f.z);
+                c.fits.push_back(f);
+            }
+        }
+    };
     if (fresh) {
         c.top = top;
         c.bottom = bottom;
-        c.floors = o.floors(centre(ix), centre(iy), top, bottom);
+        add(top, bottom);
     } else if (top > c.top + 1 || bottom < c.bottom - 1) {
         // Needed at another height: sample the part not covered yet and merge.
-        auto add = [&](double t, double b) {
-            for (double f : o.floors(centre(ix), centre(iy), t, b)) {
-                if (std::none_of(c.floors.begin(), c.floors.end(), [&](double g) { return std::fabs(g - f) < 5; })) {
-                    c.floors.push_back(f);
-                }
-            }
-        };
         if (top > c.top + 1) add(top, std::max(c.top, bottom));
         if (bottom < c.bottom - 1) add(std::min(c.bottom, top), bottom);
         c.top = std::max(c.top, top);
@@ -171,6 +184,20 @@ const std::vector<double>& NavGrid::column(WorldOracle& o, int ix, int iy, doubl
 const std::vector<double>* NavGrid::cached_column(int ix, int iy) const {
     auto it = cols_.find(column_key(ix, iy));
     return it == cols_.end() ? nullptr : &it->second.floors;
+}
+
+P3 NavGrid::stand_at(int ix, int iy, double z) const {
+    P3 p{centre(ix), centre(iy), z};
+    auto it = cols_.find(column_key(ix, iy));
+    if (it == cols_.end()) return p;
+    for (const Floor& f : it->second.fits) {
+        if (std::fabs(f.z - z) < 5) {
+            p.x += f.dx;
+            p.y += f.dy;
+            break;
+        }
+    }
+    return p;
 }
 
 int NavGrid::edge(uint64_t a, uint64_t b, uint8_t kind) const {
@@ -306,8 +333,21 @@ bool Planner::walk_ok(WorldOracle& o, const P3& a, const P3& b, uint64_t ka, uin
     if (cached >= 0) return cached == 1;
     const auto& L = grid_->settings().limits;
     const double knee = L.step_height + 10, chest = L.capsule_half_height * 1.5;
-    const bool ok = o.clear({a.x, a.y, a.z + knee}, {b.x, b.y, b.z + knee}) &&
-                    o.clear({a.x, a.y, a.z + chest}, {b.x, b.y, b.z + chest});
+    bool ok = o.clear({a.x, a.y, a.z + knee}, {b.x, b.y, b.z + knee}) &&
+              o.clear({a.x, a.y, a.z + chest}, {b.x, b.y, b.z + chest});
+    if (ok) {
+        // And the body: the floor check's capsule (from a step up to head height, 0.9 x the
+        // radius), moved from where it fits at one end to where it fits at the other. Thin lines
+        // fit through gaps narrower than the character: a crate beside a low wall at the Lumière
+        // festival stalled auto-walk (2026-12-14). Starting where the body fits, a step along a
+        // wall doesn't start inside it.
+        const double half = L.capsule_half_height - L.step_height / 2;
+        const double lift = L.step_height + half + 5;
+        const P3 sa = grid_->stand_at(grid_->cell_of(a.x), grid_->cell_of(a.y), a.z);
+        const P3 sb = grid_->stand_at(grid_->cell_of(b.x), grid_->cell_of(b.y), b.z);
+        ok = o.sweep({sa.x, sa.y, a.z + lift}, {sb.x, sb.y, b.z + lift}, L.capsule_radius * 0.9, half);
+        if (!ok) o.too_narrow(a, b);
+    }
     grid_->set_edge(ka, kb, kind, ok);
     return ok;
 }
@@ -578,7 +618,9 @@ bool Planner::line_walkable(WorldOracle& o, const Waypoint& a, const Waypoint& b
         }
         if (!found) return false;
         z = best;
-        if (grid_->person_at({x, y, z})) return false;  // a straight leg mustn't cut back through someone
+        // A straight leg mustn't cut back through what the search went round: someone standing
+        // there, or where auto-walk got stuck.
+        if (grid_->penalty_at({x, y, z}) > 0) return false;
     }
     if (std::fabs(z - b.pos.z) > step) return false;
     const uint64_t ka = node_key(grid_->cell_of(a.pos.x), grid_->cell_of(a.pos.y), a.pos.z);

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "audio/audio.h"
+#include "core/climb.h"
 #include "core/ledge_guard.h"
 #include "core/level_north.h"
 #include "core/message.h"
@@ -65,6 +66,8 @@ struct Me {
     Vec3 velocity;
     bool falling = false;
     bool custom = false;  // a ladder, climb, rope, grapple or short jump is moving us
+    Obj climb;               // the character's BP_ClimbingComponent
+    uint8_t climb_state = 0; // its CurrentState: 0 not climbing, 1 getting on, 2 on a hold (the stick moves on), 3 moving, 5 getting off
 };
 
 std::optional<bool> call_bool(Obj o, std::string_view fn) {
@@ -105,9 +108,11 @@ std::optional<Me> me() {
     engine::Call vel(m.pawn, "GetVelocity");
     if (vel.invoke()) m.velocity = vel.vec().value_or(Vec3{});
     m.falling = call_bool(m.movement, "IsFalling").value_or(false);
+    m.climb = engine::obj_prop(m.pawn, "BP_ClimbingComponent");
+    m.climb_state = m.climb ? engine::byte_prop(m.climb, "CurrentState").value_or(0) : 0;
     m.custom = engine::bool_prop(m.pawn, "IsUsingShortJump").value_or(false) ||
                engine::bool_prop(m.pawn, "IsClimbing").value_or(false) ||
-               call_bool(m.pawn, "IsInCustomMovement").value_or(false);
+               call_bool(m.pawn, "IsInCustomMovement").value_or(false) || m.climb_state != 0;
     return m;
 }
 
@@ -228,8 +233,8 @@ class Probe final : public core::WorldOracle {
 public:
     Probe(engine::Tracer& t, const core::MoveLimits& l, Clock::time_point deadline) : t_(t), l_(l), deadline_(deadline) {}
 
-    std::vector<double> floors(double x, double y, double top, double bottom) override {
-        std::vector<double> out;
+    std::vector<core::Floor> floors(double x, double y, double top, double bottom) override {
+        std::vector<core::Floor> out;
         double z = top;
         for (int layer = 0; layer < 5 && z > bottom; ++layer) {
             ++queries;
@@ -254,8 +259,10 @@ public:
             ++queries;
             const double r = l_.capsule_radius * 0.9;
             const auto fit = t_.capsule(c, c, r, half);
-            if (fit && !fit->blocking) out.push_back(fz);
-            else if (fit && room_nearby(*fit, c, r, half)) out.push_back(fz);
+            if (fit && !fit->blocking) out.push_back({fz});
+            else if (fit) {
+                if (const auto at = room_nearby(*fit, c, r, half)) out.push_back({fz, at->first, at->second});
+            }
         }
         return out;
     }
@@ -265,7 +272,8 @@ public:
     // centre of the 50 cm cell closer to the wall than the body's radius, and the cell was lost
     // (invisible wall boxes along walkways, Lumière 2026-12-14). A slot too narrow for the body
     // still fails every way. Only blocked cells pay for these traces.
-    bool room_nearby(const engine::Hit& touch, const Vec3& c, double r, double half) {
+    // Returns how far it moved (x, y), or nothing if it fits nowhere.
+    std::optional<std::pair<double, double>> room_nearby(const engine::Hit& touch, const Vec3& c, double r, double half) {
         std::vector<std::pair<double, double>> dirs;
         const double nl = std::hypot(touch.normal.x, touch.normal.y);
         if (nl > 0.5) dirs.push_back({touch.normal.x / nl, touch.normal.y / nl});
@@ -274,9 +282,9 @@ public:
             ++queries;
             const Vec3 at{c.x + dx * 20, c.y + dy * 20, c.z};
             const auto again = t_.capsule(at, at, r, half);
-            if (again && !again->blocking) return true;
+            if (again && !again->blocking) return std::pair{dx * 20, dy * 20};
         }
-        return false;
+        return std::nullopt;
     }
 
     bool clear(const P3& a, const P3& b) override {
@@ -299,6 +307,8 @@ public:
 
     bool out_of_time() override { return Clock::now() >= deadline_; }
 
+    void too_narrow(const P3& a, const P3& b) override;
+
     int queries = 0;
 
 private:
@@ -312,6 +322,10 @@ private:
 struct LinkInfo {
     engine::Ref actor;
     core::Link link;
+    // A climbing wall: its holds in order from the one climbed onto to the one got off at, and
+    // where each is; whether the last one is got off by pushing up.
+    std::vector<std::pair<engine::Ref, P3>> holds;
+    bool exit_up = false;
 };
 
 std::vector<LinkInfo> g_links;
@@ -333,6 +347,42 @@ std::optional<Vec3> out_vec(Obj o, std::string_view fn, std::string_view param, 
     if (character) c.obj_arg("Character", character);
     if (!c.invoke()) return std::nullopt;
     return c.vec(param);
+}
+
+std::optional<Vec3> actor_location(Obj a) {
+    engine::Call c(a, "K2_GetActorLocation");
+    if (!c || !c.invoke()) return std::nullopt;
+    return c.vec();
+}
+
+// This level's climbing-wall handholds (BP_Holds), with their links as indices.
+struct WallHold {
+    engine::Ref actor;
+    core::Hold hold;
+};
+
+std::vector<WallHold> read_holds(const Me& m) {
+    std::vector<WallHold> out;
+    std::vector<Obj> actors;
+    for (Obj a : engine::actors_of_class(m.pawn, "BP_Holds_C")) {
+        const auto pos = actor_location(a);
+        if (!pos) continue;
+        WallHold h;
+        h.actor = engine::ref(a);
+        h.hold.pos = p3(*pos);
+        h.hold.exit = p3(component_location(engine::obj_prop(a, "EnterExitLocation")).value_or(*pos));
+        h.hold.top = engine::bool_prop(a, "IsTopHold").value_or(false);
+        h.hold.bottom = engine::bool_prop(a, "IsBottomHold").value_or(false);
+        out.push_back(std::move(h));
+        actors.push_back(a);
+    }
+    for (size_t i = 0; i < actors.size(); ++i) {
+        for (Obj l : engine::obj_array_prop(actors[i], "LinkedHolds")) {
+            const auto it = std::find(actors.begin(), actors.end(), l);
+            if (it != actors.end()) out[i].hold.links.push_back(static_cast<int>(it - actors.begin()));
+        }
+    }
+    return out;
 }
 
 void collect_links(const Me& m) {
@@ -386,6 +436,27 @@ void collect_links(const Me& m) {
         add_link(out, a, Move::Ladder, *bottom, *top);
         add_link(out, a, Move::Ladder, *top, *bottom);
     }
+    // Climbing walls with a single way through, from the spot at one end where the climber gets
+    // on to the spot at the other where they get off. Walls that fork are the player's: on any
+    // wall, each hold's ways on are said (climb_guide_frame).
+    const auto holds = read_holds(m);
+    std::vector<core::Hold> hs;
+    for (const auto& h : holds) hs.push_back(h.hold);
+    const auto climbs = core::single_path_climbs(hs);
+    for (const auto& c : climbs) {
+        const auto& first = holds[c.holds.front()].hold;
+        const auto& last = holds[c.holds.back()].hold;
+        Obj start = engine::resolve(holds[c.holds.front()].actor);
+        if (!start) continue;
+        add_link(out, start, Move::Climb, {first.exit.x, first.exit.y, first.exit.z}, {last.exit.x, last.exit.y, last.exit.z});
+        for (int i : c.holds) out.back().holds.push_back({holds[i].actor, holds[i].hold.pos});
+        out.back().exit_up = core::exits_up(last);
+    }
+    static size_t logged_holds = SIZE_MAX;
+    if (holds.size() != logged_holds) {
+        logged_holds = holds.size();
+        log::write("nav", std::format("{} climbing-wall handholds loaded; {} walls with a single way through", holds.size(), climbs.size() / 2));
+    }
     g_links = std::move(out);
     // Logged when the set changes, not only its size: one link coming as another goes kept the count.
     std::string sig;
@@ -418,6 +489,9 @@ uint64_t g_plan_started = 0;
 Vec3 g_plan_feet;     // where the feet were when the search began
 int g_stale_restarts = 0;
 int g_plan_queries = 0;
+// Walking steps the body check ruled out as too narrow, this search: how many, and the first few.
+int g_narrow_count = 0;
+std::string g_narrow_examples;
 
 // A new level: a new map. Links are re-read every 10 s (doors and lifts can move them).
 void keep_map(const Me& m) {
@@ -469,6 +543,10 @@ struct Route {
     bool partial = false;
     bool said_none = false, said_partial = false, said_no_further = false, said_searching = false;
     uint64_t last_plan = 0;
+    // Where a search last found no way further (the player's feet), and where the target was then.
+    // No search again from there until one of them moves: each found the same dead end, and guide
+    // searched every 0.6 s for as long as the player stood there (Spring Meadows, 2026-12-15).
+    P3 dead_end{1e18, 0, 0}, dead_end_target;
     core::DirectionGate gate;
     bool gate_compass = false;  // the gate's last word was a compass point
     core::DistanceCountdown countdown;
@@ -481,6 +559,7 @@ struct Route {
     P3 progress_at{};
     uint64_t last_progress = 0;
     int stuck = 0;
+    P3 stuck_at;  // where the last stall was: the count resets 2 m from it
     // Auto-moves.
     Act act = Act::None;
     size_t act_index = SIZE_MAX;
@@ -489,6 +568,9 @@ struct Route {
     bool saw_air = false, saw_custom = false;
     uint64_t custom_ended = 0;
     int failures = 0;
+    // On a climbing wall: the hold the climber is on, as an index into the link's holds, and since when.
+    int climb_hold = -1;
+    uint64_t climb_since = 0;
     // Press-to-sprint option: whether auto-walk's press started a sprint it hasn't ended yet.
     bool sprint_on = false;
     uint64_t sprint_pressed = 0;
@@ -510,6 +592,7 @@ std::string move_words(size_t i) {
         case Move::Ladder: return strings::use_point(strings::ladder, dir, button(core::Button::Square));
         case Move::Rope: return strings::use_point(strings::rope, dir, button(core::Button::Square));
         case Move::Grapple: return strings::use_point(strings::grapple_point, "", button(core::Button::Square));
+        case Move::Climb: return strings::use_point(strings::climbing_wall, dir, button(core::Button::Square));
         default: return {};
     }
 }
@@ -624,6 +707,8 @@ void start_plan(const Me& m, const Vec3& target) {
     g_plan_feet = m.feet;
     g_plan_started = now_ms();
     g_plan_queries = 0;
+    g_narrow_count = 0;
+    g_narrow_examples.clear();
     g_r.last_plan = g_plan_started;
 }
 
@@ -702,6 +787,10 @@ void adopt_route(const Me& m, const Vec3& target, core::PlanStatus st) {
     for (const auto& w : g_plan.route()) pts += std::format(" {}({:.0f} {:.0f} {:.0f})", core::move_id(w.move), w.pos.x, w.pos.y, w.pos.z);
     log::write("nav", std::format("route {} in {} ms, {} expansions, {} world queries, {} columns mapped:{}", core::status_id(st),
                                   now_ms() - g_plan_started, g_plan.expansions(), g_plan_queries, g_grid.column_count(), pts));
+    if (g_narrow_count > 0) {
+        log::write("nav", std::format("too narrow for the body: {} steps the thin lines allowed:{}{}", g_narrow_count, g_narrow_examples,
+                                      g_narrow_count > 4 ? " ..." : ""));
+    }
     // Once per column: standing still, every replan would log the same lines again.
     static uint64_t last_start_column = 0;
     const uint64_t start_column = (static_cast<uint64_t>(static_cast<uint32_t>(g_grid.cell_of(m.feet.x))) << 32) |
@@ -737,8 +826,11 @@ void adopt_route(const Me& m, const Vec3& target, core::PlanStatus st) {
     g_r.next = 1;
     reset_act();
     // A partial route that ends where the player already is: nowhere further to go.
+    g_r.dead_end = {1e18, 0, 0};
     if (g_r.partial && flat(m.feet, g_r.wps.back().pos) < 150) {
-        log::write("nav", "the route can't get any closer from here");
+        g_r.dead_end = p3(m.feet);
+        g_r.dead_end_target = p3(target);
+        log::write("nav", "the route can't get any closer from here; searching again once you or the target move 2 m");
         if (flat(m.feet, p3(target)) < 1000) log_area(m, target);
         // Say where the target is from here, if it's overhead or underfoot: a ledge the route
         // couldn't find a way onto.
@@ -755,6 +847,10 @@ void adopt_route(const Me& m, const Vec3& target, core::PlanStatus st) {
             speech::speak(mb.build());
         }
     }
+}
+
+void Probe::too_narrow(const P3& a, const P3& b) {
+    if (++g_narrow_count <= 4) g_narrow_examples += std::format(" ({:.0f} {:.0f} {:.0f})->({:.0f} {:.0f})", a.x, a.y, a.z, b.x, b.y);
 }
 
 void plan_frame(const Me& m, const Vec3& target) {
@@ -861,11 +957,7 @@ void advance(const Me& m) {
         bool reached;
         if (t.move == Move::Walk || t.move == Move::Drop) {
             reached = fd < 75 && dz < 150;
-            if (!reached && g_r.next + 1 < w.size() && fd < 200 && dz < 150) {
-                const auto& n = w[g_r.next + 1];
-                const double dot = (m.feet.x - t.pos.x) * (n.pos.x - t.pos.x) + (m.feet.y - t.pos.y) * (n.pos.y - t.pos.y);
-                reached = dot > 0;
-            }
+            if (!reached && g_r.next + 1 < w.size() && dz < 150) reached = core::on_next_leg(p3(m.feet), t.pos, w[g_r.next + 1].pos);
             if (t.move == Move::Drop) reached = reached && !m.falling;
         } else {
             reached = fd < 120 && dz < 120 && !m.falling && !m.custom;
@@ -877,7 +969,6 @@ void advance(const Me& m) {
         if (g_r.act_index == g_r.next) reset_act();
         ++g_r.next;
         g_r.failures = 0;
-        g_r.stuck = 0;
     }
 }
 
@@ -939,6 +1030,68 @@ void set_sprint(const Me& m, bool want, uint64_t now) {
         g_r.sprint_on = false;
         log::write("nav", sprinting ? "sprint: pressed to end" : "sprint: had already ended");
     }
+}
+
+// Turns the camera to a yaw (degrees), pitch kept. False if the game refused.
+bool face_yaw(const Me& m, double yaw) {
+    const double pitch = engine::number_field(engine::struct_prop(m.controller, "ControlRotation"), "Pitch").value_or(0);
+    engine::Call c(m.controller, "SetControlRotation");
+    if (!c || !c.rot_arg("NewRotation", pitch, yaw, 0).invoke()) {
+        log::error("nav: SetControlRotation failed");
+        return false;
+    }
+    camera_turned_by_mod();
+    return true;
+}
+
+double camera_yaw(const Me& m) {
+    return engine::number_field(engine::struct_prop(m.controller, "ControlRotation"), "Yaw").value_or(m.yaw);
+}
+
+// The yaw a hold faces: into the wall (the climber faces the hold's rotation, and is turned to it
+// on getting off: BP_Holds GetClimbingElementRotation, CheckCanExitToTop).
+std::optional<double> hold_yaw(Obj hold) {
+    engine::Call c(hold, "K2_GetActorRotation");
+    if (!c || !c.invoke()) return std::nullopt;
+    return engine::number_field(c.struct_out("ReturnValue"), "Yaw");
+}
+
+// Auto-walk on a climbing wall. On a hold (state 2), the stick points at the next hold along the
+// wall, on screen: the game moves to the linked hold that best matches it (BP_Holds
+// CheckMoveToNextClimbingElement, stick past 0.8). At the last hold, up or down gets off. While
+// the game moves the climber (getting on, between holds, getting off) the stick stays as it is.
+void climb_walk_frame(const Me& m, const LinkInfo& li) {
+    const uint64_t now = now_ms();
+    if (m.climb_state != 2) return;
+    Obj cur = engine::interface_prop(m.climb, "CurrentClimbingElement");
+    int k = -1;
+    for (size_t i = 0; i < li.holds.size(); ++i) {
+        if (engine::resolve(li.holds[i].first) == cur) k = static_cast<int>(i);
+    }
+    if (k < 0) {
+        log::write("nav", std::format("climb: on a hold that isn't this wall's ({})", cur ? engine::name(cur) : "none"));
+        input::set_walk_stick(true, 0, 0);
+        stop(strings::climb_yours);
+        return;
+    }
+    if (k != g_r.climb_hold) {
+        g_r.climb_hold = k;
+        g_r.climb_since = now;
+        log::write("nav", std::format("climb: hold {} of {}", k + 1, li.holds.size()));
+    } else if (now - g_r.climb_since > 4000) {
+        // Holding still on a hold: the stick isn't moving the climber on. Left to the player, with
+        // the ways on said (climb_guide_frame says them once autowalk stops).
+        log::write("nav", std::format("climb: stalled on hold {} of {}", k + 1, li.holds.size()));
+        input::set_walk_stick(true, 0, 0);
+        stop(strings::climb_yours);
+        return;
+    }
+    if (k + 1 == static_cast<int>(li.holds.size())) {
+        input::set_walk_stick(true, 0, li.exit_up ? 1.0f : -1.0f);
+        return;
+    }
+    const auto [x, y] = core::climb_stick(li.holds[k].second, li.holds[k + 1].second, camera_yaw(m));
+    input::set_walk_stick(true, static_cast<float>(x), static_cast<float>(y));
 }
 
 // Auto-walk: one frame of the leg towards waypoint `next`.
@@ -1050,8 +1203,11 @@ void walk_frame(const Me& m) {
     }
     const double reach = to.move == Move::Grapple ? li->link.radius : 90;
     if (g_r.act == Act::None) {
+        // A climbing wall's entry hold knows when the player is in its trigger (InteractorActor,
+        // set on overlap: BP_Holds OnTriggerBeginOverlap).
         const bool in_range = to.move == Move::Grapple ? engine::bool_prop(actor, "IsInRange").value_or(false)
-                                                       : flat(m.feet, li->link.from) < reach;
+                              : to.move == Move::Climb  ? engine::obj_prop(actor, "InteractorActor") == m.pawn || flat(m.feet, li->link.from) < reach
+                                                        : flat(m.feet, li->link.from) < reach;
         if (!in_range) {
             stick_towards(bearing_to(m, li->link.from));
             if (now - g_r.act_at > 8000) fail_move(m, "couldn't get to the traversal point");
@@ -1062,6 +1218,17 @@ void walk_frame(const Me& m) {
             g_r.act = Act::Pressed;
             g_r.act_at = now;
             log::write("nav", std::format("short jump: walking in at {:.0f} cm from its box's middle", flat(m.feet, li->link.from)));
+            return;
+        }
+        if (to.move == Move::Climb) {
+            // Face the wall, so up and across on the stick are up and across on it. Then interact.
+            if (const auto yaw = hold_yaw(actor); yaw && face_yaw(m, *yaw)) log::write("nav", std::format("climb: faced the wall, yaw {:.0f}", *yaw));
+            g_r.climb_hold = -1;
+            input::set_walk_stick(true, 0, 0);
+            input::press_button(core::Button::Square, 150);
+            g_r.act = Act::Pressed;
+            g_r.act_at = now;
+            log::write("nav", std::format("climb: interact pressed at {:.0f} cm from its start", flat(m.feet, li->link.from)));
             return;
         }
         // Face the way the move goes, then interact.
@@ -1077,7 +1244,8 @@ void walk_frame(const Me& m) {
         g_r.act = Act::InMove;
         g_r.custom_ended = 0;
         // On a ladder or rope, the stick climbs: up or down.
-        if (to.move == Move::Ladder || to.move == Move::Rope) input::set_walk_stick(true, 0, to.pos.z > from.pos.z ? 1.0f : -1.0f);
+        if (to.move == Move::Climb) climb_walk_frame(m, *li);
+        else if (to.move == Move::Ladder || to.move == Move::Rope) input::set_walk_stick(true, 0, to.pos.z > from.pos.z ? 1.0f : -1.0f);
         else input::set_walk_stick(true, 0, 0);
         return;
     }
@@ -1176,6 +1344,14 @@ void guide_frame(const Me& m, const Vec3& target) {
     }
 }
 
+// Auto-walk's last step: turn the camera to the target, so pushing forward goes to it (a route that
+// bends round things ends with the camera wherever it pointed at the start). Pitch is kept.
+void face(const Me& m, const P3& target) {
+    if (flat(m.feet, target) < 20) return;  // standing on it: no direction to face
+    const double yaw = std::atan2(target.y - m.feet.y, target.x - m.feet.x) * 180.0 / std::numbers::pi;
+    if (face_yaw(m, yaw)) log::write("nav", std::format("faced the target: yaw {:.0f}", yaw));
+}
+
 void route_frame(const Me& m) {
     const auto target = target_pos(m);
     if (!target) {
@@ -1200,6 +1376,7 @@ void route_frame(const Me& m) {
     if (near && !m.falling && !m.custom) {
         const std::string name = g_r.name;
         log::write("nav", std::format("arrived at {}", name));
+        if (g_r.walking) face(m, p3(*target));
         stop(strings::arrived(name));
         cue(audio::Cue::Arrived);
         return;
@@ -1226,7 +1403,9 @@ void route_frame(const Me& m) {
         // its end or leaves it.
         bool replan = !g_r.partial && now - g_r.last_plan > 4000;
         if (g_r.next >= g_r.wps.size()) {
-            replan = replan || g_r.partial || g_r.straight;
+            const bool still = flat(m.feet, g_r.dead_end) < 200 && std::fabs(m.feet.z - g_r.dead_end.z) < 150 &&
+                               flat(g_r.dead_end_target, p3(*target)) < 200;
+            replan = replan || ((g_r.partial || g_r.straight) && !still);
         } else if (g_r.next > 0) {
             // Distance from the current leg.
             const auto& a = g_r.wps[g_r.next - 1].pos;
@@ -1247,18 +1426,25 @@ void route_frame(const Me& m) {
             g_r.progress_at = p3(m.feet);
             g_r.last_progress = now;
         }
+        // Reaching waypoints doesn't reset the count: a detour's first ones can be within reach of
+        // the stall spot, and the count stayed at 1 for 40 s (Lumière, 2026-12-14).
+        if (g_r.stuck > 0 && flat(m.feet, g_r.stuck_at) > 200) g_r.stuck = 0;
         if (now - g_r.last_progress > 4000) {
+            g_r.stuck_at = p3(m.feet);
             log::write("nav", std::format("auto-walk made no progress; {:.0f} cm left (stuck {})", remaining, g_r.stuck + 1));
             if (++g_r.stuck >= 3) {
                 stop(strings::walk_stuck);
                 return;
             }
-            // Look again around here, and keep away from where it stuck.
+            // Look again around here, and keep away from where it stuck: 1.5 m round the point 75 cm
+            // ahead, the whole gap and the player's own spot. With 75 cm the next route went one
+            // cell past the mark's edge, through the same gap (a crate at the Lumière festival,
+            // 2026-12-14: three stalls before a route went the other way round).
             g_grid.forget_near(p3(m.feet), 300);
             if (g_r.next < g_r.wps.size()) {
                 const auto& t = g_r.wps[g_r.next].pos;
                 const double d = std::max(1.0, flat(m.feet, t));
-                g_grid.penalize({m.feet.x + (t.x - m.feet.x) / d * 75, m.feet.y + (t.y - m.feet.y) / d * 75, m.feet.z}, 75);
+                g_grid.penalize({m.feet.x + (t.x - m.feet.x) / d * 75, m.feet.y + (t.y - m.feet.y) / d * 75, m.feet.z}, 150);
             }
             g_r.last_progress = now;
             start_plan(m, *target);
@@ -1360,12 +1546,13 @@ void play_glossary_cue_inner(size_t index) {
         case 3: audio::play(audio::Cue::Action); break;
         case 4: audio::play(audio::Cue::Beacon); break;
         case 5: audio::play(audio::Cue::Arrived); break;
-        case 6: audio::play(audio::Cue::ParryOnly); break;
-        case 7: audio::play(audio::Cue::DodgeOnly); break;
-        case 8: audio::play(audio::Cue::Gradient); break;
-        case 9: audio::play(audio::Cue::JumpCounter); break;
-        case 10: audio::play(audio::Cue::QteWindow); break;
-        case 11: audio::play(audio::Cue::AimTone); break;
+        case 6: audio::play(audio::Cue::ClimbHold); break;
+        case 7: audio::play(audio::Cue::ParryOnly); break;
+        case 8: audio::play(audio::Cue::DodgeOnly); break;
+        case 9: audio::play(audio::Cue::Gradient); break;
+        case 10: audio::play(audio::Cue::JumpCounter); break;
+        case 11: audio::play(audio::Cue::QteWindow); break;
+        case 12: audio::play(audio::Cue::AimTone); break;
         default: audio::play(audio::Cue::AimOn); break;
     }
 }
@@ -1474,6 +1661,124 @@ void probe_frame(const Me& m) {
 // Says the new facing when the game turns the camera by itself (see core::CameraTurnWatch). Not in
 // battle, and not across a level change (a new level starts from wherever its spawn faces).
 core::CameraTurnWatch g_cam_watch;
+
+// Diagnostic (the player, 2026-12-14: after autowalk arrived, Square did nothing until they turned
+// to face the NPC). The game's scripts pick the nearest available object and check no facing
+// (BP_InteractionSystem.ComputeBestInteraction, CanPlayerProcessInteraction). Each Square press
+// outside battle logs what the game would interact with, whether it accepts interaction now, and
+// which way the character and the camera face, relative to that object.
+// ---- On a climbing wall ----
+
+// Each time the climber settles on a new hold, its ways on: the linked holds the stick can move to
+// (BP_Holds LinkedHolds; the game moves only to those), named by where they are on screen, and
+// getting off if this hold allows it. A sighted player sees the holds; this names the same ones.
+// Not while autowalk climbs the wall itself. Words, sounds or both: [navigation] climb_guide.
+struct ClimbGuideState {
+    engine::Ref hold;
+    struct Sound {
+        uint64_t at;
+        audio::Cue cue;
+        float pan, pitch;
+    };
+    std::vector<Sound> sounds;
+} g_cg;
+
+void climb_guide_frame(const Me& m) {
+    const uint64_t now = now_ms();
+    // The sounds go one after another, a quarter second apart.
+    std::erase_if(g_cg.sounds, [&](const ClimbGuideState::Sound& sd) {
+        if (sd.at > now) return false;
+        cue(sd.cue, sd.pan, sd.pitch);
+        return true;
+    });
+    if (m.climb_state == 0) {
+        g_cg.hold = {};
+        return;
+    }
+    if (m.climb_state != 2) return;
+    // Autowalk climbing the wall itself: nothing said; if it stops, the hold it stopped on is.
+    if (g_r.active && g_r.walking && g_cfg.nav.auto_moves) {
+        g_cg.hold = {};
+        return;
+    }
+    Obj cur = engine::interface_prop(m.climb, "CurrentClimbingElement");
+    if (!cur || engine::ref(cur) == g_cg.hold) return;
+    g_cg.hold = engine::ref(cur);
+    g_cg.sounds.clear();
+    const auto at = actor_location(cur);
+    if (!at) return;
+    const double yaw = camera_yaw(m);
+    const bool top = engine::bool_prop(cur, "IsTopHold").value_or(false);
+    const bool bottom = engine::bool_prop(cur, "IsBottomHold").value_or(false);
+    std::vector<core::WallDir> dirs;
+    std::vector<std::pair<float, float>> tones;  // pan, pitch
+    for (Obj l : engine::obj_array_prop(cur, "LinkedHolds")) {
+        const auto to = actor_location(l);
+        if (!to) continue;
+        const auto d = core::wall_dir(p3(*at), p3(*to), yaw);
+        if (std::find(dirs.begin(), dirs.end(), d) != dirs.end()) continue;
+        dirs.push_back(d);
+    }
+    std::sort(dirs.begin(), dirs.end());  // clockwise from up
+    std::string words;
+    for (auto d : dirs) {
+        if (!words.empty()) words += ", ";
+        words += strings::wall_dirs[static_cast<size_t>(d)];
+        // Across and up, as a unit step in that direction.
+        const double rad = static_cast<int>(d) * 45.0 * std::numbers::pi / 180.0;
+        tones.push_back({static_cast<float>(std::sin(rad)), 1.0f + 0.4f * static_cast<float>(std::cos(rad))});
+    }
+    const std::string said = strings::climb_ways(words, top, bottom);
+    log::write("nav", std::format("climbing: on {}{}{}, ways on: {}", engine::name(cur), top ? " (top)" : "", bottom ? " (bottom)" : "", said));
+    const auto mode = g_cfg.nav.climb_guide;
+    if (mode == core::ClimbGuide::Both || mode == core::ClimbGuide::Speech) speech::speak(said);
+    if (mode == core::ClimbGuide::Both || mode == core::ClimbGuide::Sounds) {
+        uint64_t t = now;
+        for (const auto& [pan, pitch] : tones) {
+            g_cg.sounds.push_back({t, audio::Cue::ClimbHold, pan, pitch});
+            t += 250;
+        }
+        // Getting off: the traversal sound, higher at the top, lower at the bottom.
+        if (top) g_cg.sounds.push_back({t, audio::Cue::Action, 0, 1.4f});
+        else if (bottom) g_cg.sounds.push_back({t, audio::Cue::Action, 0, 0.7f});
+    }
+}
+
+void interact_watch_frame(const Me& m) {
+    static uint32_t seen = input::square_presses();
+    const uint32_t presses = input::square_presses();
+    if (presses == seen) return;
+    seen = presses;
+    if (battle::active()) return;
+    Obj sys = engine::obj_prop(m.controller, "BP_InteractionSystem");
+    if (!sys) {
+        log::write("interact", "Square pressed: no interaction system on the controller");
+        return;
+    }
+    Obj active = engine::interface_prop(sys, "ActiveInteraction");
+    const auto can = call_bool(sys, "CanPlayerProcessInteraction");
+    const auto busy = engine::bool_prop(sys, "IsInteracting");
+    double body = 0;
+    {
+        engine::Call c(m.pawn, "K2_GetActorRotation");
+        if (c && c.invoke()) body = engine::number_field(c.struct_out("ReturnValue"), "Yaw").value_or(0);
+    }
+    const double camera = engine::number_field(engine::struct_prop(m.controller, "ControlRotation"), "Yaw").value_or(0);
+    std::string where = "none";
+    if (active) {
+        engine::Call loc(active, "K2_GetActorLocation");
+        if (loc.invoke()) {
+            if (const auto at = loc.vec()) {
+                const double dx = at->x - m.feet.x, dy = at->y - m.feet.y;
+                where = std::format("{} at {:.0f} cm, {:.0f} deg off the character's facing, {:.0f} off the camera's",
+                                    engine::name(active), std::hypot(dx, dy), core::relative_bearing(dx, dy, body),
+                                    core::relative_bearing(dx, dy, camera));
+            }
+        }
+    }
+    log::write("interact", std::format("Square pressed: active {}; can interact {}, interacting {}; character yaw {:.0f}, camera yaw {:.0f}",
+                                       where, can ? (*can ? "yes" : "no") : "?", busy ? (*busy ? "yes" : "no") : "?", body, camera));
+}
 
 void camera_watch_frame(const Me& m) {
     // By address and name: a new level can be loaded at a freed one's address.
@@ -1590,6 +1895,8 @@ void frame() {
     }
     if (slow_tick) guard_frame(*m);
     if (slow_tick) camera_watch_frame(*m);
+    if (slow_tick) interact_watch_frame(*m);
+    if (slow_tick) climb_guide_frame(*m);
 }
 
 void camera_turned_by_mod() { g_cam_watch.reset(); }

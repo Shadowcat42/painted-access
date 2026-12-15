@@ -50,8 +50,8 @@ The player's own layout, made the defaults on 2026-12-12. D-pad down is still fr
 | help (every binding), outside battle; in battle it's the settings menu's last entry | D-pad left | F1 |
 | repeat last line (anywhere) | D-pad down | F3 |
 | reset speech | L3 | F9 |
-| next / previous fighter, in battle (review lists) | right stick right / left | `]` / `[` |
-| next / previous detail of that fighter | right stick down / up | Page Down / Page Up |
+| next / previous fighter, in battle (review lists); next / previous section on the victory screen and the character page | right stick right / left | `]` / `[` |
+| next / previous detail of that fighter, or line of that section | right stick down / up | Page Down / Page Up |
 
 Buttons pressed while Select is held never reach the game, even if Select is let go first.
 

@@ -47,6 +47,10 @@ enum class ButtonNames : uint8_t { PlayStation, Xbox };
 //   Compass: the level's compass points, as the game's compass shows them ("northwest").
 enum class DirectionWords : uint8_t { Camera, Compass };
 
+// [navigation] climb_guide: on a climbing wall, the ways on from each handhold, as words, sounds
+// (one per way: panned across, pitched by height), both, or neither.
+enum class ClimbGuide : uint8_t { Both, Speech, Sounds, Off };
+
 // [navigation]. Everything not yet tested in game starts off (see docs/navigation.md).
 // Player preferences only; how the map and routes work isn't a setting.
 struct NavConfig {
@@ -55,6 +59,7 @@ struct NavConfig {
     bool beacon = true;       // guide mode: a tick towards the next turn
     int cue_volume = 80;      // percent; 0 = no sound cues (navigation and battle)
     DirectionWords directions = DirectionWords::Camera;
+    ClimbGuide climb_guide = ClimbGuide::Both;
 };
 
 // [combat] damage: how the damage numbers the game pops up are spoken.
@@ -103,6 +108,7 @@ bool bindable_key(int vk);
 // Names as written in the ini.
 std::string_view command_id(Command c);
 std::string_view button_id(Button b);
+std::string_view climb_guide_id(ClimbGuide g);  // its ini value
 std::optional<Button> parse_button(std::string_view name);  // PlayStation or Xbox names
 std::optional<int> parse_key(std::string_view name);        // 0 for "none"
 std::string key_ini_name(int vk);

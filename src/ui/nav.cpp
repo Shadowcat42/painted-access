@@ -69,7 +69,18 @@ struct TargetPoint {
     int end = 0;  // 0 not a two-ended object, 1 top, 2 bottom
 };
 
+// A climbing wall's handhold where it's got on or off (IsTopHold or IsBottomHold).
+bool entry_hold(Obj a) {
+    return engine::bool_prop(a, "IsTopHold").value_or(false) || engine::bool_prop(a, "IsBottomHold").value_or(false);
+}
+
 std::optional<TargetPoint> find_target_point(Obj a, const Vec3& from) {
+    // A climbing wall's entry hold: where the climber stands to get on (its EnterExitLocation).
+    if (engine::is_a(a, "BP_Holds_C")) {
+        const auto at = component_location(engine::obj_prop(a, "EnterExitLocation"));
+        if (!at) return std::nullopt;
+        return TargetPoint{*at, engine::bool_prop(a, "IsTopHold").value_or(false) ? 1 : 2};
+    }
     Obj top = engine::obj_prop(a, "TopInteractionPromptLocation");
     Obj bottom = engine::obj_prop(a, "BottomInteractionPromptLocation");
     if (top && bottom) {
@@ -182,6 +193,7 @@ int category_of(Obj o) {
     else if (engine::is_a(o, "BP_jRPG_NPC_Base_C") || engine::is_a(o, "BP_Pawn_AICompanion_C") ||
              engine::is_a(o, "BP_Character_Camp_Maelle_C")) cat = kPeople;  // AI companions walk with or lead the player
     else if (engine::is_a(o, "BP_jRPG_MapTeleportPoint_C")) cat = kExits;
+    else if (engine::is_a(o, "BP_Holds_C")) cat = kObjects;  // climbing walls: only their entry holds are listed (scan)
     else if (engine::is_a(o, "BP_jRPG_InteractionObject_Base_C") || engine::is_a(o, "BP_InteractionObjectBase_C")) cat = kObjects;
     if (cat < 0 && engine::is_a(o, "Actor")) {
         // Ways up and down: short jumps (interact to hop a ledge), ladders, climbs, ropes.
@@ -230,6 +242,10 @@ std::string label_for(Obj a, int cat) {
             break;
         }
         case kObjects: {
+            if (engine::is_a(a, "BP_Holds_C")) {
+                mb.add(strings::climbing_wall);
+                break;
+            }
             mb.add(actor_name(a));
             const std::string prompt = engine::text_prop(a, "PromptText").value_or("");
             mb.add(prompt);
@@ -348,6 +364,7 @@ void scan(const Player& p) {
         const double d = flat_distance(p.pos, tp->pos);
         if (d > kScanRange) continue;
         if (cat == kObjects && looted_chest(a)) continue;
+        if (cat == kObjects && engine::is_a(a, "BP_Holds_C") && !entry_hold(a)) continue;
         // Hidden actors are kept: the intro's Maelle is flagged hidden yet is the one to walk to.
         // Logged once each, to learn which hidden ones are clutter.
         static std::set<std::string> logged_hidden;

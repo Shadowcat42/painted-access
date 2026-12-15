@@ -199,9 +199,34 @@ lands at the window's start under the QTE slow motion]**
   from the camera's centre, pitched by its vertical angle, pulsing faster as it gets closer. It
   aims at the enemy's DamagePosition (where damage numbers appear), not at weak points.
 
-**Tabled (user, 2026-12-09): aiming at parts.** A sighted player can't see weak points, but can see
-each Nevron's anatomy ("maybe the wings?") and things like the Lampmaster's lamps
-(BP_FreeAimLampmaster_External; other enemies have separate free-aim targets too, e.g. the
-Benisseur's bubble and Scavenger's floating head). Later, the picker should step through an
-enemy's visible parts, named by what they look like, without giving away damage multipliers.
-Needs per-enemy handling: each enemy's BP_FreeAimTargetPart list and external target actors.
+**Aiming at parts (user, 2026-12-14).** Every aimable point on an enemy is listed, never marked as
+weak: the damage numbers and the game's hit sounds tell the player what pays off.
+- From the scripts: each part (BP_FreeAimTargetPart) has BodyPartType (0 Body, 1 Head, 2 Legs,
+  3 Custom), DamageMultiplier and child shapes (ValidChildren). Body/Head/Legs hits deal base ×
+  multiplier; Custom hits leave the regular path to the enemy's own script. The hit sound depends
+  on the type (Head: SFX_Hits_FreeAim_HeadShot; Custom: SFX_Hits_FreeAim_WeakPointExplo; else
+  normal), and the crosshair plays a matching shoot animation. Separate targets (lamps, masks,
+  bubbles) are actors in the enemy's ExternalFreeAimTargetActors.
+- Mod: while aiming, the review lists hold only the living enemies (left/right), and each enemy's
+  list is its headline (the centre), then a line per part and separate target, named by what it is: words in the component's name or the bone it rides on
+  ("helmet", "left upper arm", "lamp"; core::part_name, strings::part_words). "WeakPoint" and
+  "WeakSpot" in a name are dropped, never spoken. With no known word: kind ("body", "head", "legs",
+  "part") and where it sits as the camera sees it ("upper left"). Numbered when two are alike,
+  "gone" when nothing is left to hit. Up/down picks
+  the point the tone follows; a higher tick plays while the crosshair is on it (within the
+  angular size of its shapes). Each enemy's parts are logged once per aim: name, kind, multiplier,
+  bone, radius.
+- Survey of all enemy battle Blueprints: tools/assetdump/freeaim_survey.py over assets/enemies.
+  The exports (168 MB, git-ignored) and the table (freeaim_survey.md) are in assets/enemies.
+  Results (2026-12-14): 91 of 447 enemy Blueprints have parts or separate targets.
+  - Bones: head 35, none (on the root) 32, pelvis 10, spine 14, feet 6, hands 4, arms 5, legs 4, and
+    enemy-specific bones (Lampmaster lamps, Demineur's ball, Licornapied's eyes and gloves).
+  - Component names often say what the part is: helmet, glove, lamp, mirror, mask, balloon, mine,
+    dark hole, sword, stick, rock, tail, chest, hand, arm, thigh, calf, foot.
+  - Shapes: 46 box, 46 capsule, 39 sphere. 12 parts carry their own mesh or effect (Niagara), so they
+    show on screen: e.g. the Lancelier's head, Volester's spine, Eveque's chest, Creation's dark hole.
+  - Separate targets (registered): Benisseur's bubble, Sirene's summon, Cruler's weak spot,
+    Lampmaster's lamps, Braseleur's box, Clone Claire's weak spot, Paintress's orb, Scavenger's
+    floating head, Creation's black hole, Gestral balloon, thrown masks, the Visages' masks.
+  - Not trusted from the export: BodyPartType and DamageMultiplier (the template shows
+    "DamageMultiplier[11]", a misread). The mod logs both at run time.

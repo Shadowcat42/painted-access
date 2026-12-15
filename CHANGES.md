@@ -4,6 +4,30 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- Climbing walls. Guide and autowalk now know the game's handhold walls (the way up to the
+  Indigo Tree in Spring Meadows is one). Autowalk climbs walls with a single way up: it faces the
+  wall, presses Square and climbs from hold to hold. Guide tells you when one is coming up.
+- On any climbing wall, each handhold you reach tells you where you can go: "up, up left", and
+  "push up to get off" at the top. As sounds too: a knock for each way, panned left or right and
+  higher for up. The setting "Climbing wall guidance" picks speech, sounds, both or off.
+- The scanner lists climbing walls where you get on and off.
+- Guide no longer keeps searching while you stand where the route can't go any further. It
+  searches again once you or the target move 2 m.
+- Routes no longer squeeze through gaps narrower than you: each step of a route is checked
+  with your full width, not a thin line, so autowalk goes round instead of getting wedged.
+- When autowalk gets stuck, its next try really goes another way. It marked the spot, but
+  straightening the route took it back through (a narrow gap by a crate at the Lumière festival).
+- After a stall, autowalk now walks the detour instead of skipping its first turns because they
+  were close, and it gives up after three stalls in one place instead of trying forever.
+- Autowalk turns the camera to face what you walked to when you arrive, so pushing forward
+  goes to it. Guide mode leaves the camera to you.
+- The log notes each Square press outside battle: what the game would interact with, and which
+  way the character and camera face (for the "arrived but Square does nothing" case).
+- Free aim at parts: while aiming, Select + right stick left/right moves between enemies only, and
+  up/down through each enemy's name and a line for each spot you can shoot: "helmet", "left upper arm", "lamp", or where it sits when
+  the game gives it no clear name. Up and down pick one; the aiming tone then leads to it, and a
+  higher tick plays while the crosshair is on it. Nothing says which spots are weak: the damage
+  numbers and the game's hit sounds tell you.
 - Grapple points are where you use them, everywhere: the scanner, "where is it" and guide all point
   to the spot where Square works, not to the anchor it pulls you to.
 - People are no longer remembered as walls. The map looks through characters, and each route goes
@@ -14,12 +38,25 @@ Player-facing changes, newest first.
 - Subtitles are read: lines spoken with no conversation box (in battle, in cutscenes), as the
   game shows them. A line the conversation box just said isn't repeated. The game's own
   subtitles setting must be on, as a sighted player would need it.
+- In-world dialogue is read: the party's lines while exploring, shown with a portrait and no
+  conversation box ("Maelle, ..."). The "Read subtitles" switch covers these too.
 - Settings, Speech: "Read conversations" and "Read subtitles" switch each off (both on by
   default; `[speech] dialogue` and `subtitles` in the ini).
 - Repeat last line: hold Select, D-pad down, or F3, anywhere.
 - The sound glossary is now a category in the settings menu: each sound by name, and Cross or
   Enter plays it. Its chord (right stick down) and F7 are gone; old `sound_glossary` lines in the
   ini are reported as unknown and can be deleted.
+- Character page (game menu): opening it, or switching character, says name, level, experience
+  and health. Combat stats and attributes are reviewed with the battle review commands: next
+  section (headline, Combat Stats, Attributes) and next line. Weapon, pictos and skill slots say
+  their section when focus enters it, "empty" for an empty slot, "Level 1", and a skill's "3 AP".
+- Skill tree: each skill says its name and state: "learned", its cost ("3 points"), "locked" or
+  "can't afford"; then its AP cost and description. A secret skill says only "locked" and what
+  unlocks it, as the screen shows. (Built from the game's scripts; not yet tried in game.)
+- Attribute points: each attribute says its value and grade; left and right say the new value,
+  the combat stats it changes and the points left. (Not yet tried in game.)
+- Expedition journal: an entry not found yet says "locked" instead of its title, which the game
+  shows only as a faint ghost (a spoiler otherwise).
 - Chroma pick-ups say "125 Chroma obtained" rather than "Chroma x125 obtained".
 - Confirmation dialogs and each new conversation line cut off whatever was being said, so
   skipping through a conversation keeps up.

@@ -44,6 +44,11 @@ World sampling: a line trace down per column finds the floor (pawns and floors s
 `WalkableFloorZ` skipped), then a capsule fit (0.9 × radius) checks the player stands there; if it
 doesn't fit at the cell's centre it is tried 20 cm away from what it touched (or each way along the
 axes), so a cell against a wall keeps its floor while a slot narrower than the body still fails.
+The map keeps where the body fitted for each floor. A walking step needs the thin lines at knee and
+chest height clear and then the same standing capsule moved from where it fits at one end to where
+it fits at the other: lines alone let routes through gaps narrower than the character (a crate
+beside a low wall, Lumière festival, 2026-12-14). Steps the lines allowed and the body didn't are
+logged after each route: `[nav] too narrow for the body: N steps ...` with the first few.
 Every trace looks through characters (`ActorsToIgnore`, the level's `Character` actors gathered at
 most once a second): the map is remembered until the level changes, and a person standing somewhere
 once had been stored as a wall there. NPCs do block the player (their capsule's custom collision
@@ -63,8 +68,9 @@ Traversal actors become links:
 | `BP_GrapplePoint_C` | `InteractionRange` sphere → `LandingSpot` | Square |
 | `BP_GPE_Rope_C` | top ↔ bottom prompt locations | Square, then stick up or down while climbing |
 | ladder interface `BPI_CustomMoveZone_Ladder_C` | bottom ↔ top enter location | Square, then stick up or down |
+| climbing wall, `BP_Holds_C` chain with a single way through | one entry hold's `EnterExitLocation` ↔ the other's | camera turned to face the wall, Square, then the stick towards each next hold; up at a top hold or down at a bottom hold to get off |
 
-Climbing zones are only counted in the log for now, not linked.
+See "Climbing walls" below for how walls work and which are linked.
 
 ### Guide
 
@@ -92,7 +98,12 @@ presses Cross at the edge for jumps (or 35 cm past the take-off, or as soon as i
 up to three Cross presses for a climb, Square at traversal points. With `auto_moves = false` it
 stops at the take-off and says the move. Replans every 4 s, when 2.5 m off the route, or at the
 end of a partial route. If it hasn't moved 75 cm in 4 s it marks the spot as costly and replans;
-the third time it stops and says so. Moving the stick cancels it, as before.
+the third time it stops and says so. Smoothing keeps straight legs out of marked spots and people (it used
+to pull routes back through a stuck spot: three identical tries at a gap by a crate, Lumière
+festival, 2026-12-14). Moving the stick cancels it, as before. On arrival it turns
+the camera (`SetControlRotation`, pitch kept) to face the target, so pushing forward goes to it
+(`[nav] faced the target: yaw N`); a route that bends left the camera wherever it pointed at the
+start. Guide doesn't: the player is steering then.
 
 ### Ledge guard
 
@@ -131,6 +142,8 @@ Only player preferences are settings; how the map and routes work isn't.
 | `ledge_guard` | `true` | ledge guard on at start (its command toggles it) |
 | `beacon` | `true` | the guide's direction tick |
 | `cue_volume` | `80` | 0–100, 0 = no navigation sounds |
+| `directions` | `camera` | direction words: `camera` or `compass` |
+| `climb_guide` | `both` | on a climbing wall, each hold's ways on: `both`, `speech`, `sounds` or `off` |
 
 Fixed in code (`nav_route.cpp`, `core::NavSettings`), to revisit after testing: the ledge guard's
 2 s hold, the reset-drop warning one octave lower (`kResetPitch`; 0.25 for two), drops under 1 m
@@ -244,6 +257,80 @@ before it's tuned, F6 (hold Share + right stick up) turns it off.
     then up to 12 live zones with distances. Check the text is what the screen shows (parity), that
     `unreadable` doesn't appear, and whether the live zones are the story's next beats or also
     already-used and ambient ones. Then guide to the story point and see what it starts.
+
+## Climbing walls (from the game's Blueprints and level data, 2026-12-15)
+
+Spring Meadows' way up to the Indigo Tree is a climbing wall: two handholds up a rock face, at
+(8737, -6788, 931) and (8842, -6812, 1171). The map didn't know walls, so every route ended on the
+rocks below an invisible wall along the ridge.
+
+**How the game climbs** (`BP_ClimbingComponent`, `BP_Holds`, read with `tools/assetdump`):
+
+- A wall is a set of `BP_Holds` actors, each listing its neighbours (`LinkedHolds`). Holds marked
+  `IsBottomHold` or `IsTopHold` are where you get on and off; each has an `EnterExitLocation`, the
+  spot you stand on, and an `InteractionTrigger_Sphere` that registers it with the interaction
+  system (`InteractorActor` is set while the player is in it). Square starts the climb
+  (`OnInteractionRequested` → `StartClimbing`).
+- The component's `CurrentState`: 0 not climbing, 1 getting on, 2 on a hold, 3 moving between
+  holds, 4 snapping, 5 getting off. In state 2 the stick (past 0.8) picks the linked hold that
+  best matches it, judged on the camera's plane (`CheckMoveToNextClimbingElement`,
+  `EvaluatePossibleHold`). Pushing up at a top hold, or down at a bottom hold (both past 0.7),
+  gets off at its `EnterExitLocation`. You can only move to the current hold's `LinkedHolds`.
+- A hold's rotation faces into the wall; the climber takes it on getting off.
+
+**All 55 walls in the game** (`tools/assetdump/climb_survey.py` over every level piece with
+holds; links in the data all go both ways):
+
+- 40 are one bottom and one top hold with a single chain between, 2–22 m tall.
+- 12 have two bottom holds and no top, 1.4–6 m of height across 4–8 holds: crossings, got on
+  at one end and off at the other (inferred from their shape, not seen in play).
+- 3 fork: Frozen Heart (two starts merging, 12 holds), and two at Gestral Beach (one with two
+  tops; a 45 m grid of 38 holds with three bottoms, the optional climbing challenge).
+- No dead ends.
+
+**What the mod does:**
+
+- Walls with a single way through (a chain, no hold with more than two links, its two ends its
+  only entry holds) become links both ways, from one end's `EnterExitLocation` to the other's.
+  The log says `N climbing-wall handholds loaded; M walls with a single way through`.
+- Autowalk walks into the entry hold's trigger, turns the camera to the hold's yaw (facing the
+  wall), presses Square, then on each hold points the stick at the next one on screen, and at
+  the last pushes up or down to get off. It stops if it ends up on a hold that isn't the wall's
+  or stays on one hold 4 s, and says climbing is yours.
+- On any wall, whenever you settle on a new hold and autowalk isn't climbing: the ways on, by
+  where the linked holds are on screen ("up, up right"), then "push up to get off" at a top hold
+  or "push down to get off" at a bottom one. As sounds: one knock per way, a quarter second apart,
+  panned left or right and higher for up; then the traversal sound, higher for getting off at the
+  top, lower at the bottom. `climb_guide` picks words, sounds, both or neither.
+- The scanner lists each wall's entry holds as "climbing wall", top or bottom end, pointing at
+  where you stand to get on.
+- Walls that fork aren't linked: routes go round them or stop short, and you climb them with the
+  guidance.
+
+**Not yet seen in play** (log lines to check):
+
+- That the holds are loaded when the map reads them (`... handholds loaded`, and a `climb` link
+  in the link list at Spring Meadows).
+- That Square at the bottom starts the climb (`climb: interact pressed`, then `climb: hold 1 of 2`).
+- That the stick on screen moves to the hold autowalk meant: the game turns the stick into a
+  direction through the hold's and the camera's frames, and the mod assumes the camera faces the
+  wall. `climb: stalled on hold` means it didn't.
+- That getting on works from a top hold (links go both ways).
+- Where getting off puts you, against the link's end (the route moves on when you're within
+  1.2 m of it).
+
+## Dead ends (2026-12-15)
+
+At Spring Meadows a partial route ended where the player stood, and guide searched again every
+0.6 s for as long as they stayed: reaching a partial route's end was a reason to search, and each
+search found the same end. Now the spot is remembered (`the route can't get any closer from
+here; searching again once you or the target move 2 m`), and the end of a partial route triggers
+a search only once the player is 2 m (or 1.5 m in height) from it, or the target 2 m from where it
+was.
+
+The same log showed far targets aren't held back by range: the search range already grows with
+the distance (up to 200 m), and an 83 m zone's searches ended in 0.6 s after every reachable spot
+(about 9,500), well inside it. That area was closed off, most likely behind the same climbing wall.
 
 ## Climbing (from the game's data, 2026-12-09)
 
@@ -361,7 +448,7 @@ as "jump over it" rather than "jump the gap".
 ## Known gaps
 
 - Everything above is unverified in play.
-- Climbing zones aren't linked; routes through them will look blocked.
+- Climbing walls that fork (Frozen Heart, Gestral Beach's challenges) aren't linked; routes stop short of them. The on-wall guidance covers climbing them.
 - The map is in memory only and rebuilt each visit to a level.
 - Ledge guard blocks the controller stick only.
 - Placeholder tones until real sounds are sourced.

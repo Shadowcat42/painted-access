@@ -32,7 +32,7 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
     cats_.push_back({std::string(strings::cat_controller), {{Id::ModButton}, {Id::HoldMs}}});
     cats_.push_back({std::string(strings::cat_combat), {{Id::Damage}}});
     cats_.push_back({std::string(strings::cat_navigation),
-                     {{Id::AutoMoves}, {Id::LedgeGuard}, {Id::Beacon}, {Id::CueVolume}, {Id::Directions}}});
+                     {{Id::AutoMoves}, {Id::LedgeGuard}, {Id::Beacon}, {Id::CueVolume}, {Id::Directions}, {Id::ClimbGuide}}});
     Category pad{std::string(strings::cat_pad_commands), {}};
     Category keys{std::string(strings::cat_key_commands), {}};
     for (size_t i = 0; i < kCommandCount; ++i) {
@@ -66,6 +66,7 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::Beacon: return std::string(strings::set_beacon);
         case Id::CueVolume: return std::string(strings::set_cue_volume);
         case Id::Directions: return std::string(strings::set_directions);
+        case Id::ClimbGuide: return std::string(strings::set_climb_guide);
         case Id::PadCommand:
         case Id::KeyCommand: return command_label(it.cmd);
     }
@@ -95,6 +96,7 @@ std::string SettingsMenu::value(const Item& it) const {
             return strings::percent(cfg_.nav.cue_volume);
         case Id::Directions:
             return std::string(cfg_.nav.directions == DirectionWords::Compass ? strings::directions_compass : strings::directions_camera);
+        case Id::ClimbGuide: return std::string(strings::climb_guide_values[static_cast<size_t>(cfg_.nav.climb_guide)]);
         case Id::PadCommand: {
             const auto& b = cfg_.pad[static_cast<size_t>(it.cmd)];
             return b ? std::string(cfg_.button_name(*b)) : std::string(strings::unbound);
@@ -210,6 +212,9 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
         case Id::Beacon: cfg_.nav.beacon = !cfg_.nav.beacon; break;
         case Id::Directions:
             cfg_.nav.directions = cfg_.nav.directions == DirectionWords::Compass ? DirectionWords::Camera : DirectionWords::Compass;
+            break;
+        case Id::ClimbGuide:
+            cfg_.nav.climb_guide = static_cast<ClimbGuide>((static_cast<int>(cfg_.nav.climb_guide) + dir + 4) % 4);
             break;
         case Id::CueVolume: {
             const int v = step(cfg_.nav.cue_volume, 0, 100, 10);

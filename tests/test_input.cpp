@@ -308,6 +308,11 @@ TEST_CASE("navigation settings") {
     CHECK(t.nav.ledge_guard);
     CHECK(d.nav.directions == DirectionWords::Camera);
     CHECK(parse_config("[navigation]\ndirections = Compass\n").nav.directions == DirectionWords::Compass);
+    CHECK(d.nav.climb_guide == ClimbGuide::Both);
+    CHECK(parse_config("[navigation]\nclimb_guide = Sounds\n").nav.climb_guide == ClimbGuide::Sounds);
+    CHECK(parse_config("[navigation]\nclimb_guide = off\n").nav.climb_guide == ClimbGuide::Off);
+    CHECK(parse_config("[navigation]\nclimb_guide = loud\n").nav.climb_guide == ClimbGuide::Both);
+    CHECK(parse_config(default_config_text()).nav.climb_guide == ClimbGuide::Both);
     const Config m = parse_config("[navigation]\ndirections = north\n");
     CHECK(m.nav.directions == DirectionWords::Camera);
     CHECK(m.problems.size() == 1);

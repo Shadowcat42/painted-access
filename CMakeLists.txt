@@ -27,6 +27,7 @@ add_library(e33core STATIC
     src/core/level_north.cpp
     src/core/traversal.cpp
     src/core/navgrid.cpp
+    src/core/climb.cpp
     src/core/ledge_guard.cpp
     src/core/aim.cpp
     src/core/settings_menu.cpp
@@ -40,6 +41,7 @@ add_executable(e33core_tests
     tests/test_announce_gate.cpp
     tests/test_input.cpp
     tests/test_nav.cpp
+    tests/test_climb.cpp
     tests/test_aim.cpp
     tests/test_settings_menu.cpp
 )
@@ -72,6 +74,7 @@ add_library(paintedaccess SHARED
     src/ui/screens.cpp
     src/ui/battle.cpp
     src/ui/results.cpp
+    src/ui/sheet.cpp
     src/ui/combat_cues.cpp
     src/ui/nav.cpp
     src/ui/nav_route.cpp
