@@ -15,7 +15,7 @@ namespace e33::engine {
 
 namespace {
 
-// ---- Memory layout (UE 5.4; checked against the Dumper-7 SDK for build 2025-12-01) ----
+// ---- Memory layout (UE 5.4; checked against the Dumper-7 SDKs for 2025-12-01 and steam-23765773) ----
 namespace L {
 constexpr size_t obj_index = 0x0C;            // UObjectBase::InternalIndex
 constexpr size_t obj_class = 0x10;            // UObjectBase::ClassPrivate

@@ -190,6 +190,9 @@ DWORD WINAPI main_thread(LPVOID) {
     if (!build) {
         log::error("unknown game build; no hooks installed");
         speech::speak(strings::unsupported_build);
+        // A new build is exactly when Dumper-7 is needed, so it still loads (once the game is up).
+        wait_for_game_window();
+        load_dev_tools(dir);
         return 0;
     }
     log::info("recognised {}", build->label);

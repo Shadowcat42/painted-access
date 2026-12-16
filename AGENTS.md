@@ -81,6 +81,9 @@ the game belongs there and gets a doctest.
 
 ## Files and paths
 
+- The game is the Steam install. `tools/game-dir.ps1` finds it (from Steam's library list, or
+  `E33_GAME_DIR` if set); every tool that touches the game asks it. The repo itself still sits in
+  the old repack folder, which holds nothing else.
 - Logs and settings live **next to the DLL** in the game folder, never in AppData.
   `tools/deploy.ps1` also copies the last log into `logs/`, which is gitignored.
 

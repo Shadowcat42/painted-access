@@ -4,7 +4,7 @@
 param([ValidateSet('Release', 'Debug')][string]$Config = 'Release', [switch]$LogOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$gameBin = Join-Path (Split-Path -Parent $root) 'Sandfall\Binaries\Win64'
+$gameBin = Join-Path (& (Join-Path $PSScriptRoot 'game-dir.ps1')) 'Sandfall\Binaries\Win64'
 $logs = Join-Path $root 'logs'
 New-Item -ItemType Directory -Force $logs | Out-Null
 

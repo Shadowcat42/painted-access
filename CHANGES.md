@@ -4,6 +4,7 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- Works with the current Steam release of the game (Steam build 23765773).
 - Lune's stains are counted: two Ice stains say "2 Ice" instead of one "Ice".
 - Guide's beacon no longer stays silent at the start of a route until you move the stick.
 - The scanner lists expedition flags (under Objects and Everything), so guide and autowalk can

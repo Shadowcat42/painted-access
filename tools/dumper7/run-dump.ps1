@@ -2,7 +2,7 @@
 param([string]$DumperDll, [switch]$Cleanup)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$game = Split-Path -Parent $root
+$game = & (Join-Path (Split-Path -Parent $PSScriptRoot) 'game-dir.ps1')
 $bin = Join-Path $game 'Sandfall\Binaries\Win64'
 # Dumper-7 reads Dumper-7.ini from the process's current folder; cover both likely ones.
 $iniTargets = @($bin, $game)

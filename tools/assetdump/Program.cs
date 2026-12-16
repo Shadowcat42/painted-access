@@ -7,7 +7,7 @@
 //   assetdump find <type> <filter...>     exports whose type contains <type>, one JSON line each on
 //                                         stdout (name, type, its properties); writes no files
 //
-// Paths are fixed to this install: the game's Paks folder and the Dumper-7 mappings in sdk/.
+// The game's Paks folder comes from tools/game-dir.ps1 (the Steam install); mappings from sdk/.
 // Oodle (the game's compression) is a DLL next to this tool: oo2core_9_win64.dll.
 using CUE4Parse.Compression;
 using CUE4Parse.FileProvider;
@@ -15,19 +15,32 @@ using CUE4Parse.MappingsProvider;
 using CUE4Parse.UE4.Versions;
 using Newtonsoft.Json;
 
-static string Root() {
+// The repo is the folder above the tool that holds tools/game-dir.ps1; that script names the game folder.
+static string RepoRoot() {
     var d = new DirectoryInfo(AppContext.BaseDirectory);
-    while (d != null && !Directory.Exists(Path.Combine(d.FullName, "Sandfall"))) d = d.Parent;
-    return d?.FullName ?? throw new Exception("game folder not found above the tool");
+    while (d != null && !File.Exists(Path.Combine(d.FullName, "tools", "game-dir.ps1"))) d = d.Parent;
+    return d?.FullName ?? throw new Exception("repo not found above the tool");
+}
+
+static string GameDir(string repo) {
+    var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe",
+        $"-NoProfile -ExecutionPolicy Bypass -File \"{Path.Combine(repo, "tools", "game-dir.ps1")}\"") {
+        RedirectStandardOutput = true, UseShellExecute = false };
+    using var p = System.Diagnostics.Process.Start(psi)!;
+    var dir = p.StandardOutput.ReadToEnd().Trim();
+    p.WaitForExit();
+    if (p.ExitCode != 0 || !Directory.Exists(dir)) throw new Exception("game folder not found (tools/game-dir.ps1)");
+    return dir;
 }
 
 if (args.Length < 2 || (args[0] != "list" && args[0] != "dump" && args[0] != "raw" && args[0] != "find" && args[0] != "findin" && args[0] != "grep")) {
     Console.Error.WriteLine("usage: assetdump list <filter...> | assetdump dump <out dir> <filter...>");
     return 2;
 }
-var root = Root();
+var repo = RepoRoot();
+var game = GameDir(repo);
 var oodle = Path.Combine(AppContext.BaseDirectory, OodleHelper.OODLE_DLL_NAME);
-if (!File.Exists(oodle)) oodle = Path.Combine(root, "mod-src", "tools", "assetdump", OodleHelper.OODLE_DLL_NAME);
+if (!File.Exists(oodle)) oodle = Path.Combine(repo, "tools", "assetdump", OodleHelper.OODLE_DLL_NAME);
 if (!File.Exists(oodle)) {
     Console.Error.WriteLine($"missing {OodleHelper.OODLE_DLL_NAME} (see tools/assetdump/README.md)");
     return 1;
@@ -35,13 +48,13 @@ if (!File.Exists(oodle)) {
 OodleHelper.Initialize(oodle);
 
 // CUE4Parse 1.2.2 reads usmap up to version 3; Dumper-7 writes 4. usmap_v3.py converts it.
-var usmaps = Directory.GetFiles(Path.Combine(root, "mod-src", "sdk"), "*.usmap.cue4parse", SearchOption.AllDirectories);
+var usmaps = Directory.GetFiles(Path.Combine(repo, "sdk"), "*.usmap.cue4parse", SearchOption.AllDirectories);
 if (usmaps.Length == 0) {
     Console.Error.WriteLine("no sdk/<build>/Mappings/*.usmap.cue4parse: run tools/assetdump/usmap_v3.py (see README)");
     return 1;
 }
 var usmap = usmaps.OrderBy(f => f).Last();
-var provider = new DefaultFileProvider(Path.Combine(root, "Sandfall", "Content", "Paks"), SearchOption.TopDirectoryOnly,
+var provider = new DefaultFileProvider(Path.Combine(game, "Sandfall", "Content", "Paks"), SearchOption.TopDirectoryOnly,
                                        new VersionContainer(EGame.GAME_UE5_4), StringComparer.OrdinalIgnoreCase);
 provider.MappingsContainer = new FileUsmapTypeMappingsProvider(usmap);
 provider.ReadScriptData = true;

@@ -25,10 +25,13 @@ struct GameBuild {
     uint32_t gworld;            // UWorld* GWorld
 };
 
-inline constexpr std::array<GameBuild, 1> known_builds{{
+inline constexpr std::array<GameBuild, 2> known_builds{{
     // Exe file dated 2025-12-01. Game version number not yet confirmed (check the title screen).
     // SHA-256 F40868E5AB4AF52520C9AE93A79CAA8398826795E1893AEA16B8162FB0D5922E
     {0xC2CCDB0Bu, 0x09F02000u, "build 2025-12-01", "2025-12-01", 0x093574F0u, 0x011A3640u, 0x013930D0u, 0x094D7598u},
+    // Steam build 23765773 (installed 2026-12-16), UE 5.4.4-68322.
+    // SHA-256 218A2478AAD5B3A1674B5D7097EC1AC4F994ABB95466F9DA1407FCD39D639618
+    {0xB68FE72Cu, 0x09F0D000u, "Steam build 23765773", "steam-23765773", 0x09361B70u, 0x011A38A0u, 0x01393330u, 0x094E1C28u},
 }};
 
 constexpr std::optional<GameBuild> find_build(uint32_t pe_timestamp, uint32_t size_of_image) {
