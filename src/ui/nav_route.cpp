@@ -1948,15 +1948,22 @@ void frame() {
         unblock();
         return;
     }
+    engine::set_stage("nav: level probe");
     if (slow_tick) probe_frame(*m);
     if (g_r.active) {
+        engine::set_stage("nav: route");
         if (slow_tick) route_frame(*m);
         else if (auto t = target_pos(*m)) plan_frame(*m, *t);
     }
+    engine::set_stage("nav: ledge guard");
     if (slow_tick) guard_frame(*m);
+    engine::set_stage("nav: camera watch");
     if (slow_tick) camera_watch_frame(*m);
+    engine::set_stage("nav: interact watch");
     if (slow_tick) interact_watch_frame(*m);
+    engine::set_stage("nav: climb guide");
     if (slow_tick) climb_guide_frame(*m);
+    engine::set_stage("nav frame");
 }
 
 void camera_turned_by_mod() { g_cam_watch.reset(); }
@@ -2036,11 +2043,21 @@ std::optional<double> wall_distance(const Body& b, double world_yaw, double rang
 bool in_sight(const Body& b, const engine::Vec3& to, Obj target, std::string* blocker) {
     Me m;
     m.pawn = b.pawn;
-    engine::Tracer t = tracer(m);
+    engine::Tracer t(b.pawn);
     if (!t) return false;
     const Vec3 eye{b.feet.x, b.feet.y, b.feet.z + b.half_height * 1.8};
     const Vec3 aim{to.x, to.y, to.z + 30};  // a little above an object's base, which sits in the floor
-    const auto hit = t.visible(eye, aim);
+    // Invisible walls block the Visibility channel (a grapple 21 m off was hidden by one 4 m away,
+    // Spring Meadows 2026-12-16) but not the eye: traced again past each, a few at most.
+    std::vector<Obj> ignored = people(m);
+    std::optional<engine::Hit> hit;
+    for (int i = 0; i < 4; ++i) {
+        t.ignore(ignored);
+        hit = t.visible(eye, aim);
+        if (!hit || !hit->blocking || !hit->actor) break;
+        if (!engine::is_a(hit->actor, "SF_GeneratedInvisibleWallBase") && !engine::is_a(hit->actor, "SF_InvisibleWall")) break;
+        ignored.push_back(hit->actor);
+    }
     if (!hit || !hit->blocking) return true;
     if (target && hit->actor == target) return true;
     if (std::hypot(hit->impact.x - aim.x, hit->impact.y - aim.y) < 75 && std::fabs(hit->impact.z - aim.z) < 150) return true;
@@ -2063,15 +2080,21 @@ std::vector<TraversalPoint> traversal_points(const Body& b) {
         keep_map(m);
     }
     std::vector<TraversalPoint> out;
-    auto add = [&](engine::Ref actor, const Vec3& at, bool jump) {
+    auto add = [&](engine::Ref actor, const Vec3& at, bool jump, bool grapple = false) {
         for (const auto& p : out) {
             if (std::hypot(p.at.x - at.x, p.at.y - at.y) < 100 && std::fabs(p.at.z - at.z) < 100) return;
         }
-        out.push_back({actor, at, jump});
+        out.push_back({actor, at, jump, grapple});
     };
     for (const auto& l : g_links) {
         Vec3 at{l.link.from.x, l.link.from.y, l.link.from.z};
         if (l.link.move == Move::Grapple) {
+            // Only from its take-off side: nearer the throw area than the landing spot. Grapples
+            // come in pairs (up and down a cliff), and the one used from the top has its model at
+            // the bottom, 2.4 m under the player's feet there (Spring Meadows 2026-12-16).
+            const double to_from = std::hypot(l.link.from.x - b.feet.x, l.link.from.y - b.feet.y, l.link.from.z - b.feet.z);
+            const double to_land = std::hypot(l.link.to.x - b.feet.x, l.link.to.y - b.feet.y, l.link.to.z - b.feet.z);
+            if (to_land < to_from) continue;
             // The grapple, not its throw area: checked in Lumiere's level data (2026-12-16), the
             // InteractionRange centre is 15-19 m from the grapple and about 4 m below it.
             Obj a = engine::resolve(l.actor);
@@ -2080,7 +2103,7 @@ std::vector<TraversalPoint> traversal_points(const Body& b) {
             if (!hook) continue;
             at = *hook;
         }
-        add(l.actor, at, l.link.move == Move::ShortJump);
+        add(l.actor, at, l.link.move == Move::ShortJump, l.link.move == Move::Grapple);
     }
     // Walls that fork aren't links: their entry holds, where the climber stands to get on.
     Me m;

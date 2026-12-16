@@ -515,6 +515,16 @@ rumbles; Square throws only if the grapple was drawn on screen in the last 0.2 s
 their own idle loop sound (`SFX_CHAR_Common_Rope_Idle`). Something out of sight is logged once as
 `out of sight: <name> N m, blocked by <actor> at A of B cm, C cm below/above the aim, normal z`.
 
+Grapples ping within 30 m across (everything else 20 m): from the throw area's far edge the grapple
+can be about 25 m off. In Spring Meadows (2026-12-16) the grapple up the cliff was 20.9 m across
+and 7.7 m up from the player standing in its throw area, so it was never a candidate, and the one
+ping heard was the other grapple (the one used from the top), whose model sits about 2.4 m under
+the player's feet at the bottom. The sight line looks through invisible walls
+(`SF_GeneratedInvisibleWallBase`, `SF_InvisibleWall`): they block the Visibility channel (the grapple
+21 m off was hidden by one 4 m away) but not the eye; it retraces past up to four.
+A grapple pings only while the player is nearer its throw area than its landing spot (its
+take-off side), so the one used from the top of a cliff stays quiet at the bottom.
+
 Nearest first, each is checked
 for line of sight on the Visibility channel from eye height (`engine::Tracer::visible`) until 6 are
 in sight. Those take turns: one ping every 0.3 s to the one pinged longest ago (`core::PingSchedule`),

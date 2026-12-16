@@ -135,12 +135,14 @@ std::optional<double> wall_distance(const Body& b, double world_yaw, double rang
 bool in_sight(const Body& b, const engine::Vec3& to, Obj target, std::string* blocker = nullptr);
 // The level's traversal points: ladders and ropes at each end, short-jump spots, climbing walls'
 // entry holds, where each is used from; grapple points at the grapple itself (its "Grapple" mesh),
+// and only while the player is nearer its throw area than its landing spot (its take-off side),
 // the one thing a sighted player sees of them; the throw area is an invisible sphere 15-19 m away. `jump` for jump spots (the jump cue);
 // the rest use the traversal cue. Re-read every 10 s.
 struct TraversalPoint {
     engine::Ref actor;
     engine::Vec3 at;
     bool jump = false;
+    bool grapple = false;  // seen from further (explore's grapple range)
 };
 std::vector<TraversalPoint> traversal_points(const Body& b);
 // Guide to a fixed point (a mark) rather than an actor. On arrival, autowalk turns the camera to

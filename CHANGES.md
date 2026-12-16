@@ -4,6 +4,8 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- Explore mode: grapples ping from the grapple itself, from up to 30 m away, and only from the side
+  you take off from. Invisible walls no longer hide things from the pings.
 - Guide, the ledge guard and explore sounds all go quiet in conversations, cutscenes and battle,
   including the moment a battle starts.
 

@@ -44,6 +44,9 @@ uint64_t now_ms() {
 constexpr double kWallRange = 200;      // cm from the body's edge
 constexpr double kPingRange = 2000;     // cm across
 constexpr double kPingHeight = 1000;    // cm above or below
+// Grapples are seen from further: from the throw area's far edge the grapple can be about 25 m off
+// (throw area to grapple 15-19 m in Lumiere and 18 m in Spring Meadows, the area 4-6 m across).
+constexpr double kGrappleRange = 3000;  // cm across
 constexpr size_t kPingCount = 6;        // the nearest this many in sight take turns
 constexpr uint64_t kRefreshMs = 2000;   // how often the list of things is gathered again
 constexpr uint64_t kTickMs = 50;
@@ -127,6 +130,7 @@ struct Thing {
     Vec3 at;
     std::string name;
     double distance = 0;
+    double range = kPingRange;  // cm across: grapples further
 };
 
 std::vector<Thing> g_things;  // the nearest in sight, nearest first
@@ -156,11 +160,12 @@ bool wanted(Kind k) {
     }
 }
 
-bool in_range(const route::Body& b, const Vec3& at) {
-    return std::hypot(at.x - b.feet.x, at.y - b.feet.y) <= kPingRange && std::fabs(at.z - b.feet.z) <= kPingHeight;
+bool in_range(const route::Body& b, const Vec3& at, double range = kPingRange) {
+    return std::hypot(at.x - b.feet.x, at.y - b.feet.y) <= range && std::fabs(at.z - b.feet.z) <= kPingHeight;
 }
 
 void refresh(const route::Body& b) {
+    engine::set_stage("explore: finding things");
     std::vector<Thing> near;
     std::set<void*> seen;
     // The known classes, then anything else the game lets the player interact with (an expedition
@@ -190,9 +195,12 @@ void refresh(const route::Body& b) {
         }
     }
     if (g_cfg.nav.explore_traversal) {
+        engine::set_stage("explore: traversal points");
         for (const auto& tp : route::traversal_points(b)) {
-            if (!in_range(b, tp.at)) continue;
+            const double range = tp.grapple ? kGrappleRange : kPingRange;
+            if (!in_range(b, tp.at, range)) continue;
             Thing t;
+            t.range = range;
             t.actor = tp.actor;
             t.id = id_of(tp.at);
             t.kind = tp.jump ? Kind::Jump : Kind::Traversal;
@@ -209,6 +217,7 @@ void refresh(const route::Body& b) {
         const bool bx = x.kind == Kind::Breakable, by = y.kind == Kind::Breakable;
         return bx != by ? by : x.distance < y.distance;
     });
+    engine::set_stage("explore: sight checks");
     // Nearest first, until enough are in sight (each check is one line trace).
     g_things.clear();
     size_t checked = 0;
@@ -223,7 +232,7 @@ void refresh(const route::Body& b) {
             log::write("explore", std::format("out of sight: {} {:.0f} m, blocked by {}", t.name, t.distance / 100, blocker));
         }
     }
-    const std::string counts = std::format("{} things within {:.0f} m, {} checked, {} in sight", near.size(), kPingRange / 100, checked,
+    const std::string counts = std::format("{} things within {:.0f} m ({:.0f} for grapples), {} checked, {} in sight", near.size(), kPingRange / 100, kGrappleRange / 100, checked,
                                            g_things.size());
     if (counts != g_count_logged) {
         g_count_logged = counts;
@@ -250,7 +259,7 @@ void pings_frame(const route::Body& b, uint64_t now) {
     const double bearing = core::relative_bearing(dx, dy, b.yaw);
     const double dist = std::hypot(dx, dy, rise);
     const float pan = static_cast<float>(std::sin(bearing * std::numbers::pi / 180.0));
-    const float gain = core::ping_gain(dist, kPingRange) * (t.kind == Kind::Breakable ? kBreakableGain : 1.0f);
+    const float gain = core::ping_gain(dist, t.range) * (t.kind == Kind::Breakable ? kBreakableGain : 1.0f);
     audio::play(cue_of(t.kind), pan, core::ping_pitch(bearing, rise), gain);
     if (g_logged.insert(t.id).second) {
         log::write("explore", std::format("ping {} ({}) {:.0f} m, bearing {:.0f}, rise {:.0f} cm", t.name, kind_id(t.kind), dist / 100,
@@ -324,8 +333,10 @@ void frame() {
         g_refreshed = 0;  // look again as soon as it may sound
         return;
     }
+    engine::set_stage("explore: wall hum");
     if (g_cfg.nav.explore_walls) walls_frame(*b);
     else silence();
+    engine::set_stage("explore: pings");
     pings_frame(*b, now);
 }
 

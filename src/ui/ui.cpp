@@ -333,7 +333,9 @@ void run_commands() {
 template <class Fn>
 void timed(const char* what, Fn&& fn) {
     const auto t0 = std::chrono::steady_clock::now();
+    engine::set_stage(what);
     fn();
+    engine::set_stage(nullptr);
     const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
     if (us >= 4000) log::write("perf", std::format("{}: {:.1f} ms", what, us / 1000.0));
 }

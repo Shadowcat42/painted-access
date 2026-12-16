@@ -260,9 +260,14 @@ bool seh_call(GuardedBody body, void* ctx, DWORD* code) {
     }
 }
 
+const char* t_stage = nullptr;              // set_stage: the game thread's current work
+const std::string* t_event_fn = nullptr;    // the hooked function whose event is being handled
+
 void fault(DWORD code, const char* where) {
     if (g_faulted.exchange(true)) return;
-    log::error("engine: fault 0x{:08X} in {}; menu reading is off until the game restarts", code, where);
+    std::string at = t_stage ? std::string(t_stage) : std::string("no stage set");
+    if (t_event_fn && !t_stage) at = "event for " + *t_event_fn;
+    log::error("engine: fault 0x{:08X} in {} ({}); menu reading is off until the game restarts", code, where, at);
     if (g_fault) g_fault();
 }
 
@@ -333,7 +338,9 @@ void on_process_event(void* ctx) {
     LARGE_INTEGER t0;
     if (id >= 0 && g_event) {
         QueryPerformanceCounter(&t0);
+        t_event_fn = &obj_name(c.fn);
         g_event(Obj{c.self}, id);
+        t_event_fn = nullptr;
         static const char* kNames[] = {"event", "focus event", "activation event", "deactivation event"};
         note_duration(ms_since(t0), id >= 0 && id < 4 ? kNames[id] : "event");
     }
@@ -355,6 +362,8 @@ void detour(void* self, void* fn, void* parms) {
     PeCall c{self, fn};
     DWORD code = 0;
     if (!seh_call(on_process_event, &c, &code)) fault(code, "ProcessEvent handler");
+    t_stage = nullptr;
+    t_event_fn = nullptr;
     t_busy = false;
 }
 
@@ -1171,6 +1180,7 @@ void set_tick_handler(TickHandler h, unsigned interval_ms) {
     g_tick_ms = interval_ms;
 }
 void set_fault_handler(void (*h)()) { g_fault = h; }
+void set_stage(const char* what) { t_stage = what; }
 
 InstallResult install(const Addresses& a, uint32_t game_thread) {
     const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));

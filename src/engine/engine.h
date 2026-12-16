@@ -226,6 +226,9 @@ void set_event_handler(EventHandler h);
 void set_tick_handler(TickHandler h, unsigned interval_ms);
 // Called once if a handler faults; the hook then stops calling handlers.
 void set_fault_handler(void (*h)());
+// What the mod is doing now, named in the fault line if it faults (a static string; null clears).
+// The fault line alone ("in ProcessEvent handler") couldn't say which module (2026-12-16).
+void set_stage(const char* what);
 
 // Finds the helpers it needs and hooks ProcessEvent. `game_thread` is the process's main thread.
 // NotReady means the engine hasn't finished loading its classes yet: call again a little later.
