@@ -1,3 +1,5 @@
+#include <cctype>
+#include <format>
 #include "core/text.h"
 
 namespace e33::core {
@@ -22,7 +24,28 @@ IconResolver g_icons = nullptr;
 
 void set_icon_resolver(IconResolver r) { g_icons = r; }
 
+namespace {
+// Game icons with a fixed meaning, named from their id: Lune's stains in skill descriptions
+// (`<img id="Stain_Earth"/>` -> "Earth Stain", Stain_Generic -> "Stain"). Only `img` tags: a
+// `<keyword id="StatusEffect_Burn">Burn</>` styles its own word, which is read as it is (naming
+// it too said "Burn Burn", 2026-12-15).
+std::string game_icon(std::string_view tag) {
+    if (!tag.starts_with("img")) return {};
+    const size_t id = tag.find("id=\"");
+    if (id == std::string_view::npos) return {};
+    const size_t start = id + 4, end = tag.find('"', start);
+    if (end == std::string_view::npos) return {};
+    const std::string_view v = tag.substr(start, end - start);
+    if (v == "Stain_Generic") return "Stain";
+    if (v.starts_with("Stain_")) return std::string(v.substr(6)) + " Stain";
+    return {};
+}
+}  // namespace
+
 std::string strip_rich_text(std::string_view in) {
+    std::string last_icon;
+    size_t last_icon_start = 0, last_icon_end = 0;
+    int icon_count = 0;
     std::string out;
     out.reserve(in.size());
     size_t i = 0;
@@ -40,10 +63,24 @@ std::string strip_rich_text(std::string_view in) {
                     // Icons are self-closing (`<img id="x"/>`) or carry attributes; plain style tags
                     // (`<Bold>`) and closers don't.
                     const bool icon = next != '/' && (tag.ends_with('/') || tag.find('=') != std::string_view::npos);
-                    if (g_icons && icon) {
-                        const std::string words = g_icons(tag.ends_with('/') ? tag.substr(0, tag.size() - 1) : tag);
+                    if (icon) {
+                        const std::string_view body = tag.ends_with('/') ? tag.substr(0, tag.size() - 1) : tag;
+                        std::string words = game_icon(body);
+                        if (words.empty() && g_icons) words = g_icons(body);
                         if (!words.empty()) {
-                            out += words;
+                            // The same icon twice in a row ("Earth Stain Earth Stain") is a count:
+                            // "2 Earth Stains".
+                            if (words == last_icon && out.find_first_not_of(' ', last_icon_end) == std::string::npos) {
+                                ++icon_count;
+                                out.resize(last_icon_start);
+                                out += std::format("{} {}s", icon_count, words);
+                            } else {
+                                icon_count = 1;
+                                last_icon_start = out.size();
+                                out += words;
+                            }
+                            last_icon = words;
+                            last_icon_end = out.size();
                             out.push_back(' ');
                         }
                     }
@@ -67,10 +104,10 @@ std::string collapse_whitespace(std::string_view in) {
             pending_space = !out.empty();
             continue;
         }
-        if (pending_space) {
-            out.push_back(' ');
-            pending_space = false;
-        }
+        // A removed tag leaves a space before punctuation ("Burn ."): drop it.
+        const bool closing = c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?';
+        if (pending_space && !closing) out.push_back(' ');
+        pending_space = false;
         out.push_back(c);
     }
     return out;
@@ -104,6 +141,67 @@ int bar_percent(double current, double max) {
     if (current >= max) return 100;
     const int p = static_cast<int>(current * 100.0 / max + 0.5);
     return p < 1 ? 1 : (p > 99 ? 99 : p);
+}
+
+std::string element_from_texture(std::string_view texture) {
+    // GetAttackElementTypeIcon's textures, by EAttackType: T_HUD_Icon_Element_PHYSICAL ... _VOID.
+    constexpr std::string_view prefix = "T_HUD_Icon_Element_";
+    if (!texture.starts_with(prefix) || texture.size() == prefix.size()) return {};
+    std::string out(texture.substr(prefix.size()));
+    for (size_t i = 1; i < out.size(); ++i) out[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(out[i])));
+    return out;
+}
+
+std::string stains_from_textures(const std::vector<std::string>& textures) {
+    // The icon textures WBP_GenericElement_StainIconeOnly draws, by EAttackType (its SetStainType):
+    // Fire, Ice (the texture says WATER), Lightning, Earth, Light.
+    static constexpr std::pair<std::string_view, std::string_view> kTex[] = {
+        {"T_UI_LuneStain_FIRE", "Fire"},           {"T_UI_LuneStain_WATER", "Ice"}, {"T_UI_LuneStain_LIGHTNING", "Lightning"},
+        {"T_UI_LuneStain_EARTH", "Earth"},         {"T_UI_LuneStain_LIGHT", "Light"}};
+    std::vector<std::pair<std::string_view, int>> runs;  // the game draws one icon per stain
+    for (const std::string& t : textures)
+        for (const auto& [tex, element] : kTex)
+            if (t == tex) {
+                if (!runs.empty() && runs.back().first == element) ++runs.back().second;
+                else runs.push_back({element, 1});
+            }
+    std::string out;
+    for (const auto& [element, n] : runs)
+        out += (out.empty() ? "" : ", ") + (n == 1 ? std::format("{} Stain", element) : std::format("{} {} Stains", n, element));
+    return out;
+}
+
+std::vector<std::string> description_lines(std::string_view raw) {
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= raw.size()) {
+        size_t end = raw.find('\n', start);
+        if (end == std::string_view::npos) end = raw.size();
+        for (auto& s : sentences(clean_game_text(raw.substr(start, end - start)))) out.push_back(std::move(s));
+        start = end + 1;
+    }
+    return out;
+}
+
+std::vector<std::string> sentences(std::string_view in) {
+    std::vector<std::string> out;
+    std::string cur;
+    const auto flush = [&] {
+        const size_t a = cur.find_first_not_of(' ');
+        if (a != std::string::npos) out.push_back(cur.substr(a, cur.find_last_not_of(' ') - a + 1));
+        cur.clear();
+    };
+    for (size_t i = 0; i < in.size(); ++i) {
+        const char c = in[i];
+        if (c == '\n' || c == '\r') {
+            flush();
+            continue;
+        }
+        cur.push_back(c);
+        if ((c == '.' || c == '!' || c == '?') && (i + 1 == in.size() || in[i + 1] == ' ')) flush();
+    }
+    flush();
+    return out;
 }
 
 }  // namespace e33::core

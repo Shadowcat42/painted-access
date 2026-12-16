@@ -53,8 +53,13 @@ Obj named_widget(Obj user_widget, std::string_view name) {
     return find_named(engine::obj_prop(engine::obj_prop(user_widget, "WidgetTree"), "RootWidget"), name, 0);
 }
 
+// Only what's on screen: a hidden box keeps its entries (the weapon card collapses its passives
+// for Gustave, yet the list still holds Verso's: read out as spoilers, 2026-12-15).
 std::vector<Obj> dynamic_entries(Obj box) {
-    return engine::obj_array_field(engine::struct_prop(box, "EntryWidgetPool"), "ActiveWidgets");
+    if (!box || hidden(box)) return {};
+    auto out = engine::obj_array_field(engine::struct_prop(box, "EntryWidgetPool"), "ActiveWidgets");
+    std::erase_if(out, [](Obj e) { return !e || hidden(e); });
+    return out;
 }
 
 namespace {
@@ -109,13 +114,34 @@ std::pair<double, double> canvas_position(Obj child) {
 }
 }  // namespace
 
+namespace {
+// A list item: a button, or a widget of the game's that wraps one (the flag menu's Upgrade
+// Attributes and Learn Skills are each a user widget around a button; Rest is a bare button).
+bool holds_button(Obj w, int depth = 0) {
+    if (!w || depth > 4) return false;
+    if (engine::is_a(w, "CommonButtonBase")) return true;
+    if (Obj root = engine::obj_prop(engine::obj_prop(w, "WidgetTree"), "RootWidget")) return holds_button(root, depth + 1);
+    for (Obj c : panel_children(w))
+        if (holds_button(c, depth + 1)) return true;
+    return false;
+}
+}  // namespace
+
+// "2 of 4" among the shown items beside it: those of its own kind, and any other button or widget
+// wrapping one. A button alone inside a wrapper widget counts as the wrapper.
 std::string position_of(Obj item) {
     Obj panel = parent_panel(item);
+    if (!panel) {
+        item = owning_user_widget(item);
+        panel = parent_panel(item);
+    }
     if (!panel) return {};
     const std::string cls = engine::class_name(item);
+    const bool button_like = holds_button(item);
     std::vector<Obj> peers;
     for (Obj c : panel_children(panel)) {
-        if (!hidden(c) && engine::class_name(c) == cls) peers.push_back(c);
+        if (hidden(c)) continue;
+        if (engine::class_name(c) == cls || (button_like && holds_button(c))) peers.push_back(c);
     }
     // Boxes lay children out in order; a canvas places them by coordinates, so its child order
     // can differ from what's on screen; so can a grid's.

@@ -36,7 +36,7 @@ TEST_CASE("settings menu: opening and moving through categories") {
 
 TEST_CASE("settings menu: a switch flips and says its new value") {
     auto m = in_category(3);  // Navigation: auto moves, ledge guard, beacon, cue volume, direction words, climbing wall guidance
-    CHECK(m.press(MenuKey::Down).speech == "Ledge guard, on, 2 of 6");
+    CHECK(m.press(MenuKey::Down).speech == "Ledge guard, on, 2 of 13");
     const auto r = m.press(MenuKey::Confirm);
     CHECK(r.changed);
     CHECK(r.speech == "off");
@@ -47,7 +47,7 @@ TEST_CASE("settings menu: a switch flips and says its new value") {
 TEST_CASE("settings menu: direction words switch between camera and compass") {
     auto m = in_category(3);
     for (int i = 0; i < 3; ++i) m.press(MenuKey::Down);
-    CHECK(m.press(MenuKey::Down).speech == "Direction words, camera, 5 of 6");
+    CHECK(m.press(MenuKey::Down).speech == "Direction words, camera, 5 of 13");
     const auto r = m.press(MenuKey::Confirm);
     CHECK(r.changed);
     CHECK(r.speech == "compass");
@@ -58,7 +58,7 @@ TEST_CASE("settings menu: direction words switch between camera and compass") {
 TEST_CASE("settings menu: climbing wall guidance cycles both ways") {
     auto m = in_category(3);
     for (int i = 0; i < 4; ++i) m.press(MenuKey::Down);
-    CHECK(m.press(MenuKey::Down).speech == "Climbing wall guidance, speech and sounds, 6 of 6");
+    CHECK(m.press(MenuKey::Down).speech == "Climbing wall guidance, speech and sounds, 6 of 13");
     CHECK(m.press(MenuKey::Right).speech == "speech");
     CHECK(m.press(MenuKey::Right).speech == "sounds");
     CHECK(m.press(MenuKey::Right).speech == "off");
@@ -77,8 +77,8 @@ TEST_CASE("settings menu: numbers step and stop at their limits") {
     CHECK(top.speech == "100 percent");
     for (int i = 0; i < 10; ++i) m.press(MenuKey::Left);
     CHECK(m.config().nav.cue_volume == 0);
-    CHECK(m.press(MenuKey::Up).speech == "Guide beacon, on, 3 of 6");
-    CHECK(m.press(MenuKey::Down).speech == "Sound cue volume, off, 4 of 6");
+    CHECK(m.press(MenuKey::Up).speech == "Guide beacon, on, 3 of 13");
+    CHECK(m.press(MenuKey::Down).speech == "Sound cue volume, off, 4 of 13");
 }
 
 TEST_CASE("settings menu: damage cycles both ways") {
@@ -160,8 +160,9 @@ TEST_CASE("config text: what the menu writes reads back the same") {
     c.nav.cue_volume = 40;
     c.nav.directions = DirectionWords::Compass;
     c.pad[idx(Command::Help)] = Button::RStickDown;
+    c.pad[idx(Command::Explore)].reset();  // right stick down's default
     c.read_dialogue = false;
-    c.keys[idx(Command::Settings)] = 'K';
+    c.keys[idx(Command::Settings)] = 'N';
     const Config r = parse_config(config_text(c));
     CHECK(r.problems.empty());
     CHECK(r.names == ButtonNames::Xbox);
@@ -206,7 +207,7 @@ TEST_CASE("settings menu: speech switches and the sound glossary") {
     g.open();
     for (int i = 0; i < 6; ++i) g.press(MenuKey::Down);
     const auto cat = g.press(MenuKey::Confirm);
-    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 14");
+    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 24");
     g.press(MenuKey::Down);
     const auto r = g.press(MenuKey::Confirm);
     CHECK(r.play_cue == 1);

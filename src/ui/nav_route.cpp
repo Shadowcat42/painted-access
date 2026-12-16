@@ -536,6 +536,8 @@ struct Route {
     bool active = false;
     bool walking = false;
     engine::Ref target;
+    std::optional<Vec3> point;         // a fixed spot (a mark) instead of an actor
+    std::optional<double> face_yaw;    // autowalk's facing on arrival (a mark's saved camera yaw)
     std::string name;
     std::vector<core::Waypoint> wps;
     size_t next = 1;
@@ -617,7 +619,15 @@ void reset_act() {
     input::release_all_buttons();
 }
 
+// The target's shape, if it's an actor that has one (a zone, a grapple's range).
+std::optional<nav::TargetShape> target_shape_now() {
+    if (g_r.point) return std::nullopt;
+    Obj t = engine::resolve(g_r.target);
+    return t ? nav::target_shape(t) : std::nullopt;
+}
+
 std::optional<Vec3> target_pos(const Me& m) {
+    if (g_r.point) return g_r.point;
     Obj t = engine::resolve(g_r.target);
     return t ? nav::target_point(t, m.pos) : std::nullopt;
 }
@@ -683,7 +693,7 @@ void start_plan(const Me& m, const Vec3& target) {
     // A zone or a range: reached once the body is in it. Feet from (bottom - body height) to the
     // top touch it, so that span is the goal's height. A trigger zone 3.5 m up was "unreachable"
     // to the 2.5 m height window, and the search went through everything (13.8 s, Lumière 2026-12-11).
-    if (const auto s = nav::target_shape(engine::resolve(g_r.target))) {
+    if (const auto s = target_shape_now()) {
         const double body = 2 * m.half_height;
         r.goal = {s->centre.x, s->centre.y, s->centre.z - body / 2};
         r.goal_radius = std::max(75.0, s->radius);
@@ -900,9 +910,14 @@ void plan_frame(const Me& m, const Vec3& target) {
 // short at a turn sharper than 45 degrees and at a move (jump, climb, drop), so those still get
 // pointed at.
 P3 guide_aim(const Me& m) {
-    constexpr double kLookM = 500, kTurnDeg = 45;
+    constexpr double kLookM = 500, kTurnDeg = 45, kNearCm = 200;
     const auto& w = g_r.wps;
     size_t i = g_r.next;
+    // Walking points under the feet are passed over: a new route starts at the point the player
+    // stands on, and advance() moves past it only once the player moves. Aimed at, it kept guide
+    // under its 2 m quiet distance, words and beacon both, until the stick moved (2026-12-15). A
+    // move's take-off point (the next step isn't a walk) is kept.
+    while (i + 1 < w.size() && w[i + 1].move == Move::Walk && flat(m.feet, w[i].pos) < kNearCm) ++i;
     double dx = w[i].pos.x - m.feet.x, dy = w[i].pos.y - m.feet.y;
     double dist = std::hypot(dx, dy);
     while (dist < kLookM && i + 1 < w.size() && w[i + 1].move == Move::Walk) {
@@ -1319,7 +1334,14 @@ void guide_frame(const Me& m, const Vec3& target) {
     // under 2 m away, where its bearing swings round (three words in 0.3 s at 1.4-1.7 m). The first words after landing are the
     // new direction and the nearest distance number.
     if (m.falling || m.custom) g_r.landed_at = now;
-    if (now - g_r.landed_at < 400 || flat(m.feet, aim) < 200) return;
+    if (now - g_r.landed_at < 400) return;
+    // The beacon goes on under 2 m too: only the words wait (it was skipped with them).
+    if (g_cfg.nav.beacon && now - g_r.last_beacon > 1200 && beacon_allowed(m)) {
+        g_r.last_beacon = now;
+        const float pitch = 1.0f + static_cast<float>(std::clamp((aim.z - m.feet.z) / 600.0, -0.4, 0.4));
+        cue(audio::Cue::Beacon, pan_for(bearing), pitch);
+    }
+    if (flat(m.feet, aim) < 200) return;
     const int sector = g_r.gate.update(now, word);
     int count = g_r.countdown.update(remaining / 100);
     if (sector >= 0 && !g_r.said_distance) count = -1;  // this sentence says the distance itself
@@ -1337,11 +1359,6 @@ void guide_frame(const Me& m, const Vec3& target) {
         speech::speak(mb.build());
     }
     if (count > 0 && g_r.said_distance) speech::speak(strings::metres(count));
-    if (g_cfg.nav.beacon && now - g_r.last_beacon > 1200 && beacon_allowed(m)) {
-        g_r.last_beacon = now;
-        const float pitch = 1.0f + static_cast<float>(std::clamp((aim.z - m.feet.z) / 600.0, -0.4, 0.4));
-        cue(audio::Cue::Beacon, pan_for(bearing), pitch);
-    }
 }
 
 // Auto-walk's last step: turn the camera to the target, so pushing forward goes to it (a route that
@@ -1365,7 +1382,7 @@ void route_frame(const Me& m) {
     const double rise = target->z - m.feet.z;
     // A zone or a range is reached once the body is in it (see start_plan).
     bool in_shape = false, has_shape = false;
-    if (const auto s = nav::target_shape(engine::resolve(g_r.target))) {
+    if (const auto s = target_shape_now()) {
         has_shape = true;
         const double top = m.feet.z + 2 * m.half_height;
         in_shape = flat(m.feet, p3(s->centre)) <= std::max(75.0, s->radius) && top >= s->centre.z - s->half_height &&
@@ -1376,7 +1393,11 @@ void route_frame(const Me& m) {
     if (near && !m.falling && !m.custom) {
         const std::string name = g_r.name;
         log::write("nav", std::format("arrived at {}", name));
-        if (g_r.walking) face(m, p3(*target));
+        if (g_r.walking && g_r.face_yaw) {
+            if (face_yaw(m, *g_r.face_yaw)) log::write("nav", std::format("faced the mark: yaw {:.0f}", *g_r.face_yaw));
+        } else if (g_r.walking) {
+            face(m, p3(*target));
+        }
         stop(strings::arrived(name));
         cue(audio::Cue::Arrived);
         return;
@@ -1552,8 +1573,20 @@ void play_glossary_cue_inner(size_t index) {
         case 9: audio::play(audio::Cue::Gradient); break;
         case 10: audio::play(audio::Cue::JumpCounter); break;
         case 11: audio::play(audio::Cue::QteWindow); break;
-        case 12: audio::play(audio::Cue::AimTone); break;
-        default: audio::play(audio::Cue::AimOn); break;
+        case 12: audio::play(audio::Cue::QtePerfect); break;
+        case 13: audio::play(audio::Cue::AimTone); break;
+        case 14: audio::play(audio::Cue::AimOn); break;
+        // Explore: the wall hum in each direction (a short burst of the loop), then the pings.
+        case 15: case 16: case 17: case 18: {
+            const core::HumDir dirs[] = {core::HumDir::Ahead, core::HumDir::Right, core::HumDir::Left, core::HumDir::Behind};
+            explore::play_wall_sample(dirs[index - 15]);
+            break;
+        }
+        case 19: audio::play(audio::Cue::Loot); break;
+        case 20: audio::play(audio::Cue::Thing); break;
+        case 21: audio::play(audio::Cue::Person); break;
+        case 22: audio::play(audio::Cue::Exit); break;
+        default: audio::play(audio::Cue::Breakable); break;
     }
 }
 
@@ -1849,7 +1882,9 @@ void set_config(const core::Config& config) {
 bool active() { return g_r.active; }
 bool walking() { return g_r.active && g_r.walking; }
 
-void start(engine::Ref target, std::string name, bool walk) {
+namespace {
+// An actor target, or a fixed point (a mark) with the facing to turn to on arrival.
+void start_route(engine::Ref target, std::optional<Vec3> point, std::optional<double> face, std::string name, bool walk) {
     const auto m = me();
     if (!m) {
         speech::speak(strings::not_in_world);
@@ -1861,11 +1896,20 @@ void start(engine::Ref target, std::string name, bool walk) {
     g_r.active = true;
     g_r.walking = walk;
     g_r.target = target;
+    g_r.point = point;
+    g_r.face_yaw = face;
     g_r.name = std::move(name);
     g_r.last_progress = now_ms();
     log::write("nav", std::format("{} to {}", walk ? "auto-walk" : "guide", g_r.name));
     speech::speak(walk ? strings::walking_to(g_r.name) : strings::guiding_to(g_r.name));
     if (auto t = target_pos(*m)) start_plan(*m, *t);
+}
+}  // namespace
+
+void start(engine::Ref target, std::string name, bool walk) { start_route(target, std::nullopt, std::nullopt, std::move(name), walk); }
+
+void start_point(engine::Vec3 at, std::string name, bool walk, std::optional<double> face_yaw) {
+    start_route({}, at, face_yaw, std::move(name), walk);
 }
 
 void stop(std::string_view say) {
@@ -1926,6 +1970,89 @@ void toggle_ledge_guard() {
     }
     log::write("nav", std::format("ledge guard {}", g_guard_on ? "on" : "off"));
     speech::speak(g_guard_on ? strings::ledge_guard_on : strings::ledge_guard_off);
+}
+
+// ---- For explore mode ----
+
+std::optional<Body> body() {
+    const auto m = me();
+    if (!m) return std::nullopt;
+    Body b;
+    b.pawn = m->pawn;
+    b.controller = m->controller;
+    b.feet = m->feet;
+    b.yaw = m->yaw;
+    b.radius = m->radius;
+    b.half_height = m->half_height;
+    b.airborne = m->falling || m->custom;
+    return b;
+}
+
+bool in_control(const Body& b) {
+    Me m;
+    m.pawn = b.pawn;
+    m.controller = b.controller;
+    return beacon_allowed(m);
+}
+
+std::optional<double> wall_distance(const Body& b, double world_yaw, double range) {
+    Me m;
+    m.pawn = b.pawn;
+    engine::Tracer t = tracer(m);
+    if (!t) return std::nullopt;
+    const auto& l = g_grid.settings().limits;
+    const double rad = world_yaw * std::numbers::pi / 180.0;
+    const double dx = std::cos(rad), dy = std::sin(rad);
+    std::optional<double> nearest;
+    // Knee height (a step's height and a little: anything lower is stepped onto) and chest height.
+    for (const double h : {l.step_height + 10, b.half_height * 1.4}) {
+        const Vec3 from{b.feet.x, b.feet.y, b.feet.z + h};
+        const Vec3 to{from.x + dx * (b.radius + range), from.y + dy * (b.radius + range), from.z};
+        const auto hit = t.line(from, to);
+        if (!hit || !hit->blocking || is_pawn(hit->actor) || hit->start_penetrating) continue;
+        if (hit->normal.z >= l.walkable_floor_z) continue;  // stairs or a ramp: walked up, not a wall
+        const double d = std::max(0.0, std::hypot(hit->impact.x - from.x, hit->impact.y - from.y) - b.radius);
+        if (!nearest || d < *nearest) nearest = d;
+    }
+    return nearest;
+}
+
+bool in_sight(const Body& b, const engine::Vec3& to, Obj target) {
+    Me m;
+    m.pawn = b.pawn;
+    engine::Tracer t = tracer(m);
+    if (!t) return false;
+    const Vec3 eye{b.feet.x, b.feet.y, b.feet.z + b.half_height * 1.8};
+    const Vec3 aim{to.x, to.y, to.z + 30};  // a little above an object's base, which sits in the floor
+    const auto hit = t.visible(eye, aim);
+    if (!hit || !hit->blocking) return true;
+    if (target && hit->actor == target) return true;
+    return std::hypot(hit->impact.x - aim.x, hit->impact.y - aim.y) < 75 && std::fabs(hit->impact.z - aim.z) < 150;
+}
+
+std::vector<TraversalPoint> traversal_points(const Body& b) {
+    if (engine::ref(engine::world()) != g_map_world || now_ms() - g_links_at > 10000) {
+        Me m;
+        m.pawn = b.pawn;
+        m.controller = b.controller;
+        m.feet = b.feet;
+        keep_map(m);
+    }
+    std::vector<TraversalPoint> out;
+    auto add = [&](engine::Ref actor, const Vec3& at, bool jump) {
+        for (const auto& p : out) {
+            if (std::hypot(p.at.x - at.x, p.at.y - at.y) < 100 && std::fabs(p.at.z - at.z) < 100) return;
+        }
+        out.push_back({actor, at, jump});
+    };
+    for (const auto& l : g_links) add(l.actor, {l.link.from.x, l.link.from.y, l.link.from.z}, l.link.move == Move::ShortJump);
+    // Walls that fork aren't links: their entry holds, where the climber stands to get on.
+    Me m;
+    m.pawn = b.pawn;
+    for (const auto& h : read_holds(m)) {
+        if (h.hold.top || h.hold.bottom) add(h.actor, {h.hold.exit.x, h.hold.exit.y, h.hold.exit.z}, false);
+    }
+    return out;
 }
 
 void play_glossary_cue(size_t index) {

@@ -32,7 +32,9 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
     cats_.push_back({std::string(strings::cat_controller), {{Id::ModButton}, {Id::HoldMs}}});
     cats_.push_back({std::string(strings::cat_combat), {{Id::Damage}}});
     cats_.push_back({std::string(strings::cat_navigation),
-                     {{Id::AutoMoves}, {Id::LedgeGuard}, {Id::Beacon}, {Id::CueVolume}, {Id::Directions}, {Id::ClimbGuide}}});
+                     {{Id::AutoMoves}, {Id::LedgeGuard}, {Id::Beacon}, {Id::CueVolume}, {Id::Directions}, {Id::ClimbGuide},
+                      {Id::Explore}, {Id::ExploreWalls}, {Id::ExploreThings}, {Id::ExplorePeople}, {Id::ExploreExits},
+                      {Id::ExploreTraversal}, {Id::ExploreBreakables}}});
     Category pad{std::string(strings::cat_pad_commands), {}};
     Category keys{std::string(strings::cat_key_commands), {}};
     for (size_t i = 0; i < kCommandCount; ++i) {
@@ -67,6 +69,13 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::CueVolume: return std::string(strings::set_cue_volume);
         case Id::Directions: return std::string(strings::set_directions);
         case Id::ClimbGuide: return std::string(strings::set_climb_guide);
+        case Id::Explore: return std::string(strings::set_explore);
+        case Id::ExploreWalls: return std::string(strings::set_explore_walls);
+        case Id::ExploreThings: return std::string(strings::set_explore_things);
+        case Id::ExplorePeople: return std::string(strings::set_explore_people);
+        case Id::ExploreExits: return std::string(strings::set_explore_exits);
+        case Id::ExploreTraversal: return std::string(strings::set_explore_traversal);
+        case Id::ExploreBreakables: return std::string(strings::set_explore_breakables);
         case Id::PadCommand:
         case Id::KeyCommand: return command_label(it.cmd);
     }
@@ -97,6 +106,13 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::Directions:
             return std::string(cfg_.nav.directions == DirectionWords::Compass ? strings::directions_compass : strings::directions_camera);
         case Id::ClimbGuide: return std::string(strings::climb_guide_values[static_cast<size_t>(cfg_.nav.climb_guide)]);
+        case Id::Explore: return onoff(cfg_.nav.explore);
+        case Id::ExploreWalls: return onoff(cfg_.nav.explore_walls);
+        case Id::ExploreThings: return onoff(cfg_.nav.explore_things);
+        case Id::ExplorePeople: return onoff(cfg_.nav.explore_people);
+        case Id::ExploreExits: return onoff(cfg_.nav.explore_exits);
+        case Id::ExploreTraversal: return onoff(cfg_.nav.explore_traversal);
+        case Id::ExploreBreakables: return onoff(cfg_.nav.explore_breakables);
         case Id::PadCommand: {
             const auto& b = cfg_.pad[static_cast<size_t>(it.cmd)];
             return b ? std::string(cfg_.button_name(*b)) : std::string(strings::unbound);
@@ -210,6 +226,13 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
         case Id::AutoMoves: cfg_.nav.auto_moves = !cfg_.nav.auto_moves; break;
         case Id::LedgeGuard: cfg_.nav.ledge_guard = !cfg_.nav.ledge_guard; break;
         case Id::Beacon: cfg_.nav.beacon = !cfg_.nav.beacon; break;
+        case Id::Explore: cfg_.nav.explore = !cfg_.nav.explore; break;
+        case Id::ExploreWalls: cfg_.nav.explore_walls = !cfg_.nav.explore_walls; break;
+        case Id::ExploreThings: cfg_.nav.explore_things = !cfg_.nav.explore_things; break;
+        case Id::ExplorePeople: cfg_.nav.explore_people = !cfg_.nav.explore_people; break;
+        case Id::ExploreExits: cfg_.nav.explore_exits = !cfg_.nav.explore_exits; break;
+        case Id::ExploreTraversal: cfg_.nav.explore_traversal = !cfg_.nav.explore_traversal; break;
+        case Id::ExploreBreakables: cfg_.nav.explore_breakables = !cfg_.nav.explore_breakables; break;
         case Id::Directions:
             cfg_.nav.directions = cfg_.nav.directions == DirectionWords::Compass ? DirectionWords::Camera : DirectionWords::Compass;
             break;

@@ -12,6 +12,7 @@
 #include "audio/audio.h"
 #include "core/settings_menu.h"
 #include "core/strings.h"
+#include "core/text_entry.h"
 #include "input/input.h"
 #include "log.h"
 #include "speech/speech.h"
@@ -30,7 +31,7 @@ enum Event : int {
     kActionBanner = 6,   // WBP_HUD_BattleActionTooltip_C.Disappear: the action-name banner leaves
     kModalInput = 7,     // WBP_ModalPopup_C.OnInputMethodChanged: keyboard <-> controller in a dialog
     kConstruct = 8,      // UserWidget::Construct of any Blueprint widget: the parry and dodge popups
-    kQteWindow = 9,      // WBP_HUD_QTE_C.OnAppearAnimationFinished: a QTE's ring reached its target
+    kQteWindow = 9,      // OnAppearAnimationFinished: a QTE's ring reached its target (WBP_HUD_QTE_C), a tutorial hint is up (WBP_TutorialHint_C)
     kSubtitle = 11,      // SF_SubtitlesWidget.OnSubtitleWidgetCreated_BP: a subtitle line appeared
     kPreConstruct = 10,  // UserWidget::PreConstruct: chapter title cards, which no screen event announces
 };
@@ -98,6 +99,7 @@ void on_event(Obj self, int event_id) {
             break;
         case kQteWindow:
             cues::on_qte_window(self);
+            screens::on_appeared(self);
             break;
         default:
             break;
@@ -146,6 +148,7 @@ void apply_settings(const core::Config& c) {
     screens::set_config(c);
     battle::set_config(c);
     route::set_config(c);
+    explore::set_config(c);
     audio::set_volume(c.nav.cue_volume / 100.0);
     std::ofstream out{g_ini_path, std::ios::binary | std::ios::trunc};
     out << core::config_text(c);
@@ -220,7 +223,45 @@ core::MenuReply menu_event(const input::MenuEvent& e) {
     return {};
 }
 
+// ---- Text prompt ----
+
+bool g_prompt_open = false;
+core::TextEntry g_entry;
+std::function<void(std::optional<std::string>)> g_prompt_done;
+
+void close_prompt(std::optional<std::string> result) {
+    g_prompt_open = false;
+    input::set_menu_mode(false);
+    auto done = std::move(g_prompt_done);
+    g_prompt_done = nullptr;
+    if (done) done(std::move(result));
+}
+
+void prompt_event(const input::MenuEvent& e) {
+    using core::Button;
+    if (e.pad) {
+        if (e.button == Button::Cross) close_prompt(g_entry.text());
+        else if (e.button == Button::Circle) close_prompt(std::nullopt);
+        else if (e.button == Button::Square) speech::speak(g_entry.backspace());
+        return;
+    }
+    switch (e.vk) {
+        case VK_RETURN: close_prompt(g_entry.text()); return;
+        case VK_ESCAPE: close_prompt(std::nullopt); return;
+        case VK_BACK: speech::speak(g_entry.backspace()); return;
+        default: break;
+    }
+    if (const std::string said = g_entry.type(e.text); !said.empty()) speech::speak(said);
+}
+
 void menu_frame() {
+    if (g_prompt_open) {
+        for (const auto& e : input::take_menu_events()) {
+            if (!g_prompt_open) break;
+            prompt_event(e);
+        }
+        return;
+    }
     if (!g_menu_open) return;
     for (const auto& e : input::take_menu_events()) {
         const core::MenuReply r = menu_event(e);
@@ -238,7 +279,7 @@ void menu_frame() {
 // A shared input queues one command per context; keep the one that applies now.
 bool applies_now(core::Command c) {
     // The victory screen and the character page take the battle commands, to review them.
-    const bool battle = battle::active() || results::open() || sheet::open();
+    const bool battle = battle::active() || results::open() || review::open();
     switch (core::context_of(c)) {
         case core::CommandContext::World: return !battle;
         case core::CommandContext::Battle: return battle;
@@ -272,8 +313,14 @@ void run_commands() {
             case core::Command::NextLine:
             case core::Command::PreviousLine:
                 if (results::open()) results::on_review(c);
-                else if (sheet::open()) sheet::on_review(c);
+                else if (review::open()) review::on_review(c);
                 else battle::on_review(c);
+                break;
+            case core::Command::Mechanic:
+                battle::speak_mechanic();
+                break;
+            case core::Command::Explore:
+                explore::toggle();
                 break;
             default:
                 nav::on_command(c);
@@ -300,6 +347,7 @@ void on_tick() {
     timed("commands", [] { run_commands(); });
     timed("settings", [] { menu_frame(); });
     timed("nav frame", [] { nav::frame(); });
+    timed("explore", [] { explore::frame(); });
     timed("combat cues", [] { cues::frame(); });
     static auto last = std::chrono::steady_clock::time_point{};
     const auto now = std::chrono::steady_clock::now();
@@ -313,6 +361,8 @@ void on_tick() {
 
 void on_fault() {
     close_menu("");
+    g_prompt_open = false;
+    g_prompt_done = nullptr;
     input::set_walk_stick(false);  // never leave the stick held if the mod stops
     input::release_all_buttons();
     input::set_stick_block(false);
@@ -321,6 +371,21 @@ void on_fault() {
 
 }  // namespace
 
+namespace prompt {
+void open(std::string speech, std::string initial, std::function<void(std::optional<std::string>)> done) {
+    if (g_menu_open) close_menu("");
+    if (g_prompt_open) close_prompt(std::nullopt);
+    if (route::walking()) route::stop("");  // the game no longer sees the controller
+    input::release_all_buttons();
+    g_entry = core::TextEntry(initial);
+    g_prompt_done = std::move(done);
+    g_prompt_open = true;
+    input::set_menu_mode(true);
+    speech::speak(speech);
+}
+bool is_open() { return g_prompt_open; }
+}  // namespace prompt
+
 void register_with_engine(const core::Config& config, const std::filesystem::path& ini_path) {
     g_config = config;
     g_ini_path = ini_path;
@@ -328,6 +393,8 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     screens::set_config(config);
     battle::set_config(config);
     route::set_config(config);
+    explore::set_config(config);
+    nav::set_marks_path(ini_path.parent_path() / "paintedaccess_marks.txt");
     engine::watch_function("BP_OnFocusReceived", kFocusReceived);
     engine::watch_function("BP_OnActivated", kActivated);
     engine::watch_function("BP_OnDeactivated", kDeactivated);

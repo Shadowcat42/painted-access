@@ -1,7 +1,8 @@
-// The character page of the game menu (WBP_GM_CharacterOverview_C). Opening it, or switching
-// character, says the headline: name, level, experience, health. Its combat stats and attributes,
-// which take no focus, are in sections reviewed with the battle review commands, as on the
-// victory screen. The slots that take focus (weapon, pictos, skills) are described in focus.cpp.
+// The character sheet (WBP_GM_CharacterSheet), on the character, skills, skill tree and pictos
+// pages. Opening the character page (WBP_GM_CharacterOverview_C), or switching character, says
+// the headline: name, level, experience, health. Its combat stats and attributes, which take no
+// focus, are sections of the review buffer (review.cpp). The slots that take focus (weapon,
+// pictos, skills) are described in focus.cpp.
 //
 // Layout, from the game's Blueprints:
 // - WBP_GM_CharacterOverview.WBP_GM_CharacterSheet (WBP_GM_CharacterSheet):
@@ -29,16 +30,6 @@ namespace e33::ui::sheet {
 
 namespace {
 
-engine::Ref g_overview;
-size_t g_section = 0;
-size_t g_line = 0;
-bool g_reviewing = false;
-
-struct Section {
-    std::string name;
-    std::vector<std::string> lines;
-};
-
 std::string shown_text(Obj w) { return w && !hidden(w) ? text_of(w) : std::string(); }
 
 // "Level, 1" -> "Level 1": a label and its value, said as one.
@@ -64,12 +55,26 @@ std::string headline(Obj sheet) {
     return mb.build();
 }
 
-std::vector<Section> sections(Obj sheet) {
-    std::vector<Section> out;
+}  // namespace
+
+// The character page as it opens or switches character: level, experience, health. The name is
+// said by the character selector (screens: WBP_CharacterSelector), so not again here.
+std::string summary(Obj overview) {
+    Obj sheet = sheet_of(overview);
+    if (!sheet) return {};
+    std::string h = headline(sheet);
+    const std::string name = shown_text(engine::obj_prop(sheet, "CharacterName"));
+    if (!name.empty() && h.starts_with(name + ", ")) h.erase(0, name.size() + 2);
+    return h;
+}
+
+std::vector<review::Section> sections(Obj sheet) {
+    if (!sheet) return {};
+    std::vector<review::Section> out;
     out.push_back({"", {headline(sheet)}});
 
     Obj stats = engine::obj_prop(sheet, "WBP_CombatStatsPanel");
-    Section combat{shown_text(named_widget(stats, "HeadingText")), {}};
+    review::Section combat{shown_text(named_widget(stats, "HeadingText")), {}};
     for (const char* name : {"HealthStat", "AttackPowerStat", "SpeedStat", "DefenseStat", "CriticalRateStat"}) {
         Obj s = engine::obj_prop(stats, name);
         const std::string label = shown_text(engine::obj_prop(s, "StatLabel"));
@@ -79,7 +84,7 @@ std::vector<Section> sections(Obj sheet) {
     if (!combat.lines.empty()) out.push_back(std::move(combat));
 
     Obj wheel = engine::obj_prop(sheet, "WBP_AttributesWheel");
-    Section attrs{shown_text(named_widget(wheel, "CommonTextBlock_32")), {}};
+    review::Section attrs{shown_text(named_widget(wheel, "CommonTextBlock_32")), {}};
     for (const char* name : {"VitalityStat", "MightStat", "AgilityStat", "DefenseStat", "LuckStat"}) {
         Obj s = engine::obj_prop(wheel, name);
         const std::string label = shown_text(engine::obj_prop(s, "AttributeLabel"));
@@ -93,53 +98,6 @@ std::vector<Section> sections(Obj sheet) {
     }
     if (!attrs.lines.empty()) out.push_back(std::move(attrs));
     return out;
-}
-
-Obj live_overview() {
-    Obj o = engine::resolve(g_overview);
-    if (!o || hidden(o) || !engine::bool_prop(o, "bIsActive").value_or(true)) return {};
-    return o;
-}
-
-}  // namespace
-
-std::string summary(Obj overview) {
-    if (engine::ref(overview) != g_overview) {
-        g_overview = engine::ref(overview);
-        g_reviewing = false;
-    }
-    Obj sheet = sheet_of(overview);
-    return sheet ? headline(sheet) : std::string();
-}
-
-bool open() { return static_cast<bool>(live_overview()); }
-
-// Next/previous fighter: the next section, said with its first line (the first is the headline);
-// next/previous line: the lines within it, stopping at the ends.
-void on_review(core::Command c) {
-    Obj overview = live_overview();
-    if (!overview) return;
-    const auto secs = sections(sheet_of(overview));
-    const size_t n = secs.size();
-    const bool moving_section = c == core::Command::NextFighter || c == core::Command::PreviousFighter;
-    if (!g_reviewing || moving_section) {
-        if (!g_reviewing) g_section = c == core::Command::PreviousFighter ? n - 1 : 0;
-        else g_section = c == core::Command::PreviousFighter ? (g_section + n - 1) % n : (g_section + 1) % n;
-        g_reviewing = true;
-        g_line = 0;
-        const Section& s = secs[std::min(g_section, n - 1)];
-        const std::string text = core::MessageBuilder().add(s.name).add(s.lines.front()).build();
-        log::write("sheet", std::format("section -> \"{}\"", text));
-        speech::speak(text);
-        return;
-    }
-    g_section = std::min(g_section, n - 1);
-    const auto& lines = secs[g_section].lines;
-    if (c == core::Command::NextLine && g_line + 1 < lines.size()) ++g_line;
-    if (c == core::Command::PreviousLine && g_line > 0) --g_line;
-    g_line = std::min(g_line, lines.size() - 1);
-    log::write("sheet", std::format("line {} -> \"{}\"", g_line, lines[g_line]));
-    speech::speak(lines[g_line]);
 }
 
 }  // namespace e33::ui::sheet

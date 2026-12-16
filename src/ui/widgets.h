@@ -33,7 +33,7 @@ std::vector<std::string> text_parts(Obj w);
 // ones the Blueprint doesn't expose as a variable. Walks panels only, from the root.
 Obj named_widget(Obj user_widget, std::string_view name);
 // A DynamicEntryBox's entries (widgets it made at run time), in order.
-std::vector<Obj> dynamic_entries(Obj box);
+std::vector<Obj> dynamic_entries(Obj box);  // the shown entries of a shown box
 
 // Text of the named property on `owner`: a widget (read with text_of) or an FText field.
 std::string text_of_prop(Obj owner, std::string_view prop);

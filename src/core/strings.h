@@ -56,7 +56,7 @@ inline std::string player_turn(std::string_view name, std::string_view hp_text, 
     return std::format("{}'s turn. {}, {} AP", name, hp_text, ap);
 }
 inline std::string enemy_turn(std::string_view name) { return std::format("{}'s turn", name); }
-inline std::string defeated(std::string_view name) { return std::format("{} defeated", name); }
+inline constexpr std::string_view defeated = "defeated";  // after the name and the killing blow's numbers
 inline constexpr std::string_view battle_actions = "Actions";
 inline constexpr std::string_view gradient_attack = "Gradient attack";
 inline constexpr std::string_view wheel_skills = "Skills";
@@ -76,12 +76,20 @@ inline constexpr std::string_view health = "health";
 inline constexpr std::string_view scaling = "scaling";  // a weapon's grade letter for an attribute
 // Skill tree nodes: what the game shows by colour and by whether a cost shows.
 inline constexpr std::string_view learned = "learned";
+// A value and what it will become ("Vitality 0 to 2", "Health 150 to 165"): the game's arrow.
+inline std::string value_to(std::string_view now, std::string_view next) { return std::format("{} to {}", now, next); }
+inline std::string lumina_cost(std::string_view n) { return std::format("Lumina cost {}", n); }
 inline constexpr std::string_view cant_afford = "can't afford";
-inline std::string skill_points(std::string_view n) { return std::format("{} points", n); }
+inline std::string skill_points(std::string_view n) { return std::format("{} {}", n, n == "1" ? "point" : "points"); }
 inline constexpr std::string_view enemy = "enemy";
 inline constexpr std::string_view timeline = "Timeline";
 inline constexpr std::string_view not_in_battle = "Not in battle.";
 // A defense popup ("Dodge") over an enemy: your attack missed it.
+// How a QTE press went, as the ring shows it: the Perfect notification, or its corners turning
+// orange (success) or red (miss: too early, too late, or no press).
+inline constexpr std::string_view qte_perfect = "Perfect";
+inline constexpr std::string_view qte_success = "Success";
+inline constexpr std::string_view qte_miss = "Miss";
 inline std::string popup_on(std::string_view who, std::string_view text) { return std::format("{}, {}", who, text); }
 // Free aim opened; shots cost AP, which the AP counter shows.
 inline std::string free_aim(std::string_view ap) { return std::format("Free aim, {} AP", ap); }
@@ -121,6 +129,31 @@ inline std::string aim_point_gone(std::string_view name) { return std::format("{
 inline std::string shield(std::string_view n) { return std::format("Shield {}", n); }
 inline std::string ap_line(std::string_view n) { return std::format("{} AP", n); }
 inline std::string mechanic(std::string_view name, std::string_view value) { return std::format("{}, {}", name, value); }
+// Each character's gauge on their battle portrait, named as the game's skill tree groups them.
+// Values are the game's own words (enum display names: EAttackType, E_Perfection_Ranks,
+// E_Transform_Masks_Mechanic, E_UniqueMechanic_Foretell_ChargeType).
+inline constexpr std::string_view mech_overcharge = "Overcharge";
+inline constexpr std::string_view mech_stains = "Stains";
+// A skill's row of stain icons (its ProducedStains, shown on the tooltip and the battle button).
+inline std::string generates(std::string_view stains) { return std::format("Generates {}", stains); }
+inline constexpr std::string_view mech_stance = "Stance";
+inline constexpr std::string_view mech_foretell = "Foretell";
+inline constexpr std::string_view mech_perfection = "Rank";
+inline constexpr std::string_view mech_mask = "Mask";
+inline constexpr std::string_view mech_none = "none";
+// EAttackType by value: 0 Invalid, 1 Physical, 2 Fire, 3 Ice, 4 Lightning, 5 Earth, 6 Dark, 7 Light, 8 Void.
+inline constexpr std::array<std::string_view, 9> elements = {"", "Physical", "Fire", "Ice", "Lightning", "Earth", "Dark", "Light", "Void"};
+// E_Perfection_Ranks by value: 0 Invalid, then D, C, B, A, S.
+inline constexpr std::array<std::string_view, 6> ranks = {"", "D", "C", "B", "A", "S"};
+// E_Transform_Masks_Mechanic by value: 0 Invalid, then the masks.
+inline constexpr std::array<std::string_view, 6> masks = {"", "Balanced", "Heavy", "Caster", "Agile", "Almighty"};
+inline constexpr std::string_view charge_sun = "Sun";
+inline constexpr std::string_view charge_moon = "Moon";
+inline constexpr std::string_view charge_twilight = "Twilight";
+inline std::string charge(std::string_view kind, std::string_view count) { return std::format("{} {}", kind, count); }
+// Verso's rank and how far its gauge has filled towards the next: "B, 40%".
+inline std::string rank_gauge(std::string_view rank, int percent) { return std::format("{}, {}%", rank, percent); }
+inline constexpr std::string_view no_mechanic = "No gauge";
 inline std::string of(std::string_view a, std::string_view b) { return std::format("{} of {}", a, b); }
 inline std::string statuses(std::string_view list) { return std::format("Status: {}", list); }
 inline constexpr std::string_view no_statuses = "No status effects";
@@ -139,10 +172,11 @@ inline constexpr std::array<std::string_view, 20> xbox_buttons = {
     "right stick up", "right stick down", "right stick left", "right stick right"};
 
 // In core::Command order.
-inline constexpr std::array<std::string_view, 22> command_names = {
+inline constexpr std::array<std::string_view, 27> command_names = {
     "next item", "previous item", "next category", "previous category", "where is it",
     "guide me", "autowalk", "stop", "facing", "snap camera to compass", "snap camera left", "snap camera right", "ledge guard", "objective", "help", "settings", "repeat last line", "reset speech",
-    "next fighter", "previous fighter", "next detail", "previous detail"};
+    "next fighter", "previous fighter", "next detail", "previous detail", "character gauge",
+    "explore sounds", "drop mark", "delete mark", "rename mark"};
 
 inline constexpr std::string_view mod_layer = "mod";
 
@@ -185,6 +219,13 @@ inline constexpr std::string_view directions_camera = "camera";
 inline constexpr std::string_view directions_compass = "compass";
 inline constexpr std::string_view set_cue_volume = "Sound cue volume";
 inline constexpr std::string_view set_climb_guide = "Climbing wall guidance";
+inline constexpr std::string_view set_explore = "Explore sounds at start";
+inline constexpr std::string_view set_explore_walls = "Explore: wall hum";
+inline constexpr std::string_view set_explore_things = "Explore: loot and objects";
+inline constexpr std::string_view set_explore_people = "Explore: people";
+inline constexpr std::string_view set_explore_exits = "Explore: exits";
+inline constexpr std::string_view set_explore_traversal = "Explore: ladders, ropes, grapples, jump spots and climbing walls";
+inline constexpr std::string_view set_explore_breakables = "Explore: crates and barrels to smash";
 // In ClimbGuide's order.
 inline constexpr std::array<std::string_view, 4> climb_guide_values = {"speech and sounds", "speech", "sounds", "off"};
 inline constexpr std::string_view names_playstation = "PlayStation";
@@ -232,7 +273,7 @@ inline std::string metres(int m) { return m == 1 ? std::string("1 metre") : std:
 inline std::string facing(std::string_view compass) { return std::format("Facing {}", compass); }
 
 // Scanner categories, in the order next category cycles through them.
-inline constexpr std::array<std::string_view, 6> categories = {"Everything", "People", "Objects", "Exits", "Enemies", "Story triggers"};
+inline constexpr std::array<std::string_view, 7> categories = {"Everything", "People", "Objects", "Exits", "Enemies", "Story triggers", "Marks"};
 inline std::string category(std::string_view name, size_t count) {
     return count ? std::format("{}, {}", name, count) : std::format("{}, none nearby", name);
 }
@@ -289,6 +330,7 @@ inline constexpr std::string_view ladder = "ladder";
 inline constexpr std::string_view rope = "rope";
 inline constexpr std::string_view grapple_point = "grapple point";
 inline constexpr std::string_view climbing_wall = "climbing wall";
+inline constexpr std::string_view expedition_flag = "Expedition flag";
 // Ways on from a handhold, in WallDir's order (clockwise from up).
 inline constexpr std::array<std::string_view, 8> wall_dirs = {"up", "up right", "right", "down right", "down", "down left", "left", "up left"};
 // On a handhold: the ways to other holds ("up, left"), then getting off if this hold allows it.
@@ -311,12 +353,32 @@ inline std::string now(std::string_view what) { return std::format("Now: {}", wh
 inline constexpr std::string_view ledge_guard_on = "Ledge guard on.";
 inline constexpr std::string_view ledge_guard_off = "Ledge guard off.";
 inline constexpr std::string_view cues_off = "Navigation sounds are off in the settings.";
-inline constexpr std::array<std::string_view, 14> cue_names = {
+inline constexpr std::array<std::string_view, 24> cue_names = {
     "edge warning", "warning for a drop that sends you back to a checkpoint", "jump coming up", "ladder, rope, grapple or climbing wall coming up",
     "beacon, towards the next turn", "arrived",
     "climbing wall: a way on from your handhold, one each, panned left or right and higher for up",
     "battle: this attack can only be parried", "battle: this attack can only be dodged", "battle: gradient attack, counter it",
-    "battle: jump counter, press now", "battle: Q T E, press now",
-    "free aim: tone from the nearest target, higher when it's above, quicker when you're close", "free aim: on target"};
+    "battle: jump counter, press now", "battle: Q T E, window open", "battle: Q T E, perfect zone, press now",
+    "free aim: tone from the nearest target, higher when it's above, quicker when you're close", "free aim: on target",
+    "explore: wall ahead", "explore: wall to the right", "explore: wall to the left", "explore: wall behind",
+    "explore: loot", "explore: something to use", "explore: a person", "explore: an exit",
+    "explore: a crate, barrel or lamp to smash"};
+
+// ---- Explore mode ----
+inline constexpr std::string_view explore_on = "Explore sounds on.";
+inline constexpr std::string_view explore_off = "Explore sounds off.";
+inline constexpr std::string_view mark = "Mark";
+inline constexpr std::string_view mark_prompt = "Name the mark. Enter saves, Escape cancels.";
+inline std::string rename_prompt(std::string_view name) { return std::format("Rename {}. Enter saves, Escape cancels.", name); }
+inline std::string marked(std::string_view name) { return std::format("Marked {}", name); }
+inline std::string renamed(std::string_view name) { return std::format("Renamed {}", name); }
+inline std::string delete_again(std::string_view name) { return std::format("Press again to delete {}", name); }
+inline std::string mark_deleted(std::string_view name) { return std::format("{} deleted", name); }
+inline constexpr std::string_view no_mark_selected = "Select a mark first, in the Marks category.";
+inline constexpr std::string_view marks_unsaved = "Couldn't save the marks file.";
+// The text prompt.
+inline constexpr std::string_view char_space = "space";
+inline constexpr std::string_view text_blank = "blank";
+inline constexpr std::string_view text_full = "Name is full";
 
 }  // namespace e33::strings

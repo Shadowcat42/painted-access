@@ -4,6 +4,7 @@
 // because the game often fills the text in after activation or updates it in place.
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <format>
 #include <functional>
@@ -137,12 +138,80 @@ std::string read_notif_line(Obj line) {
 // this is the rest: description and AP cost. For a secret skill the game hides all that
 // (TooltipGrid) and shows only LockedBox (LockItemText: what unlocks it).
 std::string read_skill_tooltip(Obj t) {
-    if (Obj locked = engine::obj_prop(t, "LockedBox"); locked && !hidden(locked)) return text_of_prop(t, "LockItemText");
-    if (Obj grid = engine::obj_prop(t, "TooltipGrid"); grid && hidden(grid)) return {};
+    auto s = review::skill_section(t);
+    if (!s) return {};
+    // On the skills page focus already said the AP cost ("Immolation, 2 AP"); the skill tree's
+    // node says name and state, so there the tooltip's cost is new.
+    bool in_list = false;
+    for (Obj o = engine::outer(t); o && !in_list; o = engine::outer(o)) in_list = engine::is_a(o, "WBP_GM_SkillsList_C");
+    const std::string ap = strings::ap_cost(text_of_prop(t, "APIcon"));
     core::MessageBuilder mb;
-    if (std::string ap = text_of_prop(t, "APIcon"); !ap.empty()) mb.add(strings::ap_cost(ap));
-    mb.add(text_of_prop(t, "SkillDescription"));
-    for (Obj e : dynamic_entries(engine::obj_prop(t, "DynamicEntryBox_AdditionalEffects"))) mb.add(text_of(e));
+    // A secret skill's section is "locked" and what unlocks it; the node already said "locked".
+    for (const auto& l : s->lines)
+        if (!(in_list && l == ap)) mb.add(l);
+    return mb.build();
+}
+
+// The weapons list's card for the focused weapon (WBP_WeaponsList.NavigatedWeaponTooltip): name
+// and level were said by focus, so the rest. Hidden when the player hides the cards (TooltipGrid).
+std::string read_weapon_tooltip(Obj t) {
+    for (Obj o = engine::outer(t); o; o = engine::outer(o))
+        if (engine::is_a(o, "WBP_WeaponsList_C")) {
+            if (Obj grid = engine::obj_prop(o, "TooltipGrid"); grid && hidden(grid)) return {};
+            break;
+        }
+    auto s = review::weapon_section(t);
+    if (!s) return {};
+    core::MessageBuilder mb;
+    for (size_t i = 1; i < s->lines.size(); ++i) mb.add(s->lines[i]);
+    return mb.build();
+}
+
+// The attributes page as it opens, and when points are confirmed: the points to spend ("3 Points
+// Available"). The shown number is the preview's, which changes with every point moved (and was
+// said twice, 2026-12-15); the character's own count changes only when points are confirmed.
+std::string read_attribute_points(Obj panel) {
+    const auto pts = engine::call_number(engine::obj_prop(panel, "CurrentCharacterData"), "GetAttributePointsToAssign", "ReturnValue");
+    if (!pts) return {};
+    return std::format("{} {}", static_cast<int>(*pts), text_of(named_widget(panel, "CommonTextBlock")));
+}
+
+// The character menu's portraits (WBP_CharacterSelector): the selected character's name, said as
+// the menu opens and on each switch. The portraits are pictures only; the name stands in for them.
+// The game's own name (GetCharacterDisplayName), cached per character: polled every tick.
+std::string read_selected_character(Obj selector) {
+    static std::vector<std::pair<engine::Ref, std::string>> cache;
+    Obj c = engine::obj_prop(selector, "SelectedCharacter");
+    if (!c) return {};
+    const engine::Ref r = engine::ref(c);
+    for (const auto& [ref, name] : cache)
+        if (ref == r) return name;
+    engine::Call call(c, "GetCharacterDisplayName");
+    if (!call || !call.invoke()) return {};
+    std::string name = call.text("CharacterDisplayName").value_or("");
+    if (!name.empty()) cache.emplace_back(r, name);
+    if (cache.size() > 16) cache.erase(cache.begin());
+    return name;
+}
+
+// The pictos list's card for the focused picto (WBP_PictoTooltip): name and level were said by
+// focus, so the rest: stats, Lumina cost, description.
+std::string read_picto_tooltip(Obj t) {
+    if (hidden(t)) return {};
+    auto s = review::picto_section(engine::obj_prop(t, "WBP_PictoCartridge"));
+    if (!s) return {};
+    core::MessageBuilder mb;
+    for (size_t i = 1; i < s->lines.size(); ++i) mb.add(s->lines[i]);
+    return mb.build();
+}
+
+// The skill tree (WBP_Panel_SkillTree) as it opens: the points to spend and, away from a Rest
+// Point, the notice that skills can't be learnt here (ReadOnlyText, shown only then).
+std::string read_skill_tree(Obj p) {
+    core::MessageBuilder mb;
+    if (std::string pts = text_of_prop(p, "AvailableSkillPoints"); !pts.empty())
+        mb.add(std::format("{} {}", pts, text_of_prop(p, "AvailableSkillPointsTitle")));
+    mb.add(text_of_prop(p, "ReadOnlyText"));
     return mb.build();
 }
 
@@ -173,6 +242,11 @@ const std::vector<Spec>& specs() {
         {"WBP_GM_CharacterOverview_C", {}, Mode::Context, sheet::summary, 300},
         // Started by focus on a skill tree node; queued after the node's own line.
         {"WBP_SkillTooltip_C", {}, Mode::Queue, read_skill_tooltip, 200},
+        {"WBP_PictoTooltip_C", {}, Mode::Queue, read_picto_tooltip, 200},
+        {"WBP_WeaponTooltip_C", {}, Mode::Queue, read_weapon_tooltip, 200},
+        {"WBP_AttributesStatsPanel_C", {}, Mode::Context, read_attribute_points, 300},
+        {"WBP_CharacterSelector_C", {}, Mode::Context, read_selected_character},
+        {"WBP_Panel_SkillTree_C", {}, Mode::Context, read_skill_tree, 300},
     };
     return s;
 }
@@ -275,6 +349,7 @@ void check(Watch& w, Obj obj) {
 namespace screens {
 
 void on_activated(Obj screen) {
+    review::on_activated(screen);
     const Spec* spec = spec_for(screen);
     if (!spec) {
         // Unknown screen: log a sample of its text so the next version can read it properly.
@@ -333,6 +408,18 @@ void tick() {
         }
         check(g_watches[i], o);
         ++i;
+    }
+}
+
+// The short tutorial hints the game pops up in the world ("HINT_Climb", "HINT_Grapple", from
+// BP_GameAction_Hint trigger zones) are never activated as screens: none was ever read (Spring
+// Meadows, 2026-12-15: the grapple hint showed for 3.8 s, silent). Their appear animation ends
+// each time one shows, so that starts the reading. The widget may be reused for the next hint;
+// on_activated starts its reading afresh each time.
+void on_appeared(Obj widget) {
+    if (engine::is_a(widget, "WBP_TutorialHint_C")) {
+        log::write("screen", std::format("tutorial hint shown {}", engine::name(widget)));
+        on_activated(widget);
     }
 }
 

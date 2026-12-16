@@ -50,8 +50,13 @@ The player's own layout, made the defaults on 2026-12-12. D-pad down is still fr
 | help (every binding), outside battle; in battle it's the settings menu's last entry | D-pad left | F1 |
 | repeat last line (anywhere) | D-pad down | F3 |
 | reset speech | L3 | F9 |
-| next / previous fighter, in battle (review lists); next / previous section on the victory screen and the character page | right stick right / left | `]` / `[` |
+| next / previous fighter, in battle (review lists); next / previous section on the victory screen and the menu pages (character, skills, skill tree, pictos) | right stick right / left | `]` / `[` |
 | next / previous detail of that fighter, or line of that section | right stick down / up | Page Down / Page Up |
+| character gauge, in battle: the current character's (Overcharge, Stains, Stance, Foretell, Rank, Mask); on an enemy's turn, each party member's | X | `\` |
+| explore sounds on/off (wall hum and pings; docs/navigation.md, Explore mode) | right stick down | L |
+| drop mark (then type its name; Enter saves, Escape cancels) | none | K |
+| delete the selected mark (press twice) | none | J |
+| rename the selected mark | none | H |
 
 Buttons pressed while Select is held never reach the game, even if Select is let go first.
 

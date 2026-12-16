@@ -9,6 +9,7 @@
 // when they open or switch column (polled: they open through Blueprint calls the hook can't see).
 // Timing and feedback cues, and free aim, are in combat_cues.cpp.
 #include <algorithm>
+#include <tuple>
 #include <chrono>
 #include <format>
 #include <string>
@@ -212,6 +213,9 @@ std::string describe_skill_button(Obj button, int index) {
     mb.add(title);
     const std::string ap = text_of_prop(button, "WBP_HUD_AP_ICO");
     if (!ap.empty()) mb.add(strings::ap_cost(ap));
+    // Lune's skills show the stains they generate as a row of icons (BP_SkillDataComponent_StainsMechanic.ModifySkillButton).
+    for (Obj e : dynamic_entries(engine::obj_prop(button, "DynamicEntryBox_AdditionalEffects")))
+        if (std::string st = review::produced_stains(e); !st.empty()) mb.add(strings::generates(st));
     // The count sits in Overlay_ItemCountContainer; when that's hidden the number isn't on screen
     // even though the text block itself is "visible" (skills were reading a stray "2 left").
     Obj stock = engine::obj_prop(button, "TextBlock_ItemStock_Value");
@@ -393,8 +397,15 @@ void check_enemies(Obj manager) {
 // A status gained or ended on anyone: "Gustave, Silence"; "Gustave, Silence ended". Queued.
 // What a fighter has when first seen (battle start) is recorded without speaking.
 void check_statuses(Obj manager) {
-    std::vector<Obj> everyone = engine::obj_array_prop(manager, "PlayerCharacters");
-    for (Obj e : engine::obj_array_prop(manager, "Enemies")) everyone.push_back(e);
+    // The dead too: the manager moves a fighter from PlayerCharacters / Enemies to
+    // DeadPlayerCharacters / DeadEnemies the moment it dies (OnEnemyKilled), so the killing blow
+    // would otherwise go unseen.
+    std::vector<Obj> everyone;
+    for (const char* list : {"PlayerCharacters", "Enemies", "DeadPlayerCharacters", "DeadEnemies"}) {
+        for (Obj c : engine::obj_array_prop(manager, list)) {
+            if (c && !contains(everyone, c)) everyone.push_back(c);
+        }
+    }
     for (Obj c : everyone) {
         Obj stats = stats_of(c);
         if (!stats) continue;
@@ -543,7 +554,8 @@ bool check_hp(Obj manager, bool flush) {
                 next[stats.p] = w;
                 continue;
             }
-            const std::string line = hp <= 0 ? strings::defeated(i.name) : mb.build();
+            if (hp <= 0) mb.add(strings::defeated);  // the killing blow's numbers, then "defeated"
+            const std::string line = mb.build();
             log::write("battle", std::format("hp {}", line));
             speech::speak(line, false);
             spoke = true;
@@ -659,13 +671,59 @@ std::vector<Obj> review_fighters(Obj manager) {
     return out;
 }
 
-// "Overcharge" from WBP_PortraitUniqueMechanic_Overcharge_C.
-std::string mechanic_name(Obj widget) {
-    std::string n = engine::class_name(widget);
-    constexpr std::string_view prefix = "WBP_PortraitUniqueMechanic_";
-    if (n.starts_with(prefix)) n = n.substr(prefix.size());
-    if (n.ends_with("_C")) n.resize(n.size() - 2);
-    return n;
+// The gauge on a party member's portrait (WBP_HUD_Battle_CharacterPortrait.WBP_UniqueMecanic, the
+// widget the character's unique mechanic component made), as the portrait shows it. Empty when the
+// character has none. Each class read as its script draws it:
+// - Overcharge (Gustave): its text, "3, /10".
+// - Stances (Maelle): StanceText, the stance's display name.
+// - Stains (Lune): four slots (left, top, right, bottom) coloured from StainComponentRef's
+//   StainQueue, an EAttackType per slot; Invalid slots are hidden.
+// - ForetellState (Sciel): Sun, Moon and Twilight counts, each overlay collapsed at zero.
+// - Perfection letter (Verso): the component's rank letter, and the gauge's fill to the next rank
+//   (CurrentPercentage, 0..1; set by SetPerfectionGauge).
+// - Mask (Monoco): the TransformMaskComponent's CurrentMask, drawn as that mask's icon.
+std::string mechanic_line(Obj fighter) {
+    Obj mech = engine::obj_prop(engine::obj_prop(stats_of(fighter), "CharacterBattleSlotWidget"), "WBP_UniqueMecanic");
+    if (!mech) return {};
+    const auto named = [](std::string_view name, std::string_view value) { return strings::mechanic(name, value); };
+    const auto pick = [](const auto& names, int v) -> std::string_view {
+        return v > 0 && v < static_cast<int>(names.size()) ? names[static_cast<size_t>(v)] : std::string_view{};
+    };
+    if (engine::is_a(mech, "WBP_PortraitUniqueMechanic_Stains_C")) {
+        // Each element counted: two Ice stains are two slots of the same colour ("2 Ice, Light").
+        std::vector<std::string_view> stains;
+        for (uint8_t e : engine::byte_array_prop(engine::obj_prop(mech, "StainComponentRef"), "StainQueue")) stains.push_back(pick(strings::elements, e));
+        const std::string list = core::counted_list(stains);
+        return named(strings::mech_stains, list.empty() ? strings::mech_none : std::string_view(list));
+    }
+    if (engine::is_a(mech, "WBP_UniqueMechanicForetellState_C")) {
+        core::MessageBuilder mb;
+        for (const auto& [text, overlay, kind] : {std::tuple{"SunChargesText", "SunOverlay", strings::charge_sun},
+                                                  std::tuple{"MoonChargesText", "MoonOverlay", strings::charge_moon},
+                                                  std::tuple{"TwilightChargesText", "TwilightOverlay", strings::charge_twilight}}) {
+            if (hidden(engine::obj_prop(mech, overlay))) continue;
+            const std::string n = text_of(engine::obj_prop(mech, text));
+            if (!n.empty() && n != "0") mb.add(strings::charge(kind, n));
+        }
+        const std::string list = mb.build();
+        return named(strings::mech_foretell, list.empty() ? strings::mech_none : std::string_view(list));
+    }
+    if (engine::is_a(mech, "WBP_Perfection_Letter_Gauge_C")) {
+        const std::string_view rank = pick(strings::ranks, engine::byte_prop(engine::obj_prop(mech, "PerfectionComponent"), "CurrentRank").value_or(0));
+        if (rank.empty()) return {};
+        const double fill = engine::number_prop(mech, "CurrentPercentage").value_or(0);
+        return named(strings::mech_perfection, strings::rank_gauge(rank, static_cast<int>(std::clamp(fill, 0.0, 1.0) * 100 + 0.5)));
+    }
+    if (engine::is_a(mech, "WBP_MaskWidget_C")) {
+        const std::string_view mask = pick(strings::masks, engine::byte_prop(engine::obj_prop(mech, "TransformMaskComponent"), "CurrentMask").value_or(0));
+        return mask.empty() ? std::string() : named(strings::mech_mask, mask);
+    }
+    const std::string value = core::gauge_words(text_of(mech));
+    if (value.empty()) return {};
+    if (engine::is_a(mech, "WBP_PortraitUniqueMechanic_Overcharge_C")) return named(strings::mech_overcharge, value);
+    if (engine::is_a(mech, "WBP_PortraitUniqueMechanic_Stances_C")) return named(strings::mech_stance, value);
+    log::write("battle", std::format("unknown gauge widget {}: \"{}\"", engine::class_name(mech), value));
+    return value;
 }
 
 std::vector<std::string> review_lines(Obj fighter, Obj manager) {
@@ -692,9 +750,7 @@ std::vector<std::string> review_lines(Obj fighter, Obj manager) {
         lines.push_back(strings::shield(std::to_string(shield)));
     }
     if (party) {
-        Obj mech = engine::obj_prop(engine::obj_prop(stats, "CharacterBattleSlotWidget"), "WBP_UniqueMecanic");
-        const std::string value = mech ? core::gauge_words(text_of(mech)) : std::string();
-        if (!value.empty()) lines.push_back(strings::mechanic(mechanic_name(mech), value));
+        if (std::string m = mechanic_line(fighter); !m.empty()) lines.push_back(std::move(m));
     }
     const auto statuses = shown_statuses(stats);
     for (const auto& [buff, name] : statuses) lines.push_back(name);
@@ -707,6 +763,34 @@ std::vector<std::string> review_lines(Obj fighter, Obj manager) {
 namespace battle {
 
 void on_review_inner(core::Command c);
+// Mod + X: the gauge of whoever's turn it is; on an enemy's turn, every living party member's,
+// each with its name.
+void speak_mechanic() {
+    Obj manager = engine::resolve(g_manager);
+    if (!active()) {
+        speech::speak(strings::not_in_battle);
+        return;
+    }
+    const auto party = engine::obj_array_prop(manager, "PlayerCharacters");
+    Obj current = engine::obj_prop(manager, "CurrentCharacter");
+    std::string text;
+    if (contains(party, current)) {
+        text = mechanic_line(current);
+    } else {
+        for (Obj c : party) {
+            const CharInfo i = info_of(c);
+            if (i.hp <= 0) continue;
+            const std::string m = mechanic_line(c);
+            if (m.empty()) continue;
+            if (!text.empty()) text += ". ";
+            text += strings::mechanic(i.name, m);
+        }
+    }
+    if (text.empty()) text = strings::no_mechanic;
+    log::write("battle", std::format("gauge -> \"{}\"", text));
+    speech::speak(text);
+}
+
 void on_review(core::Command c) {
     const auto t0 = Clock::now();
     on_review_inner(c);
@@ -833,6 +917,7 @@ void tick() {
         // Battle over (or not started yet): once it has had enemies, let the manager go; the next
         // battle's manager announces itself.
         if (!g_enemies.empty()) {
+            check_hp(manager, true);  // the last enemy's killing blow, said before letting go
             log::write("battle", "end");
             reset_battle();
             g_manager = {};

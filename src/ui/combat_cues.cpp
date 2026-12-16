@@ -402,6 +402,81 @@ void world_aim() {
 
 Clock::time_point g_next_poll{};
 
+// ---- QTE rings (WBP_HUD_QTE_C, one per sequence track) ----
+// The window opens when the ring's appear animation ends (PreDuration after StartQTE; the
+// timeline's window start is the same moment, BP_BattleSequenceTimeline.OnSkillComboWindowPreReached).
+// A press in its last quarter is perfect (IsInPerfectWindow). When the game grades the press, or
+// the window runs out, the ring's base class clears IsActive and PlayFinalAnimation tints the
+// corners: red for a miss, orange for a success, white with Automatic QTE; a perfect press also
+// plays the Perfect notification (Anim_Perfect). Grading runs Blueprint to Blueprint, so it is
+// polled here.
+struct Qte {
+    engine::Ref widget;
+    bool active = false;
+    bool automatic = false;
+    Clock::time_point perfect_at{};  // the perfect zone's start, once the window is open
+};
+std::vector<Qte> g_qtes;
+
+Qte& track_qte(Obj w) {
+    const engine::Ref r = engine::ref(w);
+    for (Qte& q : g_qtes) {
+        if (q.widget == r) return q;
+    }
+    g_qtes.push_back({r});
+    return g_qtes.back();
+}
+
+bool anim_playing(Obj widget, std::string_view anim) {
+    engine::Call c(widget, "IsAnimationPlaying");
+    if (!c) return false;
+    c.obj_arg("InAnimation", engine::obj_prop(widget, anim));
+    return c.invoke() && c.boolean().value_or(false);
+}
+
+void qte_result(Obj w) {
+    const auto corner = engine::number_field(engine::struct_prop(engine::obj_prop(w, "Image_Angle_ArtDeco_Right"), "ColorAndOpacity"), "G");
+    const bool perfect = anim_playing(w, "Anim_Perfect");
+    const double g = corner.value_or(-1);
+    std::string_view word;
+    // Seen in game (2026-12-15): perfect 0.60 (orange) with the Perfect animation, success 1.00
+    // (white), miss 0.05 (red). Automatic QTE never gets here.
+    if (perfect) word = strings::qte_perfect;
+    else if (g >= 0.8) word = strings::qte_success;
+    else if (g >= 0 && g < 0.2) word = strings::qte_miss;
+    log::write("battle", std::format("QTE result: corner green {:.2f}, perfect anim {} -> {}", g, perfect, word.empty() ? "(none)" : word));
+    // A failed press grades every ring of the skill at once (BP_QTEManager.OnSkillComboAction): one word.
+    static Clock::time_point last_at{};
+    static std::string_view last_word;
+    const auto now = Clock::now();
+    if (word.empty() || (word == last_word && now - last_at < std::chrono::milliseconds(100))) return;
+    last_word = word;
+    last_at = now;
+    speech::speak(word);
+}
+
+void check_qtes() {
+    const auto now = Clock::now();
+    for (auto it = g_qtes.begin(); it != g_qtes.end();) {
+        Obj w = engine::resolve(it->widget);
+        if (!w) {
+            it = g_qtes.erase(it);
+            continue;
+        }
+        const bool active = engine::bool_prop(w, "IsActive").value_or(false);
+        if (active && it->perfect_at != Clock::time_point{} && now >= it->perfect_at) {
+            it->perfect_at = {};
+            audio::play(audio::Cue::QtePerfect);
+        }
+        if (it->active && !active) {
+            it->perfect_at = {};
+            if (!it->automatic) qte_result(w);
+        }
+        it->active = active;
+        ++it;
+    }
+}
+
 }  // namespace
 
 namespace cues {
@@ -443,12 +518,17 @@ std::vector<std::string> aim_point_names(Obj enemy) {
 }
 
 void reset() {
+    g_qtes.clear();
     g_attack_bits.clear();
     g_jump_window.clear();
     stop_aim();
 }
 
 void on_construct(Obj widget) {
+    if (engine::is_a(widget, "WBP_HUD_QTE_C")) {
+        track_qte(widget);
+        return;
+    }
     const bool parried = engine::is_a(widget, "WBP_JRPG_Countered_C");
     if (!parried && !engine::is_a(widget, "WBP_JRPG_Missed_C")) return;
     std::string text = text_of(widget);
@@ -470,7 +550,13 @@ void on_qte_window(Obj qte) {
     const bool automatic = autoqte && autoqte.invoke() && autoqte.boolean().value_or(false);
     log::write("battle", std::format("QTE window open (validity {:.3f} s real){}",
                                      engine::number_prop(qte, "ValidityDurationRealTime").value_or(-1), automatic ? ", automatic" : ""));
-    if (!automatic) audio::play(audio::Cue::QteWindow);
+    Qte& q = track_qte(qte);
+    q.active = true;
+    q.automatic = automatic;
+    if (automatic) return;
+    audio::play(audio::Cue::QteWindow);
+    const double validity = engine::number_prop(qte, "ValidityDurationRealTime").value_or(0);
+    if (validity > 0) q.perfect_at = Clock::now() + std::chrono::microseconds(static_cast<int64_t>(validity * 0.75 * 1e6));
 }
 
 void frame() {
@@ -481,6 +567,7 @@ void frame() {
         if (g_aim.world) stop_aim();
         check_attacks(manager);
         check_jump_counter(manager);
+        check_qtes();
         battle_aim(manager);
     } else {
         if (!g_attack_bits.empty() || !g_jump_window.empty()) {

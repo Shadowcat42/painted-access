@@ -68,3 +68,49 @@ TEST_CASE("bar percentages") {
     CHECK(bar_percent(0, 336) == 0);
     CHECK(bar_percent(10, 0) == 0);
 }
+
+TEST_CASE("stain and status icons are named, and repeats counted") {
+    CHECK(clean_game_text("<keyword id=\"Consume_Earth\">Consumes</> <img id=\"Stain_Earth\"/> <img id=\"Stain_Earth\"/>: Costs 0 AP") ==
+          "Consumes 2 Earth Stains: Costs 0 AP");
+    CHECK(clean_game_text("Consumes <img id=\"Stain_Ice\"/><img id=\"Stain_Fire\"/> for more") == "Consumes Ice Stain Fire Stain for more");
+    CHECK(clean_game_text("<img id=\"Stain_Generic\"/> and more") == "Stain and more");
+    // A keyword tag styles its own word: the word is read once.
+    CHECK(clean_game_text("and 3 <keyword id=\"StatusEffect_Burn\">Burn</>. 1 hit.") == "and 3 Burn. 1 hit.");
+}
+
+TEST_CASE("sentences split a description for review") {
+    CHECK(sentences("Deals medium Ice damage. 1 hit. Consumes 2 Earth Stains : Costs 0 AP") ==
+          std::vector<std::string>{"Deals medium Ice damage.", "1 hit.", "Consumes 2 Earth Stains : Costs 0 AP"});
+    CHECK(sentences("Heals 30-50% Health.\nCosts 0 AP") == std::vector<std::string>{"Heals 30-50% Health.", "Costs 0 AP"});
+    CHECK(sentences("") .empty());
+    CHECK(sentences("Version 1.5 works") == std::vector<std::string>{"Version 1.5 works"});
+}
+
+TEST_CASE("description lines keep the game's line breaks") {
+    const char* raw = "Deals low single target <keyword id=\"Element_Fire\">Fire</> damage and 3 <keyword id=\"StatusEffect_Burn\">Burn</>. 1 hit.\n"
+                      "Applies 2 more <keyword id=\"StatusEffect_Burn\">Burns</> if the target is <keyword id=\"StatusEffect_Mark\">Marked</>\n"
+                      "<keyword id=\"Consume_Ice\">Consumes</> <img id=\"Stain_Ice\"/> for increased damage.";
+    CHECK(description_lines(raw) == std::vector<std::string>{"Deals low single target Fire damage and 3 Burn.", "1 hit.",
+                                                             "Applies 2 more Burns if the target is Marked",
+                                                             "Consumes Ice Stain for increased damage."});
+}
+
+TEST_CASE("stain icons from their textures") {
+    CHECK(stains_from_textures({"T_UI_LuneStain_WATER"}) == "Ice Stain");
+    CHECK(stains_from_textures({"T_UI_LuneStain_EARTH", "T_UI_LuneStain_EARTH"}) == "2 Earth Stains");
+    CHECK(stains_from_textures({"T_UI_LuneStain_FIRE", "T_UI_LuneStain_LIGHTNING"}) == "Fire Stain, Lightning Stain");
+    CHECK(stains_from_textures({"T_Something"}).empty());
+}
+
+TEST_CASE("weapon element icons by texture") {
+    CHECK(element_from_texture("T_HUD_Icon_Element_LIGHTNING") == "Lightning");
+    CHECK(element_from_texture("T_HUD_Icon_Element_ICE") == "Ice");
+    CHECK(element_from_texture("T_UI_LuneStain_FIRE").empty());
+}
+
+TEST_CASE("counted list") {
+    CHECK(counted_list({"Ice", "Ice", "Light", "Light"}) == "2 Ice, 2 Light");
+    CHECK(counted_list({"Ice", "Light", "Ice"}) == "2 Ice, Light");
+    CHECK(counted_list({"Fire", "", "Earth"}) == "Fire, Earth");
+    CHECK(counted_list({}).empty());
+}

@@ -4,6 +4,37 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- Lune's stains are counted: two Ice stains say "2 Ice" instead of one "Ice".
+- Guide's beacon no longer stays silent at the start of a route until you move the stick.
+- The scanner lists expedition flags (under Objects and Everything), so guide and autowalk can
+  take you to one. It never did before.
+- Explore mode, for finding your own way without guide (off until switched on: hold Select and
+  push the right stick down, or press L). A hum from walls close by: ahead, right, left and behind
+  each have their own pitch, louder the closer you are, and the hum stops the moment the wall
+  beside you ends. Pings from things in sight within 20 metres, panned from where they are and
+  lower when behind you: loot, other things to use, people, exits, and ladders, ropes, grapples,
+  jump spots and climbing walls, and a quieter knock for crates, barrels and lamps you can smash
+  (they come last, so they don't drown out a chest). Each kind can be switched off in the
+  Navigation settings.
+- Marks: press K to mark where you stand and type a name for it. Marks are the scanner's new
+  Marks category, so where is it, guide me and autowalk work on them; autowalk turns you the way
+  you faced when you made it. H renames and J deletes the selected mark. Marks are kept between
+  sessions, per level, in paintedaccess_marks.txt.
+- Defeated enemies are announced ("Lancelier, 56, defeated"), the last one in a battle too. The
+  mod lost track of an enemy the moment it died.
+- QTEs: each result is read out ("Perfect", "Success", "Miss"; a plain success was missing, and a
+  failed press no longer says "Miss" twice), and a second, higher double tick
+  marks the perfect zone: the game counts a press as perfect only in the last quarter of the
+  window, so the first tick (window open) gives a plain success.
+- Character gauges: Select + X in battle reads the current character's gauge: Gustave's
+  Overcharge, Lune's stains ("Stains, Fire, Ice"), Maelle's stance, Sciel's Sun and Moon charges,
+  Verso's rank, Monoco's mask. On an enemy's turn it reads every party member's. The same line is
+  in each party member's review list, where Lune's stains were missing.
+- The game's short tutorial hints in the world ("climb", "grapple", "crouch" and so on) are read
+  out. They pop up for a few seconds and were never read before.
+- The objective command no longer points at tutorial hints, or at story points already done in
+  an earlier session. After the Spring Meadows climb it pointed back down the wall at the climbing
+  hint.
 - Climbing walls. Guide and autowalk now know the game's handhold walls (the way up to the
   Indigo Tree in Spring Meadows is one). Autowalk climbs walls with a single way up: it faces the
   wall, presses Square and climbs from hold to hold. Guide tells you when one is coming up.
@@ -53,6 +84,42 @@ Player-facing changes, newest first.
 - Skill tree: each skill says its name and state: "learned", its cost ("3 points"), "locked" or
   "can't afford"; then its AP cost and description. A secret skill says only "locked" and what
   unlocks it, as the screen shows. (Built from the game's scripts; not yet tried in game.)
+- Skill tree, after a first try: opening it says the skill points to spend and, away from a Rest
+  Point, that skills can't be learnt there. Lune's stain icons are named in descriptions
+  ("Consumes 2 Earth Stains"); a stray "+" is gone; "1 point". The skills page no longer reads
+  the designer's sample skill as it opens, and its list reads each skill's tooltip.
+- Review buffers on the menu pages follow focus, as in battle: the focused skill or picto first
+  (name, AP or level, stats, Lumina cost, its description a sentence per line), then the page's
+  own (the skill tree's points), then the character sheet. Moving focus starts them over.
+- Positions count every item in a list, including buttons the game wraps in a widget of their
+  own: the Expedition Flag menu says "Rest, 1 of 4" and "Learn Skills, 4 of 4" (it said "1 of 2"
+  for Rest and nothing for Upgrade Attributes and Learn Skills).
+- Spoiler fix: Gustave's weapon cards no longer read the passive effects the game hides for him
+  (they're the ones the weapons get later). Lists the game hides are no longer read anywhere.
+- Opening Learn Skills reads only the node focus settles on (the skill tree focuses two nodes while
+  it's being built, before it opens). Focus on a page that hasn't opened yet waits for it to open.
+- Attributes (at an Expedition Flag): opening says the points available, said again only when
+  points are confirmed (it followed every change before). A row says "Vitality 0, scaling C, 1 of
+  5"; each change says what it does: "Vitality 0 to 1, Health 150 to 165, 2 Points Available". Its
+  buffer is the focused attribute alone: its value, grade, the combat stats the game highlights for
+  it (each with preview, breakdown and description) and the points left.
+- Character menu: the selected character's name is said as the menu opens and on every switch
+  (the portraits are pictures only). The character page's opening line no longer repeats it.
+- The log records each controller button press ("[pad] pressed Cross"), to trace unexpected screen
+  changes.
+- Weapons page: a weapon in the list says its name and level, then its card: power, element (an
+  icon in the game, named from it), the attributes it scales with and their grades, and its
+  passive effects by upgrade level, the ones not reached yet said as locked. Hiding the cards in
+  the game stops this. The equipped weapon's card is a buffer of its own after the focused one.
+- Skills page: the AP cost is said once (focus said it, and the tooltip said it again).
+- Lune's skills say the stains they generate, shown in the game as a row of icons: "Generates
+  Ice Stain" on the skill tooltip (skills page, skill tree, in the buffer) and on battle skill buttons.
+- Skill descriptions: words the game styles as keywords ("Burn", "Marked") are said once, not
+  twice; the game's line breaks separate sentences again; no stray space before punctuation.
+- Pictos: an equipped picto reads its whole card cleanly ("Dodger, Level 1, Speed 12, ..."); a
+  picto in the list says its name and level, then its card's stats and description.
+- Pictos page: an empty slot says "Empty" and its position, not the hidden sample picto
+  ("Lorem Ipsum") the game keeps in it.
 - Attribute points: each attribute says its value and grade; left and right say the new value,
   the combat stats it changes and the points left. (Not yet tried in game.)
 - Expedition journal: an entry not found yet says "locked" instead of its title, which the game

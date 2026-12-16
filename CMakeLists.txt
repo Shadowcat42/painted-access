@@ -31,6 +31,9 @@ add_library(e33core STATIC
     src/core/ledge_guard.cpp
     src/core/aim.cpp
     src/core/settings_menu.cpp
+    src/core/explore.cpp
+    src/core/marks.cpp
+    src/core/text_entry.cpp
 )
 target_include_directories(e33core PUBLIC src)
 
@@ -44,6 +47,7 @@ add_executable(e33core_tests
     tests/test_climb.cpp
     tests/test_aim.cpp
     tests/test_settings_menu.cpp
+    tests/test_explore.cpp
 )
 target_include_directories(e33core_tests PRIVATE third_party/doctest)
 target_link_libraries(e33core_tests PRIVATE e33core)
@@ -75,9 +79,11 @@ add_library(paintedaccess SHARED
     src/ui/battle.cpp
     src/ui/results.cpp
     src/ui/sheet.cpp
+    src/ui/review.cpp
     src/ui/combat_cues.cpp
     src/ui/nav.cpp
     src/ui/nav_route.cpp
+    src/ui/explore.cpp
     src/audio/audio.cpp
     src/ui/bindings.cpp
     src/input/input.cpp

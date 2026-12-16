@@ -112,27 +112,39 @@ std::string slot_join(Obj w) {
 bool is_dash(const std::string& s) { return s.empty() || s == "\xE2\x80\x93" || s == "-"; }
 
 // ---- Attribute points (WBP_AttributesStatsPanel) ----
-// A row per attribute (WBP_Raw_Attributes_Display): name, value, and while points are being
-// added a preview value (HorizontalBox_ValueModificationContainer); a grade letter where the
-// weapon scales with it. Left and right change the preview: the row is tracked like a settings
-// value, saying the new value, the combat stats it changes (WBP_Raw_Stats_Display: value and
-// preview) and the points left.
-std::string attribute_line(Obj row) {
-    std::string out = std::format("{} {}", text_of_prop(row, "TextBlock_Name"), text_of_prop(row, "TextBlock_Number_Stat"));
+// A row per attribute (WBP_Raw_Attributes_Display): name, value and, while points are being
+// added, the value it will have; a grade letter where the weapon scales with it. Left and right
+// change it, and the game then focuses the row again (OnAttributeChanged has already updated every
+// preview), so a refocus with a new preview is said as the change: the new value, the combat stats
+// it changes (WBP_Raw_Stats_Display: value and preview) and the points left. The panel's previews
+// are all filled in LoadPreviewCharacterState before that refocus.
+engine::Ref g_attr_row;
+std::optional<int> g_attr_preview;
+std::string g_attr_line;
+
+// "Vitality 0" or, with points pending, "Vitality 0 to 2".
+std::string attribute_value(Obj row) {
+    const std::string now = text_of_prop(row, "TextBlock_Number_Stat");
+    std::string out = std::format("{} {}", text_of_prop(row, "TextBlock_Name"), now);
+    if (Obj mod = engine::obj_prop(row, "HorizontalBox_ValueModificationContainer"); mod && !hidden(mod)) {
+        const std::string next = text_of_prop(row, "TextBlock_Number_Stat_UpgradeResult");
+        if (!next.empty() && next != now) out = strings::value_to(out, next);
+    }
     return out;
 }
 
 std::string attribute_change(Obj row) {
     core::MessageBuilder mb;
-    mb.add(text_of_prop(row, "TextBlock_Number_Stat_UpgradeResult"));
+    mb.add(attribute_value(row));
     Obj panel = owning_user_widget(row);
     for (const char* name : {"HealthStatDisplay", "APStatDisplay", "SpeedStatDisplay", "DefenseStatDisplay", "CritRateStatDisplay"}) {
         Obj s = engine::obj_prop(panel, name);
-        Obj preview = engine::obj_prop(s, "TextBlock_Number_Stat_PreviewValue");
-        if (!s || !preview || hidden(preview)) continue;
+        if (!s) continue;
         const std::string now = text_of_prop(s, "TextBlock_Number_Stat");
-        const std::string next = text_of(preview);
-        if (!next.empty() && next != now) mb.add(std::format("{} {}", text_of_prop(s, "TextBlock_Name"), next));
+        const std::string next = text_of_prop(s, "TextBlock_Number_Stat_PreviewValue");
+        // The game shows the preview arrow only when the value differs (SetPreviewPanelVisibility).
+        if (!next.empty() && next != now)
+            mb.add(strings::value_to(std::format("{} {}", text_of_prop(s, "TextBlock_Name"), now), next));
     }
     if (std::string pts = text_of_prop(panel, "AttributePointsText"); !pts.empty())
         mb.add(std::format("{} {}", pts, text_of(named_widget(panel, "CommonTextBlock"))));
@@ -142,15 +154,28 @@ std::string attribute_change(Obj row) {
 std::optional<Description> describe_attribute(Obj owner) {
     if (!engine::is_a(owner, "WBP_Raw_Attributes_Display_C")) return std::nullopt;
     Description d;
-    core::MessageBuilder mb;
-    mb.add(attribute_line(owner));
-    if (Obj mod = engine::obj_prop(owner, "HorizontalBox_ValueModificationContainer"); mod && !hidden(mod))
-        mb.add(text_of_prop(owner, "TextBlock_Number_Stat_UpgradeResult"));
-    if (std::string grade = text_of_prop(owner, "AttributeScaling"); !grade.empty() && !hidden(engine::obj_prop(owner, "AttributeScaling")))
-        mb.add(std::format("{} {}", strings::scaling, grade));
-    mb.add(position_of(owner));
-    d.text = mb.build();
     d.selector = owner;
+    const auto preview = engine::int_prop(owner, "CurrentPreviewValue");
+    // The game refocuses the row after each change: say the change, not the row again.
+    if (engine::ref(owner) == g_attr_row && preview != g_attr_preview) {
+        g_attr_preview = preview;
+        g_attr_line = attribute_change(owner);
+        d.text = g_attr_line;
+        return d;
+    }
+    if (engine::ref(owner) == g_attr_row) {
+        d.text = g_attr_line;  // the same focus reported again: the same line, which the gate drops
+        return d;
+    }
+    g_attr_row = engine::ref(owner);
+    g_attr_preview = preview;
+    core::MessageBuilder mb;
+    mb.add(attribute_value(owner));
+    if (Obj grade = engine::obj_prop(owner, "AttributeScaling"); grade && !hidden(grade))
+        if (std::string g = text_of(grade); !g.empty()) mb.add(std::format("{} {}", strings::scaling, g));
+    mb.add(position_of(owner));
+    g_attr_line = mb.build();
+    d.text = g_attr_line;
     return d;
 }
 
@@ -203,6 +228,19 @@ std::optional<std::string> describe_slot(Obj owner) {
     core::MessageBuilder mb;
     mb.add_if(section != g_prev_section, section);
     const std::string name = text_of_prop(owner, weapon ? "WeaponName" : pictos ? "PictoName" : "SkillName");
+    // The skills page shows the designer's sample skill for a frame as it opens ("Crippling
+    // Tsunami, 9" in every slot, seen spoken 2026-12-15): a named slot with no skill behind it.
+    if (skill && !is_dash(name) && !engine::obj_prop(owner, "SkillData")) return std::string();
+    // A skill in the skills page's list: its tooltip (WBP_GM_SkillsList.SkillTooltip) is read after.
+    if (skill) {
+        Obj o = owner;
+        for (int i = 0; i < 8 && o; ++i, o = engine::outer(o)) {
+            if (engine::is_a(o, "WBP_GM_SkillsList_C")) {
+                if (Obj tip = engine::obj_prop(o, "SkillTooltip")) screens::watch(tip);
+                break;
+            }
+        }
+    }
     if (is_dash(name)) {
         mb.add(strings::empty_slot);
     } else if (skill) {
@@ -244,6 +282,48 @@ Description describe(Obj button) {
         return d;
     }
 
+    // Pictos page (WBP_Panel_Pictos): an empty slot (WBP_PictoSlot.IsEmpty) keeps the designer's
+    // sample picto card ("Lorem Ipsum") but scales it to nothing (ToggleEmptyState:
+    // WBP_PictoCartridge.SetRenderScale(0, 0)) and shows EmptyText instead.
+    if (engine::is_a(button, "WBP_PictoSlot_C")) {
+        core::MessageBuilder pm;
+        if (engine::bool_prop(button, "IsEmpty").value_or(false)) {
+            pm.add(text_of_prop(button, "EmptyText"));
+        } else if (auto s = review::picto_section(engine::obj_prop(button, "WBP_PictoCartridge"))) {
+            // Its whole card, as the slot shows it: name, level, stats, Lumina cost, description.
+            pm.add(s->name);
+            for (const auto& l : s->lines) pm.add(l);
+        }
+        d.text = pm.add(position_of(button)).build();
+        return d;
+    }
+    // A weapon in the weapons list: name and level; its card (WeaponsList.NavigatedWeaponTooltip,
+    // loaded on navigation) follows.
+    if (owner && engine::is_a(owner, "WBP_Panel_WeaponElement_C")) {
+        for (Obj o = owner; o; o = engine::outer(o)) {
+            if (engine::is_a(o, "WBP_WeaponsList_C")) {
+                if (Obj tip = engine::obj_prop(o, "NavigatedWeaponTooltip")) screens::watch(tip);
+                break;
+            }
+        }
+        core::MessageBuilder wm;
+        wm.add(text_of_prop(owner, "WeaponName")).add(slot_join(engine::obj_prop(owner, "WeaponLevel")));
+        d.text = wm.build();
+        return d;
+    }
+    // A picto in the pictos list: name and level; its card (PictosList.PictoTooltip) follows.
+    if (owner && engine::is_a(owner, "WBP_Panel_PictosElement_C")) {
+        for (Obj o = owner; o; o = engine::outer(o)) {
+            if (engine::is_a(o, "WBP_PictosList_C")) {
+                if (Obj tip = engine::obj_prop(o, "PictoTooltip")) screens::watch(tip);
+                break;
+            }
+        }
+        core::MessageBuilder pm;
+        pm.add(text_of_prop(owner, "PictoName")).add(slot_join(engine::obj_prop(owner, "PictoLevel")));
+        d.text = pm.build();
+        return d;
+    }
     if (auto slot = describe_slot(owner)) {
         d.text = *slot;
         return d;
@@ -338,6 +418,35 @@ void say(const std::optional<core::Utterance>& u) {
     if (u) speech::speak(u->text);  // a focus move follows a press, so speech decides it interrupts
 }
 
+// ---- Focus on a page that isn't up yet ----
+// A page can move focus while it's still being built, before it activates: opening Learn Skills,
+// the skill tree's LoadCharacter focuses its first node, then the selected one, and only then does
+// the panel activate (both were read, 2026-12-15). Such a line waits for the page's activation and
+// only the last one is said; pages that focus after activating (most) are unaffected. If the page
+// never activates, the line is said anyway after kHoldMax.
+struct Held {
+    core::Utterance u;
+    engine::Ref page;
+    std::chrono::steady_clock::time_point at;
+};
+std::optional<Held> g_held;
+constexpr auto kHoldMax = std::chrono::milliseconds(500);
+
+// The nearest activatable page (CommonActivatableWidget: has bIsActive) holding `w`, if it isn't active.
+Obj inactive_page(Obj w) {
+    for (Obj o = w; o; o = engine::outer(o)) {
+        if (auto active = engine::bool_prop(o, "bIsActive")) return *active ? Obj{} : o;
+    }
+    return {};
+}
+
+void release_held(const char* why) {
+    if (!g_held) return;
+    log::write("focus", std::format("held line said ({}): \"{}\"", why, g_held->u.text));
+    say(g_held->u);
+    g_held.reset();
+}
+
 void rescue_focus() {
     Obj screen = engine::resolve(g_rescue_screen);
     g_rescue_screen = {};
@@ -375,6 +484,7 @@ void on_modal_input_changed(Obj modal) {
 }
 
 void on_activated(Obj self) {
+    if (g_held && g_held->page == engine::ref(self)) release_held("page activated");
     if (engine::is_a(self, "WBP_MM_TitleScreen_C")) {
         g_focus_seen = false;
         g_rescue_screen = engine::ref(self);
@@ -397,6 +507,7 @@ void on_focus_received(Obj self) {
     g_focus_seen = true;
     const Obj owner = owning_user_widget(self);
     if (is_selector_part(self, owner)) return;
+    review::on_focus(self, owner);
     const Description d = describe(self);
     log::write("focus", std::format("{} [{}] owner {} panel {} page \"{}\" -> \"{}\"", engine::name(self),
                                     engine::class_name(self), engine::class_name(owner),
@@ -419,10 +530,17 @@ void on_focus_received(Obj self) {
     }
     if (u || d.page.empty()) g_page = d.page;
     if (u && std::chrono::steady_clock::now() - g_context_spoken_at < std::chrono::milliseconds(1500)) u->interrupt = false;
+    if (Obj page = u ? inactive_page(self) : Obj{}) {
+        log::write("focus", std::format("held until {} activates", engine::class_name(page)));
+        g_held = Held{*u, engine::ref(page), std::chrono::steady_clock::now()};
+        return;
+    }
+    if (u) g_held.reset();  // focus moved on, to a page that's up: the held line is out of date
     say(u);
 }
 
 void tick() {
+    if (g_held && std::chrono::steady_clock::now() - g_held->at > kHoldMax) release_held("page never activated");
     if (g_rescue_screen.p && std::chrono::steady_clock::now() >= g_rescue_at) rescue_focus();
     if (!g_selector.p) return;
     Obj sel = engine::resolve(g_selector);

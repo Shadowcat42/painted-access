@@ -44,6 +44,14 @@ UINT32 g_out_channels = 2;
 float g_volume = 0.8f;
 std::array<CueVoices, kCueCount> g_cues;
 
+// Looping slots: their own voices, each started once and then only changed.
+struct LoopVoice {
+    IXAudio2SourceVoice* voice = nullptr;
+    Cue cue = Cue::Count;
+    bool playing = false;
+};
+std::array<LoopVoice, kLoopSlots> g_loops;
+
 // ---- Placeholder tones ----
 
 struct Note {
@@ -78,6 +86,28 @@ Sound tones(std::initializer_list<Note> notes, double amplitude = 0.5) {
     return s;
 }
 
+// A seamless loop: whole cycles of each harmonic in exactly one second, constant level, so the
+// end joins the start without a click.
+Sound hum() {
+    Sound s;
+    s.format.wFormatTag = WAVE_FORMAT_PCM;
+    s.format.nChannels = 1;
+    s.format.nSamplesPerSec = kRate;
+    s.format.wBitsPerSample = 16;
+    s.format.nBlockAlign = 2;
+    s.format.nAvgBytesPerSec = kRate * 2;
+    std::vector<int16_t> pcm(kRate);
+    for (int i = 0; i < kRate; ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double v = std::sin(2 * std::numbers::pi * 160 * t) + 0.45 * std::sin(2 * std::numbers::pi * 320 * t) +
+                         0.2 * std::sin(2 * std::numbers::pi * 480 * t);
+        pcm[static_cast<size_t>(i)] = static_cast<int16_t>(v / 1.65 * 0.4 * 32767);
+    }
+    s.data.resize(pcm.size() * 2);
+    std::memcpy(s.data.data(), pcm.data(), s.data.size());
+    return s;
+}
+
 Sound placeholder(Cue c) {
     switch (c) {
         case Cue::Edge: return tones({{660, 660, 90, 50}, {660, 660, 90, 0}});            // two firm beeps
@@ -91,8 +121,15 @@ Sound placeholder(Cue c) {
         case Cue::Gradient: return tones({{300, 900, 280, 0}});                             // a slow rise
         case Cue::JumpCounter: return tones({{600, 600, 50, 5}, {900, 900, 50, 5}, {1200, 1200, 70, 0}});
         case Cue::QteWindow: return tones({{1320, 1320, 60, 0}});                           // a bright tick
+        case Cue::QtePerfect: return tones({{1760, 1760, 45, 15}, {1760, 1760, 45, 0}});   // two higher ticks
         case Cue::AimTone: return tones({{660, 660, 40, 0}}, 0.3);                          // a soft blip
         case Cue::AimOn: return tones({{990, 990, 70, 0}}, 0.4);                            // on target
+        case Cue::Wall: return hum();                                                        // a low hum, looped
+        case Cue::Loot: return tones({{1568, 1568, 50, 10}, {2093, 2093, 80, 0}}, 0.4);     // a sparkle
+        case Cue::Thing: return tones({{1047, 1047, 60, 0}}, 0.45);                         // a pluck
+        case Cue::Person: return tones({{523, 523, 70, 15}, {659, 659, 90, 0}}, 0.45);      // two soft notes
+        case Cue::Exit: return tones({{784, 392, 220, 0}}, 0.45);                           // a falling sweep
+        case Cue::Breakable: return tones({{330, 300, 50, 0}}, 0.4);                        // a dull low knock
         default: return {};
     }
 }
@@ -166,8 +203,15 @@ std::string_view cue_id(Cue c) {
         case Cue::Gradient: return "gradient";
         case Cue::JumpCounter: return "jump_counter";
         case Cue::QteWindow: return "qte_window";
+        case Cue::QtePerfect: return "qte_perfect";
         case Cue::AimTone: return "aim_tone";
         case Cue::AimOn: return "aim_on";
+        case Cue::Wall: return "wall";
+        case Cue::Loot: return "loot";
+        case Cue::Thing: return "thing";
+        case Cue::Person: return "person";
+        case Cue::Exit: return "exit";
+        case Cue::Breakable: return "breakable";
         default: return "?";
     }
 }
@@ -219,7 +263,7 @@ bool open_locked() {
 }
 }  // namespace
 
-void play(Cue c, float pan, float pitch) {
+void play(Cue c, float pan, float pitch, float gain) {
     std::lock_guard lock(g_mutex);
     if (c >= Cue::Count || !open_locked()) return;
     CueVoices& cv = g_cues[static_cast<size_t>(c)];
@@ -233,14 +277,70 @@ void play(Cue c, float pan, float pitch) {
     buf.pAudioData = cv.sound.data.data();
     buf.Flags = XAUDIO2_END_OF_STREAM;
     v->SetFrequencyRatio(std::clamp(pitch, 0.1f, 4.0f));
-    v->SetVolume(g_volume);
+    v->SetVolume(g_volume * std::clamp(gain, 0.0f, 1.0f));
     set_pan(v, cv.sound.format.nChannels, pan);
     if (SUCCEEDED(v->SubmitSourceBuffer(&buf))) v->Start();
+}
+
+namespace {
+void stop_loop_locked(LoopVoice& l) {
+    if (!l.voice || !l.playing) return;
+    l.voice->Stop();
+    l.voice->FlushSourceBuffers();
+    l.playing = false;
+}
+}  // namespace
+
+void set_loop(size_t slot, Cue c, float gain, float pan, float pitch) {
+    std::lock_guard lock(g_mutex);
+    if (slot >= kLoopSlots || c >= Cue::Count) return;
+    LoopVoice& l = g_loops[slot];
+    gain = std::clamp(gain, 0.0f, 1.0f) * g_volume;
+    if (gain <= 0) {
+        // Kept running silent once started: stopping and restarting a voice every time a wall
+        // comes and goes would click.
+        if (l.voice && l.playing) l.voice->SetVolume(0);
+        return;
+    }
+    if (!open_locked()) return;
+    const Sound& snd = g_cues[static_cast<size_t>(c)].sound;
+    if (snd.data.empty()) return;
+    if (l.voice && l.cue != c) {
+        l.voice->DestroyVoice();
+        l.voice = nullptr;
+        l.playing = false;
+    }
+    if (!l.voice) {
+        if (FAILED(g_xa->CreateSourceVoice(&l.voice, &snd.format, 0, 4.0f))) {
+            l.voice = nullptr;
+            return;
+        }
+        l.cue = c;
+    }
+    l.voice->SetFrequencyRatio(std::clamp(pitch, 0.1f, 4.0f));
+    l.voice->SetVolume(gain);
+    set_pan(l.voice, snd.format.nChannels, pan);
+    if (!l.playing) {
+        XAUDIO2_BUFFER buf{};
+        buf.AudioBytes = static_cast<UINT32>(snd.data.size());
+        buf.pAudioData = snd.data.data();
+        buf.LoopCount = XAUDIO2_LOOP_INFINITE;
+        if (SUCCEEDED(l.voice->SubmitSourceBuffer(&buf)) && SUCCEEDED(l.voice->Start())) l.playing = true;
+    }
+}
+
+void stop_loops() {
+    std::lock_guard lock(g_mutex);
+    for (auto& l : g_loops) stop_loop_locked(l);
 }
 
 void shutdown() {
     std::lock_guard lock(g_mutex);
     if (!g_xa) return;
+    for (auto& l : g_loops) {
+        if (l.voice) l.voice->DestroyVoice();
+        l = {};
+    }
     for (auto& cv : g_cues) {
         for (auto& v : cv.voices) {
             if (v) v->DestroyVoice();

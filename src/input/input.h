@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "core/config.h"
@@ -34,6 +35,7 @@ struct MenuEvent {
     bool pad = false;                 // a controller button, else a key
     core::Button button{};            // pad: which (right stick directions included)
     int vk = 0;                       // key: the virtual key
+    std::string text;                 // key: the character it types with the current layout (UTF-8), if any
 };
 void set_menu_mode(bool on);
 std::vector<MenuEvent> take_menu_events();

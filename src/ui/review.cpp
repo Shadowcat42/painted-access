@@ -1,0 +1,295 @@
+// The review buffer for menu pages, as in Say the Spire: the buffers follow what's focused. The
+// focused item's own details come first, then the page's, then the character sheet; moving focus
+// starts them over at the first. Read with the battle review commands (next/previous fighter:
+// buffer; next/previous line).
+//
+// What each focused item shows, from the game's Blueprints (the game fills these on focus):
+// - Skill tree node (WBP_SkillTreeElement): the tree's SkillTooltip (WBP_SkillTooltip).
+// - Skill on the skills page (WBP_GM_SkillElementShort, list or slots): SkillsList.SkillTooltip.
+// - Picto in the pictos list (WBP_Panel_PictosElement): PictosList.PictoTooltip's card.
+// - Equipped picto (WBP_PictoSlot): the slot's own card (WBP_PictoCartridge), unless empty.
+// - Weapon in the weapons list (WBP_Panel_WeaponElement): WeaponsList.NavigatedWeaponTooltip,
+//   while the cards are shown (TooltipGrid).
+// Page details: the skill tree's points and Rest Point notice; the weapons page's equipped weapon
+// card (EquippedWeaponTooltip). The character sheet
+// (WBP_GM_CharacterSheet, on every page here) is in sheet.cpp.
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <format>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "core/message.h"
+#include "core/strings.h"
+#include "core/text.h"
+#include "log.h"
+#include "speech/speech.h"
+#include "ui/modules.h"
+#include "ui/widgets.h"
+
+namespace e33::ui::review {
+
+namespace {
+
+constexpr std::array<std::string_view, 6> kPages = {"WBP_GM_CharacterOverview_C", "WBP_GM_SkillsPanel_C", "WBP_Panel_SkillTree_C",
+                                                    "WBP_Panel_Pictos_C",         "WBP_Panel_Weapon_C",   "WBP_Panel_Stats_C"};
+
+engine::Ref g_page;
+engine::Ref g_owner, g_button;  // what has focus: its buffer comes first
+size_t g_section = 0;
+size_t g_line = 0;
+bool g_reviewing = false;
+
+std::string shown(Obj w) { return w && !hidden(w) ? text_of(w) : std::string(); }
+
+std::string joined(Obj w) {
+    if (!w || hidden(w)) return {};
+    std::string out;
+    for (const std::string& p : text_parts(w)) out += (out.empty() ? "" : " ") + p;
+    return out;
+}
+
+// A description's lines: from its raw text where the widget keeps it (a WrappingRichText's
+// ContentText, a TextBlock's Text), so the game's line breaks survive; else its shown text.
+std::vector<std::string> description(Obj w) {
+    if (!w || hidden(w)) return {};
+    for (const char* prop : {"ContentText", "Text"})
+        if (auto raw = engine::text_prop(w, prop); raw && !raw->empty()) return core::description_lines(*raw);
+    return core::sentences(text_of(w));
+}
+
+bool has_words(const std::string& s) {
+    return std::any_of(s.begin(), s.end(), [](unsigned char c) { return std::isalpha(c) || c >= 0x80; });
+}
+
+std::optional<Section> attribute_section(Obj row);
+
+std::optional<Section> focused_section(Obj page) {
+    Obj owner = engine::resolve(g_owner);
+    Obj button = engine::resolve(g_button);
+    if (!owner && !button) return std::nullopt;
+    if (owner && engine::is_a(owner, "WBP_SkillTreeElement_C") && engine::is_a(page, "WBP_Panel_SkillTree_C"))
+        return skill_section(engine::obj_prop(page, "SkillTooltip"));
+    if (owner && engine::is_a(owner, "WBP_GM_SkillElementShort_C") && engine::is_a(page, "WBP_GM_SkillsPanel_C"))
+        return skill_section(engine::obj_prop(engine::obj_prop(page, "SkillsList"), "SkillTooltip"));
+    if (button && engine::is_a(button, "WBP_PictoSlot_C") && !engine::bool_prop(button, "IsEmpty").value_or(false))
+        return picto_section(engine::obj_prop(button, "WBP_PictoCartridge"));
+    if (owner && engine::is_a(owner, "WBP_Raw_Attributes_Display_C") && engine::is_a(page, "WBP_Panel_Stats_C"))
+        return attribute_section(owner);
+    if (owner && engine::is_a(owner, "WBP_Panel_WeaponElement_C") && engine::is_a(page, "WBP_Panel_Weapon_C")) {
+        // The list's card for the focused weapon; the player can hide it (TooltipGrid).
+        Obj list = engine::obj_prop(page, "WeaponsList");
+        Obj grid = engine::obj_prop(list, "TooltipGrid");
+        if (grid && !hidden(grid)) return weapon_section(engine::obj_prop(list, "NavigatedWeaponTooltip"));
+        return std::nullopt;
+    }
+    if (owner && engine::is_a(owner, "WBP_Panel_PictosElement_C") && engine::is_a(page, "WBP_Panel_Pictos_C")) {
+        Obj tip = engine::obj_prop(engine::obj_prop(page, "PictosList"), "PictoTooltip");
+        if (tip && !hidden(tip)) return picto_section(engine::obj_prop(tip, "WBP_PictoCartridge"));
+    }
+    return std::nullopt;
+}
+
+// The focused attribute on the attributes page (WBP_AttributesStatsPanel): its value and what it
+// will become, its grade, then the combat stats it affects, which the game highlights on focus
+// (SetHighlightedForStats: the stat's name turns amber, from the character's scaling profile),
+// each with what it will become, its breakdown and its description; then the points left.
+bool highlighted(Obj stat) {
+    const auto colour = engine::struct_field(engine::struct_prop(engine::obj_prop(stat, "TextBlock_Name"), "ColorAndOpacity"), "SpecifiedColor");
+    const auto blue = engine::number_field(colour, "B");
+    return blue && *blue < 0.9;  // white 1.0, highlighted 0.37
+}
+
+std::optional<Section> attribute_section(Obj row) {
+    const std::string name = shown(engine::obj_prop(row, "TextBlock_Name"));
+    if (name.empty()) return std::nullopt;
+    Obj panel = owning_user_widget(row);
+    const std::string now = shown(engine::obj_prop(row, "TextBlock_Number_Stat"));
+    Section sec{std::format("{} {}", name, now), {}};
+    if (Obj mod = engine::obj_prop(row, "HorizontalBox_ValueModificationContainer"); mod && !hidden(mod))
+        if (std::string next = shown(engine::obj_prop(row, "TextBlock_Number_Stat_UpgradeResult")); !next.empty() && next != now)
+            sec.name = strings::value_to(sec.name, next);
+    if (std::string g = shown(engine::obj_prop(row, "AttributeScaling")); !g.empty()) sec.lines.push_back(std::format("{} {}", strings::scaling, g));
+
+    struct Stat { const char* display; const char* desc; };
+    static constexpr Stat kStats[] = {{"HealthStatDisplay", "HealthDesc"},   {"APStatDisplay", "APDesc"},
+                                      {"SpeedStatDisplay", "SpeedDesc"},     {"DefenseStatDisplay", "DefenseDesc"},
+                                      {"CritRateStatDisplay", "CritRateDesc"}};
+    for (const Stat& st : kStats) {
+        Obj s = engine::obj_prop(panel, st.display);
+        if (!s || !highlighted(s)) continue;
+        const std::string stat = shown(engine::obj_prop(s, "TextBlock_Name"));
+        const std::string value = shown(engine::obj_prop(s, "TextBlock_Number_Stat"));
+        std::string line = std::format("{} {}", stat, value);
+        if (std::string next = shown(engine::obj_prop(s, "TextBlock_Number_Stat_PreviewValue")); !next.empty() && next != value)
+            line = strings::value_to(line, next);
+        // Attack Power's breakdown, "(17 + 32)": attributes plus weapon (DetailBox, shown with gear).
+        if (std::string detail = joined(engine::obj_prop(s, "DetailBox")); !detail.empty()) line += " " + detail;
+        sec.lines.push_back(std::move(line));
+        for (auto& l : description(named_widget(panel, st.desc))) sec.lines.push_back(std::move(l));
+    }
+    if (std::string pts = shown(engine::obj_prop(panel, "AttributePointsText")); !pts.empty())
+        sec.lines.push_back(std::format("{} {}", pts, shown(named_widget(panel, "CommonTextBlock"))));
+    if (sec.lines.empty()) sec.lines.push_back(sec.name);
+    return sec;
+}
+
+std::vector<Section> sections_of(Obj page) {
+    std::vector<Section> out;
+    if (auto s = focused_section(page)) out.push_back(std::move(*s));
+    if (engine::is_a(page, "WBP_Panel_SkillTree_C")) {
+        Section head{"", {}};
+        if (std::string pts = shown(engine::obj_prop(page, "AvailableSkillPoints")); !pts.empty())
+            head.lines.push_back(std::format("{} {}", pts, shown(engine::obj_prop(page, "AvailableSkillPointsTitle"))));
+        if (std::string ro = shown(engine::obj_prop(page, "ReadOnlyText")); !ro.empty()) head.lines.push_back(ro);
+        out.push_back(std::move(head));
+    }
+    // The weapons page also shows the equipped weapon's card, beside the list (not in blacksmith mode).
+    if (engine::is_a(page, "WBP_Panel_Weapon_C"))
+        if (auto s = weapon_section(engine::obj_prop(page, "EquippedWeaponTooltip"))) out.push_back(std::move(*s));
+    for (auto& s : sheet::sections(engine::obj_prop(page, "WBP_GM_CharacterSheet"))) out.push_back(std::move(s));
+    std::erase_if(out, [](const Section& s) { return s.lines.empty() || (s.lines.size() == 1 && s.lines[0].empty()); });
+    return out;
+}
+
+Obj live_page() {
+    Obj p = engine::resolve(g_page);
+    if (!p || hidden(p) || !engine::bool_prop(p, "bIsActive").value_or(true)) return {};
+    return p;
+}
+
+}  // namespace
+
+// A row of stain icons (WBP_SkillButtonModifier_RequiredStains: StainBox of
+// WBP_GenericElement_StainIconeOnly, one per stain), read from the textures they draw: the icon
+// keeps its element only inside its event graph. Looks inside `root` (an effect box's NamedSlot
+// holds the row) or takes `root` itself.
+std::string produced_stains(Obj root) {
+    if (!root || hidden(root)) return {};
+    Obj row = engine::is_a(root, "WBP_SkillButtonModifier_RequiredStains_C") ? root : Obj{};
+    if (!row)
+        for (Obj c : panel_children(engine::obj_prop(root, "NamedSlot")))
+            if (engine::is_a(c, "WBP_SkillButtonModifier_RequiredStains_C")) row = c;
+    if (!row) return {};
+    std::vector<std::string> textures;
+    for (Obj icon : dynamic_entries(engine::obj_prop(row, "StainBox")))
+        textures.push_back(engine::name(engine::obj_field(engine::struct_prop(engine::obj_prop(icon, "Stain"), "Brush"), "ResourceObject")));
+    return core::stains_from_textures(textures);
+}
+
+// A skill tooltip (WBP_SkillTooltip) as a buffer: the name, then AP cost, the description a
+// sentence at a time, and extra effects. A secret skill shows only what unlocks it.
+std::optional<Section> skill_section(Obj t) {
+    if (!t || hidden(t)) return std::nullopt;
+    if (Obj locked = engine::obj_prop(t, "LockedBox"); locked && !hidden(locked))
+        return Section{std::string(strings::locked), {shown(engine::obj_prop(t, "LockItemText"))}};
+    if (Obj grid = engine::obj_prop(t, "TooltipGrid"); grid && hidden(grid)) return std::nullopt;
+    Section s{shown(engine::obj_prop(t, "SkillName")), {}};
+    if (s.name.empty()) return std::nullopt;
+    if (std::string ap = shown(engine::obj_prop(t, "APIcon")); !ap.empty()) s.lines.push_back(strings::ap_cost(ap));
+    for (auto& l : description(engine::obj_prop(t, "SkillDescription"))) s.lines.push_back(std::move(l));
+    // Extra effects: text, or Lune's row of stain icons; an entry with neither is a decoration ("+").
+    for (Obj e : dynamic_entries(engine::obj_prop(t, "DynamicEntryBox_AdditionalEffects"))) {
+        if (std::string x = text_of(e); has_words(x)) s.lines.push_back(std::move(x));
+        else if (std::string st = produced_stains(e); !st.empty()) s.lines.push_back(strings::generates(st));
+    }
+    return s;
+}
+
+// A picto card (WBP_PictoCartridge) as a buffer: the name, then level, each stat, Lumina cost and
+// the description a sentence at a time.
+std::optional<Section> picto_section(Obj c) {
+    Section s{shown(engine::obj_prop(c, "PictoName")), {}};
+    if (s.name.empty()) return std::nullopt;
+    if (std::string level = joined(engine::obj_prop(c, "WBP_PictoLevel")); !level.empty()) s.lines.push_back(level);
+    for (Obj stat : dynamic_entries(engine::obj_prop(c, "StatsList")))
+        s.lines.push_back(std::format("{} {}", shown(engine::obj_prop(stat, "StatLabel")), shown(engine::obj_prop(stat, "StatValue"))));
+    if (Obj box = engine::obj_prop(c, "LuminaCostBox"); box && !hidden(box))
+        if (std::string cost = shown(engine::obj_prop(c, "LuminaCost")); !cost.empty()) s.lines.push_back(strings::lumina_cost(cost));
+    for (auto& l : description(engine::obj_prop(c, "LuminaDescription"))) s.lines.push_back(std::move(l));
+    return s;
+}
+
+// A weapon card (WBP_WeaponTooltip, filled by LoadWeapon) as a buffer: the name, then level,
+// power, element, each attribute it scales with, and its passive effects by upgrade level.
+std::optional<Section> weapon_section(Obj t) {
+    if (!t || hidden(t)) return std::nullopt;
+    Section s{shown(engine::obj_prop(t, "WeaponName")), {}};
+    if (s.name.empty()) return std::nullopt;
+    if (std::string level = joined(engine::obj_prop(t, "WeaponLevelTooltip")); !level.empty()) s.lines.push_back(level);
+    if (std::string power = joined(engine::obj_prop(t, "WBP_WeaponPower")); !power.empty()) s.lines.push_back(power);
+    // The element is an icon only (GetAttackElementTypeIcon): named from the texture it draws.
+    if (Obj type = engine::obj_prop(t, "WBP_WeaponAttackType"); type && !hidden(type)) {
+        Obj icon = engine::obj_prop(type, "ElementIcon");
+        const std::string element = icon && !hidden(icon)
+            ? core::element_from_texture(engine::name(engine::obj_field(engine::struct_prop(icon, "Brush"), "ResourceObject")))
+            : std::string();
+        if (!element.empty()) s.lines.push_back(core::MessageBuilder().add(shown(engine::obj_prop(type, "PowerTitle"))).add(element).build());
+    }
+    // "Vitality, C, (+12)": attribute, grade, and the power it adds when it adds any.
+    for (Obj e : dynamic_entries(engine::obj_prop(t, "WeaponScalingList")))
+        s.lines.push_back(core::MessageBuilder()
+                              .add(shown(engine::obj_prop(e, "AttributeLabelText")))
+                              .add(shown(engine::obj_prop(e, "AttributeScaling")))
+                              .add(shown(engine::obj_prop(e, "PowerValue")))
+                              .build());
+    // Passives: "Level 4", then the effect; a lock icon marks the ones not reached yet.
+    for (Obj e : dynamic_entries(engine::obj_prop(t, "WeaponLuminaList"))) {
+        Obj lock = engine::obj_prop(e, "LockedIcon");
+        core::MessageBuilder mb;
+        mb.add_if(lock && !hidden(lock), strings::locked).add(joined(engine::obj_prop(e, "LuminaLevel")));
+        const auto desc = description(engine::obj_prop(e, "LuminaDesc"));
+        if (desc.empty()) continue;
+        s.lines.push_back(mb.add(desc.front()).build());
+        for (size_t i = 1; i < desc.size(); ++i) s.lines.push_back(desc[i]);
+    }
+    return s;
+}
+
+void on_focus(Obj button, Obj owner) {
+    g_button = engine::ref(button);
+    g_owner = engine::ref(owner);
+    g_reviewing = false;
+}
+
+void on_activated(Obj screen) {
+    const std::string cls = engine::class_name(screen);
+    if (std::find(kPages.begin(), kPages.end(), cls) == kPages.end()) return;
+    g_page = engine::ref(screen);
+    g_reviewing = false;
+}
+
+bool open() { return static_cast<bool>(live_page()); }
+
+// Next/previous fighter: the next section, said with its first line; next/previous line: the
+// lines within it, stopping at the ends.
+void on_review(core::Command c) {
+    Obj page = live_page();
+    if (!page) return;
+    const auto secs = sections_of(page);
+    if (secs.empty()) return;
+    const size_t n = secs.size();
+    const bool moving_section = c == core::Command::NextFighter || c == core::Command::PreviousFighter;
+    if (!g_reviewing || moving_section) {
+        if (!g_reviewing) g_section = c == core::Command::PreviousFighter ? n - 1 : 0;
+        else g_section = c == core::Command::PreviousFighter ? (g_section + n - 1) % n : (g_section + 1) % n;
+        g_reviewing = true;
+        g_line = 0;
+        const Section& s = secs[std::min(g_section, n - 1)];
+        const std::string text = core::MessageBuilder().add(s.name).add(s.lines.front()).build();
+        log::write("review", std::format("section -> \"{}\"", text));
+        speech::speak(text);
+        return;
+    }
+    g_section = std::min(g_section, n - 1);
+    const auto& lines = secs[g_section].lines;
+    if (c == core::Command::NextLine && g_line + 1 < lines.size()) ++g_line;
+    if (c == core::Command::PreviousLine && g_line > 0) --g_line;
+    g_line = std::min(g_line, lines.size() - 1);
+    log::write("review", std::format("line {} -> \"{}\"", g_line, lines[g_line]));
+    speech::speak(lines[g_line]);
+}
+
+}  // namespace e33::ui::review

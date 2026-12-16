@@ -49,6 +49,14 @@ constexpr std::array<CommandDefault, kCommandCount> kCommands{{
     {"previous_fighter", Button::RStickLeft, "[", CommandContext::Battle},
     {"next_line", Button::RStickDown, "page_down", CommandContext::Battle},
     {"previous_line", Button::RStickUp, "page_up", CommandContext::Battle},
+    // The current character's gauge (Overcharge, Stains, Stance...); X does "where is it" outside battle.
+    {"mechanic", Button::Cross, "\\", CommandContext::Battle},
+    // Explore mode. Right stick down is the last free world chord; marks are named by typing, so
+    // their commands are on the keyboard (bind a button in the settings menu if wanted).
+    {"explore", Button::RStickDown, "l", CommandContext::World},
+    {"drop_mark", std::nullopt, "k", CommandContext::World},
+    {"delete_mark", std::nullopt, "j", CommandContext::World},
+    {"rename_mark", std::nullopt, "h", CommandContext::World},
 }};
 
 bool contexts_clash(CommandContext a, CommandContext b) {
@@ -377,6 +385,13 @@ Config parse_config(std::string_view text) {
                 else if (v == "off") n.climb_guide = ClimbGuide::Off;
                 else bad(l, "use both, speech, sounds or off");
             }
+            else if (key == "explore") set_flag(n.explore);
+            else if (key == "explorewalls") set_flag(n.explore_walls);
+            else if (key == "explorethings") set_flag(n.explore_things);
+            else if (key == "explorepeople") set_flag(n.explore_people);
+            else if (key == "exploreexits") set_flag(n.explore_exits);
+            else if (key == "exploretraversal") set_flag(n.explore_traversal);
+            else if (key == "explorebreakables") set_flag(n.explore_breakables);
             else bad(l, "unknown setting");
         } else if (l.section == "buttonnames") {
             auto b = parse_button(l.key);
@@ -482,7 +497,7 @@ std::string config_text(const Config& d) {
         "# Sound cues, navigation and battle, 0 to 100 (0 = none). Put your own in a sounds folder next\n"
         "# to the mod (16-bit PCM): edge.wav, jump.wav, action.wav, beacon.wav, arrived.wav, climb_hold.wav,\n"
         "# and for battle parry_only.wav, dodge_only.wav, gradient.wav, jump_counter.wav, qte_window.wav,\n"
-        "# aim_tone.wav, aim_on.wav.\n"
+        "# qte_perfect.wav, aim_tone.wav, aim_on.wav.\n"
         "cue_volume = " + std::to_string(d.nav.cue_volume) + "\n"
         "# How guide and the scanner say where things are. camera: relative to where the camera looks\n"
         "# (\"ahead left\"). compass: the level's compass points, as the game's compass shows them\n"
@@ -491,6 +506,19 @@ std::string config_text(const Config& d) {
         "# On a climbing wall, the ways on from each handhold: both, speech, sounds (one per way,\n"
         "# panned left or right, higher for up; climb_hold.wav) or off.\n"
         "climb_guide = " + std::string(climb_guide_id(d.nav.climb_guide)) + "\n"
+        "# Explore sounds, for walking about without guide: on at start (its command toggles them).\n"
+        "explore = " + flag(d.nav.explore) + "\n"
+        "# Which ones: a hum from walls close by, ahead, right, left and behind each in its own pitch\n"
+        "# (wall.wav); pings from things in sight within 20 metres: loot and other things to use\n"
+        "# (loot.wav, thing.wav), people (person.wav), exits (exit.wav), and ladders, ropes, grapples,\n"
+        "# jump spots and climbing walls (jump.wav, action.wav). Behind you sounds lower.\n"
+        "explore_walls = " + flag(d.nav.explore_walls) + "\n"
+        "explore_things = " + flag(d.nav.explore_things) + "\n"
+        "explore_people = " + flag(d.nav.explore_people) + "\n"
+        "explore_exits = " + flag(d.nav.explore_exits) + "\n"
+        "explore_traversal = " + flag(d.nav.explore_traversal) + "\n"
+        "# Crates, barrels and lamps you can smash: a quieter knock (breakable.wav), after everything else.\n"
+        "explore_breakables = " + flag(d.nav.explore_breakables) + "\n"
         "\n"
         "[button_names]\n"
         "# Your own name for any button, for example:\n"

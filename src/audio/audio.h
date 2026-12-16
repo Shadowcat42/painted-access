@@ -19,7 +19,10 @@ namespace e33::audio {
 // on-target pulse.
 enum class Cue : uint8_t {
     Edge, Jump, Action, Beacon, Arrived, ClimbHold,
-    ParryOnly, DodgeOnly, Gradient, JumpCounter, QteWindow, AimTone, AimOn,
+    ParryOnly, DodgeOnly, Gradient, JumpCounter, QteWindow, QtePerfect, AimTone, AimOn,
+    // Explore mode: the wall hum (a seamless loop, played through set_loop), and the pings for
+    // loot, other things to use, people and exits.
+    Wall, Loot, Thing, Person, Exit, Breakable,
     Count
 };
 inline constexpr size_t kCueCount = static_cast<size_t>(Cue::Count);
@@ -30,8 +33,16 @@ std::string_view cue_id(Cue c);  // the WAV file's name, without .wav
 void init(const std::filesystem::path& dll_dir, double volume);
 void set_volume(double volume);  // 0..1, from the next cue on
 
-// pan -1 (left) .. 1 (right); pitch is a frequency ratio (0.5 = an octave down, 0.25 two octaves).
-void play(Cue c, float pan = 0, float pitch = 1);
+// pan -1 (left) .. 1 (right); pitch is a frequency ratio (0.5 = an octave down, 0.25 two octaves);
+// gain 0..1 on top of the cue volume (pings quieter with distance).
+void play(Cue c, float pan = 0, float pitch = 1, float gain = 1);
+
+// Looping sounds (explore mode's wall hum): slot 0..kLoopSlots-1 plays cue c over and over, at
+// gain (0 = silent), pan and pitch, until changed. Call again whenever any of them changes; the
+// voice starts on the first call with gain above 0. stop_loops silences every slot.
+inline constexpr size_t kLoopSlots = 4;
+void set_loop(size_t slot, Cue c, float gain, float pan, float pitch);
+void stop_loops();
 
 void shutdown();
 

@@ -504,6 +504,12 @@ std::vector<Obj> obj_array_prop(Obj o, std::string_view prop) {
     return out;
 }
 
+std::vector<uint8_t> byte_array_prop(Obj o, std::string_view prop) {
+    std::vector<uint8_t> out;
+    for_each_array_element(o, prop, "ByteProperty", [&](const uint8_t* e) { out.push_back(*e); });
+    return out;
+}
+
 std::vector<std::string> text_array_prop(Obj o, std::string_view prop) {
     std::vector<std::string> out;
     for_each_array_element(o, prop, "TextProperty", [&](const uint8_t* e) { out.push_back(text_to_string(e)); });
@@ -1112,6 +1118,14 @@ std::optional<Hit> Tracer::climbable(const Vec3& a, const Vec3& b) {
     if (!ok_ || !channel_line_) return std::nullopt;
     channel_line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b)
         .number_arg("TraceChannel", kTraceClimbable).bool_arg("bIgnoreSelf", true).array_arg("ActorsToIgnore", ignored_buf());
+    if (!channel_line_.invoke()) return std::nullopt;
+    return read_hit(channel_line_);
+}
+
+std::optional<Hit> Tracer::visible(const Vec3& a, const Vec3& b) {
+    if (!ok_ || !channel_line_) return std::nullopt;
+    channel_line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b)
+        .number_arg("TraceChannel", 0).bool_arg("bIgnoreSelf", true).array_arg("ActorsToIgnore", ignored_buf());
     if (!channel_line_.invoke()) return std::nullopt;
     return read_hit(channel_line_);
 }

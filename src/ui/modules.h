@@ -2,12 +2,15 @@
 // to each module; all of these run on the game thread.
 #pragma once
 
+#include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 #include <string_view>
 
 #include "core/config.h"
+#include "core/explore.h"
 #include "ui/widgets.h"
 
 namespace e33::ui {
@@ -32,6 +35,7 @@ void tick();
 // A widget's PreConstruct ran: the ones that are never activated as screens (a chapter title card,
 // placed by the level sequence) start being watched here.
 void on_preconstruct(Obj widget);
+void on_appeared(Obj widget);  // a widget's appear animation finished (tutorial hints)
 void set_config(const core::Config& c);  // read_dialogue, read_subtitles
 // Starts reading a widget with a spec that's never activated, unless it's already read.
 void watch(Obj widget);
@@ -39,9 +43,34 @@ void watch(Obj widget);
 void on_subtitle(Obj widget);
 }  // namespace screens
 
+// A one-line text prompt (naming a mark): says `speech`, then takes typed keys until Enter (done
+// gets the text) or Escape (done gets nothing). While it's up the game sees neither keyboard nor
+// controller, as with the settings menu; on the controller X saves and Circle cancels. (ui.cpp)
+namespace prompt {
+void open(std::string speech, std::string initial, std::function<void(std::optional<std::string>)> done);
+bool is_open();
+}  // namespace prompt
+
 // The explorable world: scanner, guided walking, auto-walk. (nav.cpp)
 namespace nav {
 void on_command(core::Command c);
+// The scanner's view of an actor, for explore mode's pings: which kind of ping it gets, or nothing
+// (not a thing a sighted player would see as one: story triggers, enemies, looted chests, hidden
+// actors), and where it's used from.
+enum class PingKind : uint8_t { Loot, Thing, Person, Exit, Breakable };
+struct Pingable {
+    PingKind kind;
+    engine::Vec3 at;
+    std::string name;  // for the log
+};
+// interactable: the actor came from the game's interaction interface (BPI_Interaction): kept as a
+// thing to use even when the scanner has no category for its class.
+std::optional<Pingable> pingable(Obj actor, const engine::Vec3& from, bool interactable = false);
+// The classes whose actors can be pinged (each listed through GetAllActorsOfClass); actors with the
+// interaction interface (BPI_Interaction_C) are gathered too.
+const std::vector<const char*>& pingable_classes();
+// Where the marks file lives (next to the DLL); read at once.
+void set_marks_path(const std::filesystem::path& path);
 void frame();                          // every engine tick (~5 ms): routes, auto-moves, ledge guard
 void on_screen_activated(Obj screen);  // a menu, dialogue or battle: auto-walk stops
 // Where to go to use an actor: its interaction point (the nearer end of a rope), else its origin.
@@ -82,13 +111,54 @@ bool compass_mode();
 double north_yaw();
 // The mod turned the camera itself (snap command) and said so: no "facing" announcement for it.
 void camera_turned_by_mod();
+
+// ---- For explore mode (explore.cpp) ----
+// The player's body, now.
+struct Body {
+    Obj pawn, controller;
+    engine::Vec3 feet;
+    double yaw = 0;  // movement_yaw: what the stick moves along
+    double radius = 35, half_height = 90;
+    bool airborne = false;  // falling, or in a traversal move (ladder, rope, climb, grapple, short jump)
+};
+std::optional<Body> body();
+// The player has the controls: the game window in front, not paused, movement not held by the game
+// (the guide beacon's rule).
+bool in_control(const Body& b);
+// How far from the body's edge the nearest wall is along a world yaw (degrees), up to `range` cm:
+// lines at knee and chest height; walkable slopes (stairs, ramps) and people don't count.
+std::optional<double> wall_distance(const Body& b, double world_yaw, double range);
+// Can the player see `to`: a line on the Visibility channel from eye height that hits nothing, or
+// `target` itself, or ends within 75 cm of `to`.
+bool in_sight(const Body& b, const engine::Vec3& to, Obj target);
+// The level's traversal points, where each is used from: ladders and ropes at each end, grapple
+// points, short-jump spots, climbing walls' entry holds. `jump` for jump spots (the jump cue);
+// the rest use the traversal cue. Re-read every 10 s.
+struct TraversalPoint {
+    engine::Ref actor;
+    engine::Vec3 at;
+    bool jump = false;
+};
+std::vector<TraversalPoint> traversal_points(const Body& b);
+// Guide to a fixed point (a mark) rather than an actor. On arrival, autowalk turns the camera to
+// `face_yaw` if given.
+void start_point(engine::Vec3 at, std::string name, bool walk, std::optional<double> face_yaw);
 }  // namespace route
+
+// Explore mode: the wall hum and the pings for things nearby, while walking freely. (explore.cpp)
+namespace explore {
+void set_config(const core::Config& config);
+void toggle();
+void frame();  // every engine tick; runs at about 20 Hz
+void play_wall_sample(core::HumDir d);  // the sound glossary: half a second of that direction's hum
+}  // namespace explore
 
 namespace battle {
 void on_activated(Obj screen);
 void tick();
 bool active();           // a battle is on
 void on_review(core::Command c);  // next/previous fighter or line in the review lists
+void speak_mechanic();            // mod + X: the current character's gauge (Overcharge, Stains...)
 void set_config(const core::Config& config);
 void on_manager_event(Obj self);  // a battle manager function ran: that manager is the live one
 void on_action_banner_hidden(Obj banner);  // WBP_HUD_BattleActionTooltip_C.Disappear ran
@@ -98,11 +168,28 @@ size_t reviewed_line();  // the line picked in that fighter's list (0 = its head
 }  // namespace battle
 
 // The victory screen: a headline, then sections on the battle review commands. (results.cpp)
-// The game menu's character page: headline, and stats reviewed by section. (sheet.cpp)
+// The review buffer for menu pages (character, skills, skill tree, pictos): what a page shows at
+// once, in sections, read with the battle review commands. (review.cpp)
+namespace review {
+struct Section {
+    std::string name;                // said before the section's first line; may be empty
+    std::vector<std::string> lines;
+};
+void on_activated(Obj screen);    // a page that has a buffer became the one to review
+void on_focus(Obj button, Obj owner);  // focus moved: the buffers start over, the item's first
+// A skill tooltip, a picto card: name, then a line per detail. Shared with focus and screens.
+std::optional<Section> skill_section(Obj tooltip);
+std::optional<Section> picto_section(Obj cartridge);
+std::optional<Section> weapon_section(Obj tooltip);  // a WBP_WeaponTooltip
+std::string produced_stains(Obj root);  // a skill's stain icons as words, "" if none
+bool open();                      // such a page is up
+void on_review(core::Command c);  // fighter: section; line: a line in it
+}  // namespace review
+
+// The character sheet on the menu pages. (sheet.cpp)
 namespace sheet {
-std::string summary(Obj overview);  // the headline; remembers the page for review
-bool open();                        // the character page is up
-void on_review(core::Command c);    // fighter: section (the headline first); line: a line in it
+std::string summary(Obj overview);                    // the character page's headline
+std::vector<review::Section> sections(Obj sheet);     // headline, Combat Stats, Attributes
 }  // namespace sheet
 
 namespace results {
@@ -114,7 +201,7 @@ void on_review(core::Command c);  // fighter: section (the headline first); line
 // Timing and feedback cues in battle, and free aim in battle and the world. (combat_cues.cpp)
 namespace cues {
 void on_construct(Obj widget);  // a widget's Construct ran: the parry and dodge popups
-void on_qte_window(Obj qte);    // WBP_HUD_QTE_C.OnAppearAnimationFinished: the ring reached its target
+void on_qte_window(Obj qte);    // WBP_HUD_QTE_C.OnAppearAnimationFinished: the QTE window opens
 void frame();                   // every engine tick: attack kinds, jump counter window, free aim
 void reset();                   // a battle starts or ends
 bool battle_aiming();            // free aim is open in battle

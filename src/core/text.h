@@ -2,6 +2,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 #include <string_view>
 
 namespace e33::core {
@@ -22,6 +23,21 @@ void set_icon_resolver(IconResolver r);
 
 // strip_rich_text followed by collapse_whitespace: the normal path for game text.
 std::string clean_game_text(std::string_view in);
+
+// Splits text into sentences for line-by-line review: after ". ", "! " or "? ", and at line
+// breaks. Trims each; drops empties.
+std::vector<std::string> sentences(std::string_view in);
+
+// A game description as review lines: its line breaks kept (they separate sentences the game
+// writes without a full stop), each line cleaned of markup, then split into sentences.
+std::vector<std::string> description_lines(std::string_view raw);
+
+// Stain icons, from the textures drawn, as words: {FIRE, WATER, WATER} -> "Fire Stain, 2 Ice
+// Stains". Empty if none is known.
+std::string stains_from_textures(const std::vector<std::string>& textures);
+
+// A weapon's element icon, from its texture: "T_HUD_Icon_Element_LIGHTNING" -> "Lightning".
+std::string element_from_texture(std::string_view texture);
 
 // ASCII case-insensitive equality; enough for de-duplicating label parts.
 bool iequals(std::string_view a, std::string_view b);

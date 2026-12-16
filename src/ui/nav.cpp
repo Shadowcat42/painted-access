@@ -10,7 +10,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <sstream>
 #include <map>
 #include <numbers>
 #include <set>
@@ -18,6 +21,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/marks.h"
 #include "core/message.h"
 #include "core/nav_math.h"
 #include "core/strings.h"
@@ -173,7 +177,8 @@ std::string offset_words(const Player& p, const Vec3& to) {
 
 // ---- Categories ----
 
-enum Category { kEverything = 0, kPeople, kObjects, kExits, kEnemies, kTriggers, kCategoryCount };
+// Marks aren't actors: the player's own spots (explore mode), listed from the marks file.
+enum Category { kEverything = 0, kPeople, kObjects, kExits, kEnemies, kTriggers, kMarks, kCategoryCount };
 static_assert(kCategoryCount == strings::categories.size());
 
 // Class name -> category, or -1. By name, not address: classes unload, and another can be made at
@@ -193,6 +198,9 @@ int category_of(Obj o) {
     else if (engine::is_a(o, "BP_jRPG_NPC_Base_C") || engine::is_a(o, "BP_Pawn_AICompanion_C") ||
              engine::is_a(o, "BP_Character_Camp_Maelle_C")) cat = kPeople;  // AI companions walk with or lead the player
     else if (engine::is_a(o, "BP_jRPG_MapTeleportPoint_C")) cat = kExits;
+    // Expedition flags (rest points): a plain Actor with the interaction interface, so none of the
+    // object base classes catch it (BP_jRPG_SavePointDialog's parent is Actor; read with assetdump).
+    else if (engine::is_a(o, "BP_jRPG_SavePointDialog_C")) cat = kObjects;
     else if (engine::is_a(o, "BP_Holds_C")) cat = kObjects;  // climbing walls: only their entry holds are listed (scan)
     else if (engine::is_a(o, "BP_jRPG_InteractionObject_Base_C") || engine::is_a(o, "BP_InteractionObjectBase_C")) cat = kObjects;
     if (cat < 0 && engine::is_a(o, "Actor")) {
@@ -244,6 +252,10 @@ std::string label_for(Obj a, int cat) {
         case kObjects: {
             if (engine::is_a(a, "BP_Holds_C")) {
                 mb.add(strings::climbing_wall);
+                break;
+            }
+            if (engine::is_a(a, "BP_jRPG_SavePointDialog_C")) {
+                mb.add(strings::expedition_flag);
                 break;
             }
             mb.add(actor_name(a));
@@ -334,11 +346,36 @@ struct Item {
     int category = 0;
     std::string name;
     double distance = 0;
+    int mark = -1;  // a mark: its index in g_marks
 };
 
 int g_category = kEverything;
 std::vector<Item> g_items;
 engine::Ref g_selected;
+int g_selected_mark = -1;  // a mark is selected (g_selected is then empty)
+
+// ---- Marks ----
+
+core::Marks g_marks;
+std::filesystem::path g_marks_path;
+
+std::string level_name() {
+    Obj w = current_world();
+    return w ? engine::name(w) : std::string();
+}
+
+bool save_marks() {
+    std::ofstream out{g_marks_path, std::ios::binary | std::ios::trunc};
+    out << g_marks.text();
+    if (!out) {
+        log::error("marks: could not write {}", g_marks_path.string());
+        speech::speak(strings::marks_unsaved);
+        return false;
+    }
+    return true;
+}
+
+Vec3 mark_pos(const core::Mark& m) { return {m.x, m.y, m.z}; }
 std::string g_selected_name;
 int g_selected_category = -1;
 
@@ -346,6 +383,15 @@ constexpr double kScanRange = 15000;  // 150 m
 constexpr size_t kMaxItems = 50;
 
 void scan(const Player& p) {
+    if (g_category == kMarks) {
+        g_items.clear();
+        for (size_t i : g_marks.in_level(level_name())) {
+            const auto& mk = g_marks.all()[i];
+            g_items.push_back({{}, kMarks, mk.name, flat_distance(p.pos, mark_pos(mk)), static_cast<int>(i)});
+        }
+        std::sort(g_items.begin(), g_items.end(), [](const Item& a, const Item& b) { return a.distance < b.distance; });
+        return;
+    }
     Obj world = current_world();
     // Once per level, and again whenever the player has moved 40 m from the last census.
     if (engine::ref(world) != g_census_world || flat_distance(p.pos, g_census_pos) > 4000) {
@@ -358,7 +404,7 @@ void scan(const Player& p) {
     for (Obj a : actors) {
         const int cat = category_of(a);
         if (cat < 0) continue;
-        if (g_category == kEverything ? cat == kTriggers : cat != g_category) continue;
+        if (g_category == kEverything ? cat == kTriggers || cat == kMarks : cat != g_category) continue;
         const auto tp = find_target_point(a, p.pos);
         if (!tp) continue;
         const double d = flat_distance(p.pos, tp->pos);
@@ -381,17 +427,28 @@ void scan(const Player& p) {
 
 int selected_index() {
     for (size_t i = 0; i < g_items.size(); ++i) {
-        if (g_items[i].ref == g_selected) return static_cast<int>(i);
+        if (g_items[i].mark >= 0 ? g_items[i].mark == g_selected_mark : g_selected_mark < 0 && g_items[i].ref == g_selected) {
+            return static_cast<int>(i);
+        }
     }
     return -1;
 }
 
-std::string describe_item(const Player& p, const Item& it) {
+std::optional<Vec3> item_pos(const Player& p, const Item& it) {
+    if (it.mark >= 0) {
+        if (static_cast<size_t>(it.mark) >= g_marks.all().size()) return std::nullopt;
+        return mark_pos(g_marks.all()[static_cast<size_t>(it.mark)]);
+    }
     Obj a = engine::resolve(it.ref);
     const auto tp = a ? find_target_point(a, p.pos) : std::nullopt;
+    return tp ? std::optional<Vec3>(tp->pos) : std::nullopt;
+}
+
+std::string describe_item(const Player& p, const Item& it) {
+    const auto pos = item_pos(p, it);
     core::MessageBuilder mb;
     mb.add(it.name);
-    if (tp) mb.add(offset_words(p, tp->pos));
+    if (pos) mb.add(offset_words(p, *pos));
     return mb.build();
 }
 
@@ -401,6 +458,7 @@ void select(const Player& p, int index, bool with_category) {
     if (index >= 0 && index < static_cast<int>(g_items.size())) {
         const Item& it = g_items[static_cast<size_t>(index)];
         g_selected = it.ref;
+        g_selected_mark = it.mark;
         g_selected_name = it.name;
         g_selected_category = it.category;
         core::MessageBuilder mb;
@@ -414,8 +472,8 @@ void select(const Player& p, int index, bool with_category) {
 
 // ---- Objective ----
 // Like The Last of Us Part II's navigation assistance: the objective the game shows (its main quest
-// objective text), and the nearest live story trigger zone, selected as the target so guide me and
-// autowalk go to it. Live: it hasn't fired, and its condition (quest state) holds. Not
+// objective text), and the nearest live story trigger zone that isn't only a tutorial, selected
+// as the target so guide me and autowalk go to it. Live: it hasn't fired, and its condition (quest state) holds. Not
 // necessarily the objective's own place: optional conversations count too (the player is fine with
 // that). Untested in the game: that the text is the one shown on screen, and what "live" catches.
 
@@ -429,8 +487,30 @@ std::optional<std::string> objective_text(const Player& p) {
     return t;
 }
 
+// The zone's action when walked into (its GameActionOnOverlap: an inline action, or a reference).
+Obj overlap_action(Obj z) {
+    const auto w = engine::struct_prop(z, "GameActionOnOverlap");
+    if (Obj a = engine::obj_field(w, "GameActionInline")) return a;
+    return engine::obj_field(w, "GameActionReference");
+}
+
+// Only shows a tutorial: a hint or a tutorial card. Not a place the story sends the player:
+// Spring Meadows' climbing hint, at the foot of the wall, was the objective's nearest zone after
+// the climb, and sent the player back down (2026-12-15). 7 of its 25 zones are these.
+bool tutorial_zone(Obj z) {
+    Obj a = overlap_action(z);
+    return a && (engine::is_a(a, "BP_GameAction_Hint_C") || engine::is_a(a, "BP_GameAction_DisplayTutorialCard_C"));
+}
+
 bool zone_live(Obj z) {
     if (engine::bool_prop(z, "IsBehaviorDone").value_or(false)) return false;
+    // Done in an earlier session: the save keeps it (the zone's BP_Interaction_SerializableComponent;
+    // on load the zone turns its trigger off), but IsBehaviorDone starts false again. A reloaded
+    // save made the climbing hint, already shown, look live (2026-12-15).
+    if (Obj saved = engine::obj_prop(z, "BP_Interaction_SerializableComponent")) {
+        engine::Call c(saved, "ReadState");
+        if (c && c.invoke() && c.boolean("State").value_or(false)) return false;
+    }
     Obj checker = engine::obj_prop(z, "BP_ConditionCheckerComponent");
     if (!checker) return true;
     // No condition set: always live. Otherwise the component keeps CurrentValue up to date.
@@ -458,6 +538,88 @@ void snap_camera(const Player& p, int step) {
     speech::speak(strings::compass_points[static_cast<size_t>(((k % 8) + 8) % 8)]);  // just the point: the player asked for it
 }
 
+// ---- Mark commands ----
+
+// The selected mark, if one is selected and it's in this level.
+std::optional<size_t> selected_mark() {
+    if (g_selected_mark < 0 || static_cast<size_t>(g_selected_mark) >= g_marks.all().size()) return std::nullopt;
+    if (g_marks.all()[static_cast<size_t>(g_selected_mark)].level != level_name()) return std::nullopt;
+    return static_cast<size_t>(g_selected_mark);
+}
+
+void drop_mark(const Player& p) {
+    const auto b = route::body();
+    core::Mark mk;
+    mk.level = level_name();
+    const Vec3 at = b ? b->feet : p.pos;
+    mk.x = at.x;
+    mk.y = at.y;
+    mk.z = at.z;
+    mk.yaw = engine::number_field(engine::struct_prop(p.controller, "ControlRotation"), "Yaw").value_or(p.yaw);
+    // Where and which way are taken now: the name is typed after.
+    prompt::open(std::string(strings::mark_prompt), "", [mk](std::optional<std::string> name) mutable {
+        if (!name) {
+            speech::speak(strings::cancelled);
+            return;
+        }
+        mk.name = *name;
+        const size_t i = g_marks.add(mk);
+        const auto& m = g_marks.all()[i];
+        log::write("marks", std::format("added \"{}\" in {} at {:.0f} {:.0f} {:.0f}, yaw {:.0f}", m.name, m.level, m.x, m.y, m.z, m.yaw));
+        if (save_marks()) speech::speak(strings::marked(m.name));
+    });
+}
+
+void rename_mark() {
+    const auto i = selected_mark();
+    if (!i) {
+        speech::speak(strings::no_mark_selected);
+        return;
+    }
+    const std::string old = g_marks.all()[*i].name;
+    const size_t index = *i;
+    prompt::open(strings::rename_prompt(old), old, [index, old](std::optional<std::string> name) {
+        // The list can't change while the prompt is up (it takes every input), but check anyway.
+        if (!name || index >= g_marks.all().size() || g_marks.all()[index].name != old) {
+            speech::speak(strings::cancelled);
+            return;
+        }
+        g_marks.rename(index, *name);
+        const std::string now = g_marks.all()[index].name;
+        if (g_selected_mark == static_cast<int>(index)) g_selected_name = now;
+        log::write("marks", std::format("renamed \"{}\" to \"{}\"", old, now));
+        if (save_marks()) speech::speak(strings::renamed(now));
+    });
+}
+
+// Deleting asks for a second press within 2 s.
+int g_delete_armed = -1;
+uint64_t g_delete_at = 0;
+
+void delete_mark() {
+    const auto i = selected_mark();
+    if (!i) {
+        speech::speak(strings::no_mark_selected);
+        return;
+    }
+    const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+    const std::string name = g_marks.all()[*i].name;
+    if (g_delete_armed != static_cast<int>(*i) || now - g_delete_at > 2000) {
+        g_delete_armed = static_cast<int>(*i);
+        g_delete_at = now;
+        speech::speak(strings::delete_again(name));
+        return;
+    }
+    g_delete_armed = -1;
+    if (route::active()) route::stop({});
+    g_marks.remove(*i);
+    g_selected_mark = -1;
+    g_selected = {};
+    g_items.clear();
+    log::write("marks", std::format("deleted \"{}\"", name));
+    if (save_marks()) speech::speak(strings::mark_deleted(name));
+}
+
 void objective(const Player& p) {
     const auto text = objective_text(p);
     Obj best;
@@ -467,7 +629,7 @@ void objective(const Player& p) {
     std::vector<std::string> logged;
     for (Obj z : engine::actors_of_class(p.pawn, "BP_GameActionTriggerZone_C")) {
         ++total;
-        if (!zone_live(z)) continue;
+        if (tutorial_zone(z) || !zone_live(z)) continue;
         ++live;
         const auto tp = find_target_point(z, p.pos);
         if (!tp) continue;
@@ -485,6 +647,7 @@ void objective(const Player& p) {
     mb.add(text ? *text : std::string(strings::objective_unknown));
     if (best) {
         g_selected = engine::ref(best);
+        g_selected_mark = -1;
         g_selected_name = std::string(strings::objective_target);
         g_selected_category = kTriggers;
         mb.add(strings::objective_place(offset_words(p, best_pos)));
@@ -526,6 +689,11 @@ void on_command(Command c) {
             select(*p, g_items.empty() ? -1 : 0, true);
             break;
         case Command::WhereIsItem: {
+            if (const auto mi = selected_mark()) {
+                const auto& mk = g_marks.all()[*mi];
+                speech::speak(core::MessageBuilder().add(mk.name).add(offset_words(*p, mark_pos(mk))).build());
+                break;
+            }
             Obj a = engine::resolve(g_selected);
             const auto tp = a ? find_target_point(a, p->pos) : std::nullopt;
             const auto pos = tp ? std::optional<Vec3>(tp->pos) : std::nullopt;
@@ -546,6 +714,11 @@ void on_command(Command c) {
             const bool walk = c == Command::AutoWalk;
             if (route::active() && route::walking() == walk) {
                 route::stop(strings::stopped);
+                break;
+            }
+            if (const auto mi = selected_mark()) {
+                const auto& mk = g_marks.all()[*mi];
+                route::start_point(mark_pos(mk), mk.name, walk, mk.yaw);
                 break;
             }
             Obj target = engine::resolve(g_selected);
@@ -571,6 +744,15 @@ void on_command(Command c) {
         case Command::SnapCameraRight:
             snap_camera(*p, 1);
             break;
+        case Command::DropMark:
+            drop_mark(*p);
+            break;
+        case Command::RenameMark:
+            rename_mark();
+            break;
+        case Command::DeleteMark:
+            delete_mark();
+            break;
         case Command::Facing:
             speech::speak(strings::facing(strings::compass_points[static_cast<size_t>(core::compass_sector(p->yaw - route::north_yaw()))]));
             break;
@@ -588,6 +770,65 @@ void on_screen_activated(Obj screen) {
 }
 
 void frame() { route::frame(); }
+
+void set_marks_path(const std::filesystem::path& path) {
+    g_marks_path = path;
+    std::ifstream in{path, std::ios::binary};
+    if (!in) {
+        log::info("marks: no marks file yet ({})", path.string());
+        return;
+    }
+    std::stringstream ss;
+    ss << in.rdbuf();
+    int bad = 0;
+    g_marks = core::Marks::parse(ss.str(), &bad);
+    log::info("marks: {} read from {}{}", g_marks.all().size(), path.string(), bad ? std::format(", {} lines skipped", bad) : "");
+}
+
+// Things explore mode pings: the scanner's people, objects and exits. Not companions walking with
+// the player (they'd ping all the time), not the ways up and down (explore pings those from the
+// route's traversal points), not climbing holds.
+const std::vector<const char*>& pingable_classes() {
+    static const std::vector<const char*> k{"BP_jRPG_InteractionObject_Base_C", "BP_InteractionObjectBase_C", "BP_jRPG_NPC_Base_C",
+                                            "BP_Character_Camp_Maelle_C", "BP_jRPG_MapTeleportPoint_C", "BP_jRPG_SavePointDialog_C"};
+    return k;
+}
+
+std::optional<Pingable> pingable(Obj a, const engine::Vec3& from, bool interactable) {
+    int cat = category_of(a);
+    // Usable through the game's interaction interface, but of a class the scanner doesn't know: a
+    // thing to use. Logged once per class, so the scanner can learn it.
+    if (cat < 0 && interactable && !engine::is_a(a, "Pawn")) {
+        static std::set<std::string> logged;
+        if (logged.insert(engine::class_name(a)).second) {
+            log::write("explore", std::format("uncategorised interactable: {} [{}]", engine::name(a), engine::class_name(a)));
+        }
+        cat = kObjects;
+    }
+    if (cat != kPeople && cat != kObjects && cat != kExits) return std::nullopt;
+    if (engine::bool_prop(a, "bHidden").value_or(false)) return std::nullopt;  // parity: not seen
+    const std::string cls = engine::class_name(a);
+    if (cat == kObjects) {
+        if (engine::is_a(a, "BP_Holds_C")) return std::nullopt;
+        for (const char* part : {"ShortJumper", "Ladder", "Climb", "Rope", "Grapple"}) {
+            if (cls.find(part) != std::string::npos) return std::nullopt;
+        }
+        if (looted_chest(a)) return std::nullopt;
+    }
+    const auto tp = find_target_point(a, from);
+    if (!tp) return std::nullopt;
+    // Loot: chests. The level dumps (Lumière, Spring Meadows, Goblu) place no other pickup class;
+    // the glowing items on the ground are chests too (BP_Chest_Regular). To revisit if a census shows more.
+    // Smashable props (BP_EnviroDestructible_*, BP_Parent_BreakableLamp) carry the interaction
+    // interface too; they stand in clusters round chests and drowned them out (2026-12-15).
+    const bool breakable = cls.find("Destructible") != std::string::npos || cls.find("Breakable") != std::string::npos;
+    const PingKind kind = breakable ? PingKind::Breakable
+                          : cat == kPeople ? PingKind::Person
+                          : cat == kExits ? PingKind::Exit
+                          : cls.find("Chest") != std::string::npos ? PingKind::Loot
+                                                                   : PingKind::Thing;
+    return Pingable{kind, tp->pos, label_for(a, cat)};
+}
 
 std::optional<engine::Vec3> target_point(Obj actor, const engine::Vec3& from) {
     const auto tp = find_target_point(actor, from);

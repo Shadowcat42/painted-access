@@ -30,7 +30,8 @@ constexpr uint32_t bit(Button b) { return 1u << static_cast<unsigned>(b); }
 enum class Command : uint8_t {
     NextItem, PreviousItem, NextCategory, PreviousCategory, WhereIsItem,
     Guide, AutoWalk, Stop, Facing, SnapCamera, SnapCameraLeft, SnapCameraRight, LedgeGuard, Objective, Help, Settings, RepeatLast, ResetSpeech,
-    NextFighter, PreviousFighter, NextLine, PreviousLine,
+    NextFighter, PreviousFighter, NextLine, PreviousLine, Mechanic,
+    Explore, DropMark, DeleteMark, RenameMark,
     Count
 };
 
@@ -60,6 +61,14 @@ struct NavConfig {
     int cue_volume = 80;      // percent; 0 = no sound cues (navigation and battle)
     DirectionWords directions = DirectionWords::Camera;
     ClimbGuide climb_guide = ClimbGuide::Both;
+    // Explore mode: sounds for the surroundings while walking freely (docs/navigation.md).
+    bool explore = false;            // on at start; its command toggles it
+    bool explore_walls = true;       // the wall hum
+    bool explore_things = true;      // pings for loot and other things to use
+    bool explore_people = true;      // pings for people
+    bool explore_exits = true;       // pings for exits
+    bool explore_traversal = true;   // ladders, ropes, grapples, jump spots, climbing walls
+    bool explore_breakables = true;  // crates, barrels and lamps that can be smashed (quieter)
 };
 
 // [combat] damage: how the damage numbers the game pops up are spoken.

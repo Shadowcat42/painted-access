@@ -58,6 +58,7 @@ std::optional<bool> bool_prop(Obj o, std::string_view prop);
 std::optional<uint8_t> byte_prop(Obj o, std::string_view prop);       // byte or 1-byte enum
 std::vector<Obj> obj_array_prop(Obj o, std::string_view prop);
 std::vector<std::string> text_array_prop(Obj o, std::string_view prop);
+std::vector<uint8_t> byte_array_prop(Obj o, std::string_view prop);   // bytes or Blueprint enums
 std::optional<std::string> name_prop(Obj o, std::string_view prop);   // FName
 
 // A struct value inside an object or another struct (valid as long as its owner is).
@@ -189,6 +190,9 @@ public:
     // A line on the game's "Climbable" trace channel (ECC_GameTraceChannel6, which its mantle check
     // uses as WalkableSurfaceDetectionChannel): it hits only what may be mantled onto.
     std::optional<Hit> climbable(const Vec3& a, const Vec3& b);
+    // A line on the Visibility channel (TraceTypeQuery1): what blocks sight rather than movement.
+    // Whether the game's invisible walls block it isn't known yet (explore mode logs it).
+    std::optional<Hit> visible(const Vec3& a, const Vec3& b);
     const std::string& profile() const { return profile_; }
     // Actors every later query looks through (ActorsToIgnore), besides the pawn: the characters, so
     // the remembered map holds only what doesn't walk off. Pass only actors valid this tick.

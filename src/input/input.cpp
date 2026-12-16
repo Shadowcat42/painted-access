@@ -130,6 +130,7 @@ struct Pad {
     bool in_menu = false;
     uint32_t menu_prev = 0;   // held last poll in menu mode, to see new presses
     uint32_t menu_latch = 0;  // held as the menu closed: hidden from the game and the mod until released
+    uint32_t logged = 0;      // buttons down at the last poll, for the press log
 };
 
 std::atomic<bool> g_walk_on{false};
@@ -206,6 +207,15 @@ DWORD WINAPI get_state_detour(DWORD user, XINPUT_STATE* state) {
     pad.stick = stick_bits(state->Gamepad, pad.stick);
     const uint32_t raw = to_mask(state->Gamepad);
     const uint32_t held = raw | pad.stick;
+    // Every button press, by name, so a log shows what the player pressed when a screen did
+    // something unexpected (the skill tree's assign prompt fired by itself, 2026-12-15).
+    if (const uint32_t down = raw & ~pad.logged; down) {
+        std::string names;
+        for (size_t i = 0; i < core::kButtonCount; ++i)
+            if (down & core::bit(static_cast<Button>(i))) names += (names.empty() ? "" : "+") + std::string(g_config.button_name(static_cast<Button>(i)));
+        log::write("pad", std::format("pressed {}", names));
+    }
+    pad.logged = raw;
     if (g_menu_on.load()) {
         // The menu has the controller: new presses go to it, the game sees a pad at rest.
         if (!pad.in_menu) pad.menu_prev = held;  // what opened the menu isn't a menu press
@@ -296,11 +306,32 @@ bool hook_xinput() {
 // and over.
 std::array<std::atomic<bool>, 256> g_key_blocked{};
 
+// Shift as the hook sees it: while the menu takes the keys, Windows' own key state never hears of
+// them, so the hook keeps its own.
+bool g_shift_l = false, g_shift_r = false;
+
+// The character a key types (for the mod's text prompt), with the keyboard layout of the game's
+// window. Flag 4: don't change the keyboard state, so a dead key doesn't spoil the next key.
+std::string typed_char(const KBDLLHOOKSTRUCT* k) {
+    BYTE state[256]{};
+    if (g_shift_l || g_shift_r) state[VK_SHIFT] = state[VK_LSHIFT] = 0x80;
+    if (GetKeyState(VK_CAPITAL) & 1) state[VK_CAPITAL] = 1;
+    wchar_t buf[8]{};
+    const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr));
+    const int n = ToUnicodeEx(k->vkCode, k->scanCode, state, buf, 8, 4, layout);
+    if (n <= 0) return {};
+    char out[32]{};
+    const int len = WideCharToMultiByte(CP_UTF8, 0, buf, n, out, sizeof(out), nullptr, nullptr);
+    return len > 0 ? std::string(out, static_cast<size_t>(len)) : std::string();
+}
+
 LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
     if (code == HC_ACTION) {
         const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam);
         const DWORD vk = k->vkCode & 0xFF;
         const bool down = wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN;
+        if (vk == VK_LSHIFT) g_shift_l = down;
+        if (vk == VK_RSHIFT) g_shift_r = down;
         const bool passes = (k->flags & LLKHF_INJECTED) || (k->flags & LLKHF_ALTDOWN) || vk == VK_LWIN || vk == VK_RWIN ||
                             vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU;
         if (g_key_blocked[vk].load()) {
@@ -311,7 +342,7 @@ LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
         if (down && !passes && g_menu_on.load() && game_in_front()) {
             g_key_blocked[vk] = true;
             speech::note_press();
-            push_menu({false, Button{}, static_cast<int>(vk)});
+            push_menu({false, Button{}, static_cast<int>(vk), typed_char(k)});
             return 1;
         }
     }

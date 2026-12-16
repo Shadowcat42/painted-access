@@ -31,7 +31,7 @@ TEST_CASE("defaults: Share is the mod button, PlayStation names, D-pad down free
     CHECK(c.commands_for_button(Button::RStickRight) == std::vector{Command::SnapCameraRight, Command::NextFighter});  // world and battle
     CHECK(c.commands_for_button(Button::RStickUp) == std::vector{Command::SnapCamera, Command::PreviousLine});  // world and battle
     CHECK_FALSE(c.announce_mod_layer);
-    CHECK(c.commands_for_button(Button::Cross) == std::vector{Command::WhereIsItem});
+    CHECK(c.commands_for_button(Button::Cross) == std::vector{Command::WhereIsItem, Command::Mechanic});  // world and battle
     CHECK(c.problems.empty());
 }
 
@@ -66,7 +66,9 @@ TEST_CASE("rebinding, Xbox aliases, unbinding, and ; as a key") {
     // next_item took Page Down from next_category, which is listed after it, so that one loses it.
     CHECK(c.commands_for_key(0x22) == std::vector{Command::NextItem, Command::NextLine});
     CHECK(c.keys[static_cast<size_t>(Command::NextCategory)] == 0);
-    CHECK(c.problems.size() == 1);
+    // And guide took right stick down from explore, listed after it.
+    CHECK_FALSE(c.pad[static_cast<size_t>(Command::Explore)]);
+    CHECK(c.problems.size() == 2);
 }
 
 TEST_CASE("bad lines are reported and skipped") {

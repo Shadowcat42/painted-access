@@ -128,7 +128,12 @@ Like TLOU Part II's navigation assistance. Reads the main quest objective the ga
 (`BP_FL_MainQuestHelper_C.GetMainQuestObjectiveText`), then finds the nearest **live** story trigger
 zone (`BP_GameActionTriggerZone_C`): one that hasn't fired (`IsBehaviorDone`) and whose condition
 holds (`BP_ConditionCheckerComponent.CurrentValue`; no condition counts as live). That zone is
-selected as "story point", so guide me and autowalk route to it. It may be an optional
+selected as "story point", so guide me and autowalk route to it. Zones that only show a tutorial
+(their `GameActionOnOverlap` is a `BP_GameAction_Hint` or `BP_GameAction_DisplayTutorialCard`) are
+skipped, and so are zones the save marks done (`BP_Interaction_SerializableComponent.ReadState`):
+`IsBehaviorDone` starts false again after loading, and a reloaded save made Spring Meadows'
+climbing hint, shown in the earlier session, the nearest "live" zone, behind the player
+(2026-12-15). It may be an optional
 conversation rather than the objective itself; that's fine (atmosphere). The scanner keeps
 listing trigger zones for now, just in case.
 
@@ -451,24 +456,90 @@ as "jump over it" rather than "jump the gap".
 - Climbing walls that fork (Frozen Heart, Gestral Beach's challenges) aren't linked; routes stop short of them. The on-wall guidance covers climbing them.
 - The map is in memory only and rebuilt each visit to a level.
 - Ledge guard blocks the controller stick only.
+- Explore mode (below) is untested in play.
 - Placeholder tones until real sounds are sourced.
 
-## Later: exploring without the scanner (goal, 2026-12-09)
+## Explore mode (2026-12-15)
 
-The aim, if this is done right: a player can explore the world freely, or as much of it as
-possible, without relying entirely on the scanner. The scanner stays, but it stops being the only
-way to find things. This is a tall order; it builds on the map above.
+For walking about without guide: the player takes in the surroundings by ear, as a sighted player
+takes in a room at a glance (the goal set on 2026-12-09). The scanner stays. Written offline;
+**not yet tested in the game.** Code: `src/ui/explore.cpp` (sounds), `src/core/explore.*` (the
+maths, tested), marks in `src/ui/nav.cpp` and `src/core/marks.*`, the text prompt in `ui.cpp`
+and `src/core/text_entry.*`.
 
-- **Cues for the surroundings while walking freely.** Interactable things, walls, doors, openings,
-  edges and paths. Sounds placed by direction and distance, the way a sighted player takes in a
-  room at a glance. The map already knows walls, floors, drops and traversal points; interactables
-  and doors come from the actor list. Sighted parity still applies: only cue what's visible.
-- **Marks.** "Mark this spot" so the player can come back to it later: a mark command, guide me /
-  autowalk to a mark (through the same router), list and delete marks. Marks should
-  survive leaving the level and probably the session (saved next to the DLL, per level).
-  Open questions: how marks are named or listed, how many, and whether a mark records which way
-  the player was facing.
+Explore sounds are switched on and off with their command (hold Select, right stick down; or L).
+They're quiet while guide or autowalk runs, in battle, in the mark name prompt, while the game holds
+the controls (the beacon's rule: paused, a conversation, window not in front) and in the air or a
+traversal move. The log says `[explore] quiet: <why>` or `sounding` when that changes.
 
+**Wall hum.** Four looping hums, one per direction relative to the camera (as the stick moves):
+ahead, right, behind, left, each its own pitch (ahead a fifth up, right a major third up, left the
+base, behind a fourth down; `core::wall_voice`). Right and left are panned fully, ahead and behind
+centred, so a corner is two hums at once. Each direction is one straight line at knee height (a
+step and 10 cm) and one at chest height, out to 2 m from the body's edge (`kWallRange`); the nearer
+hit counts. Stairs and ramps (a walkable normal) and people don't. The hum is full touching the wall
+and fades to 15 % at 2 m, then stops; because it's one straight line, walking along a wall and past
+its end stops that side's hum at once (an opening). Uses the player's collision traces, so the
+game's invisible walls hum too: that's the edge a sighted player sees as the end of the walkable
+area. `[explore] wall <direction> N cm` / `gone` on each change.
+
+**Pings.** Every 2 s the things within 20 m across and 10 m up or down are gathered: the scanner's
+people (`BP_jRPG_NPC_Base_C`, camp Maelle; not the companions walking with you), objects
+(`BP_jRPG_InteractionObject_Base_C`, `BP_InteractionObjectBase_C`; not looted chests, not the
+traversal Blueprints), exits (`BP_jRPG_MapTeleportPoint_C`), expedition flags (`BP_jRPG_SavePointDialog_C`, a plain Actor:
+missed by the first version, Spring Meadows 2026-12-15), anything else with the game's interaction
+interface `BPI_Interaction_C` (a thing to use; its class is logged once as `uncategorised
+interactable` so the scanner can learn it), and the route map's traversal points
+(each end of ladders and ropes, grapple ranges, jump spots, climbing walls' entry holds, forks
+included). Not hidden actors (`bHidden`), enemies or story triggers. Smashable props carry the interaction interface too (`BP_EnviroDestructible_*` crates and barrels,
+`BP_Parent_BreakableLamp`): the game clusters them round chests, and in the first test five crates
+pinging the same sound in turn from 85 to 120 degrees drowned out the chest 3 m away ("the cues
+bounce everywhere", Spring Meadows 2026-12-15). They now have their own quieter knock
+(`breakable.wav`, 0.6 of the volume) and their own switch, and come after everything else for the 6
+places. Nearest first, each is checked
+for line of sight on the Visibility channel from eye height (`engine::Tracer::visible`) until 6 are
+in sight. Those take turns: one ping every 0.3 s to the one pinged longest ago (`core::PingSchedule`),
+so each about every 2 s. Sounds: `loot.wav` for chests (the level dumps place no other pickup class:
+the glowing items are `BP_Chest_Regular` too), `thing.wav` for other objects, `person.wav`,
+`exit.wav`, and guide's own `jump.wav` for jump spots and `action.wav` for the other traversal
+points. Panned by bearing; full volume within 3 m, down to 30 % at 20 m; pitch 1 ahead and to the
+sides, easing down to 0.7 straight behind (the user's call, like the wall hum), and up to 0.1 higher
+or lower for height (6 m), so height never sounds like behind. `[explore] ping <name> (<kind>) N m,
+bearing B, rise R` the first time each is pinged; `N things within 20 m, C checked, S in sight`
+when that changes.
+
+**Marks.** Drop mark (K) takes where the feet are and the camera's yaw, then asks for a name
+(a text prompt: typed characters are spoken, Backspace says what it removed, Enter saves, Escape
+cancels; on a controller X saves, Circle cancels, Square deletes a character). An empty name saves
+as "Mark N". While the prompt is up the game sees neither keyboard nor controller, as with the
+settings menu. Marks are the scanner's last category, Marks (this level's, nearest first; not in
+Everything), so next/previous item, where is it, guide and autowalk work on them. Autowalk arriving
+at a mark turns the camera to the yaw it was dropped with (`faced the mark: yaw N`). Rename mark (H)
+and delete mark (J, press twice within 2 s) act on the selected mark. Saved to
+`paintedaccess_marks.txt` next to the DLL, one tab-separated line per mark (level, x, y, z, yaw,
+name), rewritten on each change; `[marks] added / renamed / deleted` in the log.
+
+Settings (`[navigation]`): `explore` (on at start; off by default until tested), and one switch per
+kind: `explore_walls`, `explore_things` (loot and objects), `explore_people`, `explore_exits`,
+`explore_traversal`, `explore_breakables`. The sound glossary has all nine new sounds.
+
+Fixed in code, to tune after play: the 2 m wall range, the 20 m ping range, 6 things at once, one
+ping per 0.3 s, the list gathered every 2 s.
+
+### Explore mode: test checklist
+
+1. Toggle on (right stick down): "Explore sounds on.", `[explore] on`, `sounding`.
+2. Walk along a wall: its side hums; past its end the hum stops (`wall right gone`). Stand in a
+   corner: two pitches. Open ground: silence. Stairs and ramps don't hum.
+3. A chest in view pings; walk behind a wall and it stops (`in sight` count drops). Something behind
+   you sounds lower. Check whether invisible walls block sight (a chest seen across an edge).
+4. People, an exit, a ladder or grapple: their own sounds.
+5. Guide or autowalk: explore goes quiet (`quiet: guide or autowalk is on`).
+6. Drop a mark, type a name, Enter: "Marked <name>". Marks category lists it; where is it, guide,
+   autowalk to it (facing on arrival). Rename, delete (twice). Leave the level and come back, and
+   restart the game: still there.
+7. Possible trouble: the key that opened the prompt repeating into it if held long (it'd type a
+   letter); the `beacon:` log lines now also come from explore's checks.
 
 ## Route start on the wrong floor (2026-12-10)
 

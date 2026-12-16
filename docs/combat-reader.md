@@ -14,7 +14,7 @@ Marks: **[seen]** confirmed; **[to check]** exists, contents not yet seen in a l
 | Event | Data | Shown to sighted players |
 |---|---|---|
 | Turn start: whose turn; party HP, AP | CurrentCharacter, CurrentHP, CurrentAP **[seen]** | portrait life bar and AP counter widgets **[seen in SDK]**; what they display **[to check]** |
-| Character's own mechanic: Maelle's stance, Lune's stains, Sciel's foretell, Verso's perfection, Gustave's overcharge, Monoco's mask | **[unknown]** | portrait slots StanceSlot, StainsSlot, ForetellSlot, PerfectionSlot, OverchargeSlot, TransformMask **[seen in SDK]** |
+| Character's own mechanic: Maelle's stance, Lune's stains, Sciel's foretell, Verso's perfection, Gustave's overcharge, Monoco's mask | **[verified from scripts]**; Overcharge read in game, Stains reader untested | portrait's WBP_UniqueMecanic, the widget the character's BPI_UniqueMechanicComponent made (see "Character gauges") |
 | Damage and healing | CurrentHP **[seen]** | life bars; numbers on screen **[to check]** |
 | Shield gained or lost | CurrentShieldPoints **[to check]** | WBP_CharacterShieldCounter on the portrait **[seen in SDK]** |
 | Status gained, changed, gone | buff name, stacks, turns **[to check]** | portrait StatusEffectsBox / BattleBuffBox **[seen in SDK]**; whether stacks and turns are displayed **[unknown]** |
@@ -89,6 +89,23 @@ as "plus N" once HP settles; defeats as before. Planned for the mod's own in-gam
   Free aim and the mechanic-description scroll were not exercised, so Share + right stick stays.
 - **Gustave's Overcharge:** the portrait mechanic widget (WBP_PortraitUniqueMechanic_Overcharge_C)
   reads "3, /10" etc.: the charges shown on screen. Readable as "Charge 3 of 10".
+- **Character gauges (2026-12-15, from the scripts).** WBP_HUD_Battle_CharacterPortrait asks the
+  character's unique mechanic component for a widget (CreatePortraitWidget) and keeps it in
+  WBP_UniqueMecanic. Only Overcharge and Stances have text; the rest are icons:
+  - Lune, WBP_PortraitUniqueMechanic_Stains: four slots (left, top, right, bottom) coloured from
+    BP_StainHolderComponent.StainQueue, one EAttackType per slot (1 Physical, 2 Fire, 3 Ice,
+    4 Lightning, 5 Earth, 6 Dark, 7 Light, 8 Void; 0 hides the slot). Read counted ("2 Ice, Light"):
+    the message builder drops a part equal to the one before, which had merged repeats.
+  - Maelle, WBP_PortraitUniqueMechanic_Stances: StanceText, the stance's display name.
+  - Sciel, WBP_UniqueMechanicForetellState: Sun/Moon/Twilight count texts; an overlay is collapsed
+    while its count is 0.
+  - Verso, WBP_Perfection_Letter_Gauge: rank letter (component CurrentRank: 1 D .. 5 S) and the
+    fill to the next rank (CurrentPercentage 0..1).
+  - Monoco, WBP_MaskWidget: the icon of TransformMaskComponent.CurrentMask (1 Balanced, 2 Heavy,
+    3 Caster, 4 Agile, 5 Almighty; the names match DT_UniqueMechanic_Transform_Masks).
+  The mod reads each the way its script draws it (battle.cpp mechanic_line): a line in the party
+  member's review list, and mod + X in battle (the current character; on an enemy's turn, each
+  party member's). Exports kept in assets/mechanics.
 - **Shield, overdrive:** 0 throughout (nothing gave a shield). **Break bar:** not read: the
   fields are 64-bit integers, which the engine layer doesn't read yet (logged -1). Fix needed.
 - **Statuses:** none logged; none were applied in this battle as far as the log shows.
@@ -183,6 +200,26 @@ ValidityDuration. Results have their own sounds (UI_Battle_QTE_Miss / _Success_R
 _Success_Perfect) and "Perfect!". The Accessibility option Automatic QTE shows "Auto". Mod: a tick
 on OnAppearAnimationFinished, skipped when ShouldDoAutoQTE. **[to check in game: that the tick
 lands at the window's start under the QTE slow motion]**
+
+**QTE grading (2026-12-15, from the scripts).** The press: the world controller's IA_Battle_QTE
+event runs the hero's "Try Activate Skill Combo" -> BP_BattleSequenceTimeline.TryActivate. Window =
+[start, start + ValidityDuration] in real time, start = when the ring appears + AnticipationDuration
+(the widget's PreDuration), so it opens as the appear animation ends. Perfect = the last quarter
+(IsInPerfectWindow: within (end - start) / 4 of the end). A press outside the window, a second
+press, or none fails. The result reaches the ring (QTE manager OnSkillComboAction -> widget
+OnAction, or StopSkillCombo -> StopQTE on a timeout), which clears IsActive and runs
+PlayFinalAnimation: corner colour and, on a perfect, the Perfect notification animation. Seen in
+game (2026-12-15): perfect = orange (green channel 0.60) + the animation, success = white (1.00),
+miss = red (0.05). A failed press grades every ring of the skill at once; said once. All Blueprint to Blueprint, none through ProcessEvent.
+Mod (combat_cues.cpp): rings tracked from their Construct; a second, higher cue at the perfect
+zone (window open + 3/4 of ValidityDurationRealTime); when IsActive drops, "Perfect", "Success" or
+"Miss" from the animation and the corner colour.
+
+**Defeats.** AC_jRPG_BattleManager.OnEnemyKilled moves the enemy from Enemies to DeadEnemies at
+once (then OnEnemyKilledEvent, CheckBattleEnd). The HP watcher reads PlayerCharacters, Enemies,
+DeadPlayerCharacters and DeadEnemies, so the killing blow is seen; the line is the name, the
+damage (as the damage mode says) and "defeated". When the last enemy dies, waiting lines are
+flushed before the battle is let go.
 
 **Free aim.**
 - Battle: the manager's UpdateFreeAimHover sets CurrentHoveredCharacterFreeAim from a camera trace;

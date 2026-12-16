@@ -19,7 +19,7 @@
 | Folder | May touch | Purpose |
 |---|---|---|
 | `src/loader/` | everything | DLL entry, `version.dll` forwarding, version gate, startup order |
-| `src/ui/` | engine, input, core, speech | readers: `ui.cpp` dispatch and mod commands, `widgets` helpers, `focus` (menus, dialogs), `screens` (text that appears by itself), `battle`, `nav` (world scanner, nav commands), `nav_route` (the mod's own map and routes, guided walking, auto-walk with traversal moves, ledge guard; see docs/navigation.md) |
+| `src/ui/` | engine, input, core, speech | readers: `ui.cpp` dispatch and mod commands, `widgets` helpers, `focus` (menus, dialogs), `screens` (text that appears by itself), `battle`, `nav` (world scanner, nav commands), `nav_route` (the mod's own map and routes, guided walking, auto-walk with traversal moves, ledge guard; see docs/navigation.md), `explore` (explore mode's wall hum and pings) |
 | `src/input/` | Win32, MinHook, core, speech | the mod's own input: XInputGetState hook (mod button and chords, hidden from the game), keyboard polling; commands queued for the game thread |
 | `src/engine/` | Win32, MinHook | **the only code that knows Unreal's memory layout** |
 | `src/audio/` | Win32, XAudio2 | navigation cue sounds: placeholder tones or `sounds/<cue>.wav`, pan and pitch |
@@ -51,6 +51,21 @@ the game belongs there and gets a doctest.
   was just said (focus returning to the item that was focused when a dialog opened is silent).
   Before adding a word, label or re-announcement, ask whether the player learns anything from it;
   if unsure, leave it out. The user can ask for more.
+- **Anything shown at once that's more than a line is also reviewable from a buffer** (the user's
+  rule, 2026-12-15). It's still read as it appears or as focus lands on it (full descriptions
+  included); the buffer is for going back over it a line at a time with the review commands
+  (next/previous fighter: buffer; next/previous line: line).
+- **Buffers follow the situation, as in Say the Spire** (the model the user chose): there is no
+  fixed layout per screen. What's focused or open decides the buffers: its own details first, then
+  the page's, then the general ones (the character sheet; in battle the fighters). Moving focus, or
+  opening and closing a wheel, starts them over at the first. Don't add buffers that repeat what
+  focus already moves through (no "equipped" list on a page whose slots take focus).
+  **Keep a buffer's scope narrow** (the user's call, 2026-12-15): one buffer for the focused item,
+  holding what belongs to it, rather than one per panel. On the attributes page that's the focused
+  attribute and the combat stats the game highlights for it, not every attribute and stat. Battle:
+  battle.cpp; victory screen: results.cpp; menu pages: `review.cpp` (character, skills, skill
+  tree, pictos, weapons, attributes so far; shops belong there too). Descriptions keep the game's line
+  breaks and are split into sentences (`core::description_lines`).
 
 ## Engine rules
 
@@ -147,12 +162,20 @@ the game belongs there and gets a doctest.
   urgent=true only for a fault, the speech reset, confirmation dialogs (they stop the game until
   answered) and each new conversation line (so skipping through keeps up): the player's call,
   2026-12-14.
+- **A page that focuses before it activates is still being built.** Its focus lines wait for its
+  activation (CommonActivatableWidget bIsActive), and only the last is said: the skill tree's
+  LoadCharacter focuses two nodes in turn before the panel activates (focus.cpp `Held`,
+  2026-12-15). Prefer such script-grounded signals to timing rules.
 - **Read the game's logic before asking for a test.** `tools/assetdump` exports any asset with its
   Blueprint bytecode, and `kismet.py` prints it as pseudo-code (see its README). Use it to answer
   "when does X show / hide / get called" before guessing from the SDK dump or adding diagnostics.
 - **`[pe] first call` lines are logged once per function per session,** not per call. One such
   line means "this ran at least once", never "this ran once". Count the effect it causes instead
   (e.g. `subtitle ->` lines). Misreading it led to a needless polling rework, reverted (2026-12-14).
+- **Hidden widgets still hold text, often spoilers.** The game fills a widget and then hides it
+  rather than leaving it empty: Gustave's weapon cards hold Verso's passives in a collapsed list,
+  the journal holds locked entries' names (2026-12-15). Every reader checks visibility of what it
+  reads and of the box it sits in; `dynamic_entries` returns only shown entries of a shown box.
 - **Prefer events to polling.** With the scripts readable, find the game event that marks the
   moment (a widget filled, an animation finished) and hook it, rather than polling and waiting for
   text to settle. First confirm in a log that the event passes through the ProcessEvent hook:
