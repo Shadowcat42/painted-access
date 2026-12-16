@@ -81,9 +81,16 @@ one. The distance is said every 10 m ("40 metres", "30 metres"), and also when i
 (walking away from the route, or a longer route found); the same number is never said twice in a row.
 Directions and distances wait while the player is in the air or in a traversal move, and for 0.4 s
 after landing, and while the aim is under 2 m away (its bearing swings round there).
-The beacon plays only while the player is playing: not paused (`IsGamePaused`), movement not held
-by the game (the controller's `IsMoveInputIgnored`, inferred to cover conversations; the log says
-"beacon: quiet, ..." with the reason, to check), and the game window in front.
+All navigation sounds (guide's beacon, words and cues, the ledge guard, explore) follow one rule
+(`route::quiet_reason`): quiet with the game window not in front, paused (`IsGamePaused`), in
+battle or its start (the mod's battle state, the controller's `IsInBattle` and
+`IsInBattleBeginTransition`), in a conversation (the controller's `BP_DialogueSystemComponent`
+has an `ActiveDialogue`: set when one starts, cleared after `OnDialogueFinished`, from its script),
+in a cutscene (`BP_CinematicSystem.IsPlayingCinematic`, which the game's grapple script checks before
+rumbling), or with movement held by the game (`IsMoveInputIgnored`). `IsMoveInputIgnored` alone
+missed conversations: explore kept sounding through one (Lumiere, 2026-12-16). In-world lines
+(party chatter while walking) aren't conversations and don't silence anything. The log says
+"[nav] sounds: quiet, <reason>" and "sounds: playing" when it changes.
 Looted chests are left out of the scanner: `GetObjectInteractionState` on the chest (the game's
 InteractedObjects record, set by the chest when looted).
 With `beacon = true` a tick plays every 1.2 s from the direction of the next route point, higher
@@ -496,7 +503,19 @@ included). Not hidden actors (`bHidden`), enemies or story triggers. Smashable p
 pinging the same sound in turn from 85 to 120 degrees drowned out the chest 3 m away ("the cues
 bounce everywhere", Spring Meadows 2026-12-15). They now have their own quieter knock
 (`breakable.wav`, 0.6 of the volume) and their own switch, and come after everything else for the 6
-places. Nearest first, each is checked
+places.
+
+Grapples ping from the grapple itself (its `Grapple` mesh), not from where guide sends you. Checked
+in Lumiere's level data (2026-12-16): the throw area is the `InteractionRange` sphere, invisible,
+15-19 m from the grapple and about 4 m below it, and it failed the sight check even 3.6 m away.
+What a sighted player sees (BP_GrapplePoint's script): the grapple model only; in the throw area the
+arm ring glows light blue, `SFX_CHAR_Common_GrapplingHook_Available` plays from the hand and the pad
+rumbles; Square throws only if the grapple was drawn on screen in the last 0.2 s
+(`WasRecentlyRendered(0.2)`). Jump spots show a ring effect (`FX_EnergyRing`); ropes an effect and
+their own idle loop sound (`SFX_CHAR_Common_Rope_Idle`). Something out of sight is logged once as
+`out of sight: <name> N m, blocked by <actor> at A of B cm, C cm below/above the aim, normal z`.
+
+Nearest first, each is checked
 for line of sight on the Visibility channel from eye height (`engine::Tracer::visible`) until 6 are
 in sight. Those take turns: one ping every 0.3 s to the one pinged longest ago (`core::PingSchedule`),
 so each about every 2 s. Sounds: `loot.wav` for chests (the level dumps place no other pickup class:
@@ -539,7 +558,7 @@ ping per 0.3 s, the list gathered every 2 s.
    autowalk to it (facing on arrival). Rename, delete (twice). Leave the level and come back, and
    restart the game: still there.
 7. Possible trouble: the key that opened the prompt repeating into it if held long (it'd type a
-   letter); the `beacon:` log lines now also come from explore's checks.
+   letter).
 
 ## Route start on the wrong floor (2026-12-10)
 

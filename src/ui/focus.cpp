@@ -414,8 +414,11 @@ bool g_focus_seen = false;
 engine::Ref g_rescue_screen;
 std::chrono::steady_clock::time_point g_rescue_at{};
 
+// Focus moves and value changes answer the player's input, so they interrupt even when found a
+// frame or more after the press (a slider's value is read by tick); a line just after a new
+// screen's title queues behind it (the gate's interrupt is false then).
 void say(const std::optional<core::Utterance>& u) {
-    if (u) speech::speak(u->text);  // a focus move follows a press, so speech decides it interrupts
+    if (u) speech::speak(u->text, u->interrupt ? speech::Mode::Interrupt : speech::Mode::Queue);
 }
 
 // ---- Focus on a page that isn't up yet ----
@@ -460,13 +463,13 @@ void rescue_focus() {
 }  // namespace
 
 // A new screen, dialog or game event: resets the focus gate so the next focus move reads in full.
-// Interrupting is decided by speech::speak (right after a press); `urgent` always interrupts.
+// It interrupts if it follows a press (speech::Mode::Auto); `urgent` always interrupts.
 void speak_context(std::string_view text, bool urgent) {
     if (text.empty()) return;
     g_gate.reset();
     g_selector = {};
     g_context_spoken_at = std::chrono::steady_clock::now();
-    speech::speak(text, urgent);
+    speech::speak(text, urgent ? speech::Mode::Interrupt : speech::Mode::Auto);
 }
 
 namespace focus {

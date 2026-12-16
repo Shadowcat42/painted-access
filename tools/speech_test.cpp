@@ -23,7 +23,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     e33::log::init(exe_dir / L"speech_test.log");
     if (!e33::speech::init(fs::weakly_canonical(prism_dir))) return 1;
-    e33::speech::speak(text, false);
+    e33::speech::speak(text);
     Sleep(3000);  // some backends stop speaking when torn down
     e33::speech::shutdown();
     return 0;

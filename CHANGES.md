@@ -4,6 +4,13 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- Guide, the ledge guard and explore sounds all go quiet in conversations, cutscenes and battle,
+  including the moment a battle starts.
+
+- Moving a slider always cuts off the previous value, instead of sometimes queueing behind it.
+- In-world dialogue (party lines while exploring) no longer re-reads the earlier lines, under the
+  wrong name, when the other character answers.
+- In-world dialogue no longer starts with "An advantage.", a sample line the game never shows.
 - Works with the current Steam release of the game (Steam build 23765773).
 - Lune's stains are counted: two Ice stains say "2 Ice" instead of one "Ice".
 - Guide's beacon no longer stays silent at the start of a route until you move the stick.

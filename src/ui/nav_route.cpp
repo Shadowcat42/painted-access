@@ -1276,28 +1276,44 @@ void walk_frame(const Me& m) {
     if (now - g_r.custom_ended > 1500 && !m.falling) fail_move(m, "ended away from the landing");
 }
 
-// The beacon plays only while the player is playing: not with another window in front, not while
-// the game is paused (the pause menu), and not while the game holds the player's movement (a
-// conversation or a scene; inferred to cover dialogue, logged to check). The reason is logged when
-// it changes.
+// Why navigation sounds (guide, ledge guard, explore) must be quiet now, or empty while the player
+// is playing. One rule for all of them. Movement held by the game alone missed conversations: the
+// game doesn't hold it then (explore kept sounding through one, Lumiere 2026-12-16), so the game's
+// own states are read too, the ones its grapple script checks before rumbling (IsInBattle,
+// BP_CinematicSystem.IsPlayingCinematic) and the dialogue system's ActiveDialogue (set when a
+// conversation starts, cleared after OnDialogueFinished: BP_DialogueSystemComponent's script).
+std::string quiet_why(const Me& m) {
+    if (!input::game_in_front()) return "game window not in front";
+    engine::Call paused = engine::Call::on_class("GameplayStatics", "IsGamePaused");
+    paused.obj_arg("WorldContextObject", m.pawn);
+    if (paused.invoke() && paused.boolean().value_or(false)) return "game paused";
+    if (battle::active() || call_bool(m.controller, "IsInBattle").value_or(false) ||
+        call_bool(m.controller, "IsInBattleBeginTransition").value_or(false)) {
+        return "battle";
+    }
+    if (Obj d = engine::obj_prop(m.controller, "BP_DialogueSystemComponent"); d && engine::obj_prop(d, "ActiveDialogue")) {
+        return "a conversation";
+    }
+    if (Obj c = engine::obj_prop(m.controller, "BP_CinematicSystem"); c && engine::bool_prop(c, "IsPlayingCinematic").value_or(false)) {
+        return "a cutscene";
+    }
+    if (call_bool(m.controller, "IsMoveInputIgnored").value_or(false)) return "movement held by the game";
+    return {};
+}
+
+// The reason is logged when it changes.
 bool beacon_allowed(const Me& m) {
     static std::string last;
-    std::string why;
-    if (!input::game_in_front()) why = "game window not in front";
-    else {
-        engine::Call paused = engine::Call::on_class("GameplayStatics", "IsGamePaused");
-        paused.obj_arg("WorldContextObject", m.pawn);
-        if (paused.invoke() && paused.boolean().value_or(false)) why = "game paused";
-        else if (call_bool(m.controller, "IsMoveInputIgnored").value_or(false)) why = "movement held by the game";
-    }
+    const std::string why = quiet_why(m);
     if (why != last) {
-        log::write("nav", why.empty() ? std::string("beacon: playing") : "beacon: quiet, " + why);
+        log::write("nav", why.empty() ? std::string("sounds: playing") : "sounds: quiet, " + why);
         last = why;
     }
     return why.empty();
 }
 
 void guide_frame(const Me& m, const Vec3& target) {
+    if (!beacon_allowed(m)) return;  // no words or cues in a conversation, a battle, a cutscene
     const uint64_t now = now_ms();
     // The next move ahead, named in good time and again at the take-off.
     for (size_t k = g_r.next; k < g_r.wps.size(); ++k) {
@@ -1494,7 +1510,7 @@ void guard_frame(const Me& m) {
     const uint64_t now = now_ms();
     if (now - g_guard_last < 30) return;
     g_guard_last = now;
-    if (!g_guard_on || g_r.walking || battle::active() || m.custom || m.falling || now < g_guard_cooldown_until) {
+    if (!g_guard_on || g_r.walking || m.custom || m.falling || now < g_guard_cooldown_until || !beacon_allowed(m)) {
         g_guard.reset();
         unblock();
         return;
@@ -1988,11 +2004,11 @@ std::optional<Body> body() {
     return b;
 }
 
-bool in_control(const Body& b) {
+std::string quiet_reason(const Body& b) {
     Me m;
     m.pawn = b.pawn;
     m.controller = b.controller;
-    return beacon_allowed(m);
+    return beacon_allowed(m) ? std::string() : quiet_why(m);
 }
 
 std::optional<double> wall_distance(const Body& b, double world_yaw, double range) {
@@ -2017,7 +2033,7 @@ std::optional<double> wall_distance(const Body& b, double world_yaw, double rang
     return nearest;
 }
 
-bool in_sight(const Body& b, const engine::Vec3& to, Obj target) {
+bool in_sight(const Body& b, const engine::Vec3& to, Obj target, std::string* blocker) {
     Me m;
     m.pawn = b.pawn;
     engine::Tracer t = tracer(m);
@@ -2027,7 +2043,15 @@ bool in_sight(const Body& b, const engine::Vec3& to, Obj target) {
     const auto hit = t.visible(eye, aim);
     if (!hit || !hit->blocking) return true;
     if (target && hit->actor == target) return true;
-    return std::hypot(hit->impact.x - aim.x, hit->impact.y - aim.y) < 75 && std::fabs(hit->impact.z - aim.z) < 150;
+    if (std::hypot(hit->impact.x - aim.x, hit->impact.y - aim.y) < 75 && std::fabs(hit->impact.z - aim.z) < 150) return true;
+    if (blocker) {
+        const double along = std::hypot(hit->impact.x - eye.x, hit->impact.y - eye.y, hit->impact.z - eye.z);
+        const double total = std::hypot(aim.x - eye.x, aim.y - eye.y, aim.z - eye.z);
+        *blocker = std::format("{} at {:.0f} of {:.0f} cm, {:.0f} cm {} the aim, normal z {:.2f}",
+                               hit->actor ? engine::name(hit->actor) : std::string("nothing named"), along, total,
+                               std::fabs(hit->impact.z - aim.z), hit->impact.z < aim.z ? "below" : "above", hit->normal.z);
+    }
+    return false;
 }
 
 std::vector<TraversalPoint> traversal_points(const Body& b) {
@@ -2045,7 +2069,19 @@ std::vector<TraversalPoint> traversal_points(const Body& b) {
         }
         out.push_back({actor, at, jump});
     };
-    for (const auto& l : g_links) add(l.actor, {l.link.from.x, l.link.from.y, l.link.from.z}, l.link.move == Move::ShortJump);
+    for (const auto& l : g_links) {
+        Vec3 at{l.link.from.x, l.link.from.y, l.link.from.z};
+        if (l.link.move == Move::Grapple) {
+            // The grapple, not its throw area: checked in Lumiere's level data (2026-12-16), the
+            // InteractionRange centre is 15-19 m from the grapple and about 4 m below it.
+            Obj a = engine::resolve(l.actor);
+            if (!a) continue;
+            const auto hook = component_location(engine::obj_prop(a, "Grapple"));
+            if (!hook) continue;
+            at = *hook;
+        }
+        add(l.actor, at, l.link.move == Move::ShortJump);
+    }
     // Walls that fork aren't links: their entry holds, where the climber stands to get on.
     Me m;
     m.pawn = b.pawn;

@@ -160,7 +160,7 @@ void describe_action_wheel() {
     // Once per battle: the layout is the same every turn. Read again only if it changes.
     if (text.empty() || text == g_wheel_spoken) return;
     g_wheel_spoken = text;
-    speech::speak(text, false);
+    speech::speak(text);
 }
 
 // ---- Skill, item and gradient wheels ----
@@ -397,15 +397,8 @@ void check_enemies(Obj manager) {
 // A status gained or ended on anyone: "Gustave, Silence"; "Gustave, Silence ended". Queued.
 // What a fighter has when first seen (battle start) is recorded without speaking.
 void check_statuses(Obj manager) {
-    // The dead too: the manager moves a fighter from PlayerCharacters / Enemies to
-    // DeadPlayerCharacters / DeadEnemies the moment it dies (OnEnemyKilled), so the killing blow
-    // would otherwise go unseen.
-    std::vector<Obj> everyone;
-    for (const char* list : {"PlayerCharacters", "Enemies", "DeadPlayerCharacters", "DeadEnemies"}) {
-        for (Obj c : engine::obj_array_prop(manager, list)) {
-            if (c && !contains(everyone, c)) everyone.push_back(c);
-        }
-    }
+    std::vector<Obj> everyone = engine::obj_array_prop(manager, "PlayerCharacters");
+    for (Obj e : engine::obj_array_prop(manager, "Enemies")) everyone.push_back(e);
     for (Obj c : everyone) {
         Obj stats = stats_of(c);
         if (!stats) continue;
@@ -421,7 +414,7 @@ void check_statuses(Obj manager) {
             if (!mb.empty()) {
                 const std::string line = core::MessageBuilder().add(info_of(c).name).add(mb.build()).build();
                 log::write("battle", std::format("status {}", line));
-                speech::speak(line, false);
+                speech::speak(line);
             }
         }
         g_statuses[stats.p] = std::move(now);
@@ -488,15 +481,25 @@ void check_action_banner() {
 bool check_hp(Obj manager, bool flush) {
     bool spoke = false;
     const auto now = Clock::now();
-    std::vector<Obj> everyone = engine::obj_array_prop(manager, "PlayerCharacters");
-    for (Obj e : engine::obj_array_prop(manager, "Enemies")) everyone.push_back(e);
-    std::unordered_map<void*, HpWatch> next;
+    // The dead too: the manager moves a fighter from PlayerCharacters / Enemies to
+    // DeadPlayerCharacters / DeadEnemies the moment it dies (OnEnemyKilled), so the killing blow
+    // would otherwise go unseen.
+    std::vector<Obj> everyone;
+    for (const char* list : {"PlayerCharacters", "Enemies", "DeadPlayerCharacters", "DeadEnemies"}) {
+        for (Obj c : engine::obj_array_prop(manager, list)) {
+            if (c && !contains(everyone, c)) everyone.push_back(c);
+        }
+    }
+    // Records last the whole battle (cleared in reset_battle): a fighter missing from every list
+    // for a moment (dying) must not come back as new, its killing blow already in its HP.
+    std::unordered_map<void*, HpWatch> next = g_hp;
     for (Obj c : everyone) {
         Obj stats = stats_of(c);
         if (!stats) continue;
         const double hp = engine::number_prop(stats, "CurrentHP").value_or(0);
         auto it = g_hp.find(stats.p);
         if (it == g_hp.end()) {
+            if (hp <= 0) log::write("battle", std::format("hp watch: {} first seen at HP 0", info_of(c).name));
             next[stats.p] = {hp, hp, now};
             continue;
         }
@@ -507,7 +510,7 @@ bool check_hp(Obj manager, bool flush) {
             if (full && !w.break_full) {
                 const std::string line = core::MessageBuilder().add(info_of(c).name).add(strings::break_full).build();
                 log::write("battle", std::format("break {}", line));
-                speech::speak(line, false);
+                speech::speak(line);
             }
             w.break_full = full;
         }
@@ -523,12 +526,15 @@ bool check_hp(Obj manager, bool flush) {
                     g_instant_who = stats.p;
                     g_instant_at = now;
                     log::write("battle", std::format("hit {}", line));
-                    speech::speak(line, false);
+                    speech::speak(line);
                 }
             }
             w.pending = hp;
             w.since = now;
-        } else if (w.pending != w.spoken && (flush || now - w.since >= std::chrono::milliseconds(1500))) {
+        }
+        // Settled for 1.5 s, or flushed: a flush also says a change seen on this very poll (the
+        // last enemy's killing blow and the battle's end arrive together).
+        if (w.pending != w.spoken && (flush || now - w.since >= std::chrono::milliseconds(1500))) {
             const CharInfo i = info_of(c);
             const double lost = w.spoken - hp;
             w.spoken = w.pending;
@@ -557,7 +563,7 @@ bool check_hp(Obj manager, bool flush) {
             if (hp <= 0) mb.add(strings::defeated);  // the killing blow's numbers, then "defeated"
             const std::string line = mb.build();
             log::write("battle", std::format("hp {}", line));
-            speech::speak(line, false);
+            speech::speak(line);
             spoke = true;
         }
         next[stats.p] = w;
@@ -917,6 +923,9 @@ void tick() {
         // Battle over (or not started yet): once it has had enemies, let the manager go; the next
         // battle's manager announces itself.
         if (!g_enemies.empty()) {
+            for (Obj e : engine::obj_array_prop(manager, "DeadEnemies")) {
+                log::write("battle", std::format("dead enemy {}: HP {}", info_of(e).name, info_of(e).hp));
+            }
             check_hp(manager, true);  // the last enemy's killing blow, said before letting go
             log::write("battle", "end");
             reset_battle();

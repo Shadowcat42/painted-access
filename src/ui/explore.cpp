@@ -133,6 +133,7 @@ std::vector<Thing> g_things;  // the nearest in sight, nearest first
 uint64_t g_refreshed = 0;
 core::PingSchedule g_schedule{300};
 std::set<uint64_t> g_logged;  // ids whose first ping was logged
+std::set<uint64_t> g_blocked;  // ids logged as out of sight, until seen again
 std::string g_count_logged;
 
 uint64_t id_of(engine::Ref r) { return static_cast<uint64_t>(static_cast<uint32_t>(r.index)); }
@@ -214,7 +215,13 @@ void refresh(const route::Body& b) {
     for (auto& t : near) {
         if (g_things.size() >= kPingCount || checked >= 24) break;
         ++checked;
-        if (route::in_sight(b, t.at, engine::resolve(t.actor))) g_things.push_back(std::move(t));
+        std::string blocker;
+        if (route::in_sight(b, t.at, engine::resolve(t.actor), &blocker)) {
+            g_blocked.erase(t.id);
+            g_things.push_back(std::move(t));
+        } else if (g_blocked.insert(t.id).second) {
+            log::write("explore", std::format("out of sight: {} {:.0f} m, blocked by {}", t.name, t.distance / 100, blocker));
+        }
     }
     const std::string counts = std::format("{} things within {:.0f} m, {} checked, {} in sight", near.size(), kPingRange / 100, checked,
                                            g_things.size());
@@ -252,12 +259,11 @@ void pings_frame(const route::Body& b, uint64_t now) {
 }
 
 // Why explore is quiet now, or empty when it may sound. Logged when it changes.
-std::string quiet_reason(const route::Body& b) {
+std::string explore_quiet_reason(const route::Body& b) {
     if (route::active()) return "guide or autowalk is on";
-    if (battle::active()) return "battle";
     if (prompt::is_open()) return "text prompt";
+    if (auto why = route::quiet_reason(b); !why.empty()) return why;
     if (b.airborne) return "in the air or a traversal move";
-    if (!route::in_control(b)) return "the game holds the controls";
     return {};
 }
 
@@ -308,7 +314,7 @@ void frame() {
         return;
     }
     static std::string last_reason = "?";
-    const std::string why = quiet_reason(*b);
+    const std::string why = explore_quiet_reason(*b);
     if (why != last_reason) {
         log::write("explore", why.empty() ? std::string("sounding") : "quiet: " + why);
         last_reason = why;

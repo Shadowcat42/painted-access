@@ -122,17 +122,20 @@ struct Body {
     bool airborne = false;  // falling, or in a traversal move (ladder, rope, climb, grapple, short jump)
 };
 std::optional<Body> body();
-// The player has the controls: the game window in front, not paused, movement not held by the game
-// (the guide beacon's rule).
-bool in_control(const Body& b);
+// Why every navigation sound must be quiet now (game window not in front, paused, battle or its
+// start, a conversation, a cutscene, movement held by the game), or empty while the player plays.
+// The one rule for guide, the ledge guard and explore; logged as "[nav] sounds: ...".
+std::string quiet_reason(const Body& b);
 // How far from the body's edge the nearest wall is along a world yaw (degrees), up to `range` cm:
 // lines at knee and chest height; walkable slopes (stairs, ramps) and people don't count.
 std::optional<double> wall_distance(const Body& b, double world_yaw, double range);
 // Can the player see `to`: a line on the Visibility channel from eye height that hits nothing, or
-// `target` itself, or ends within 75 cm of `to`.
-bool in_sight(const Body& b, const engine::Vec3& to, Obj target);
-// The level's traversal points, where each is used from: ladders and ropes at each end, grapple
-// points, short-jump spots, climbing walls' entry holds. `jump` for jump spots (the jump cue);
+// `target` itself, or ends within 75 cm of `to`. When it can't, `blocker` (if given) says what the
+// line hit and where, for the log.
+bool in_sight(const Body& b, const engine::Vec3& to, Obj target, std::string* blocker = nullptr);
+// The level's traversal points: ladders and ropes at each end, short-jump spots, climbing walls'
+// entry holds, where each is used from; grapple points at the grapple itself (its "Grapple" mesh),
+// the one thing a sighted player sees of them; the throw area is an invisible sphere 15-19 m away. `jump` for jump spots (the jump cue);
 // the rest use the traversal cue. Re-read every 10 s.
 struct TraversalPoint {
     engine::Ref actor;

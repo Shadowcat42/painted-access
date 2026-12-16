@@ -200,7 +200,7 @@ bool said_recently(std::string_view utf8, uint64_t ms) {
     return false;
 }
 
-void speak(std::string_view utf8, bool urgent) {
+void speak(std::string_view utf8, Mode mode) {
     if (utf8.empty()) return;
     std::string text(utf8);
     {
@@ -209,10 +209,12 @@ void speak(std::string_view utf8, bool urgent) {
         if (g_history.size() > 16) g_history.pop_front();
     }
     // The first line after a press takes the press; lines after it queue behind it.
-    bool interrupt = urgent;
-    uint64_t pressed = g_press_at.load();
-    if (pressed && GetTickCount64() - pressed <= kPressWindowMs) {
-        if (g_press_at.compare_exchange_strong(pressed, 0)) interrupt = true;
+    bool interrupt = mode == Mode::Interrupt;
+    if (mode != Mode::Queue) {
+        uint64_t pressed = g_press_at.load();
+        if (pressed && GetTickCount64() - pressed <= kPressWindowMs) {
+            if (g_press_at.compare_exchange_strong(pressed, 0)) interrupt = true;
+        }
     }
     log::write(interrupt ? "speak!" : "speak", text);
     std::lock_guard lock(g_queue_mutex);

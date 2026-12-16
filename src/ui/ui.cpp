@@ -306,7 +306,7 @@ void run_commands() {
                 break;
             case core::Command::ResetSpeech:
                 speech::reset();
-                speech::speak(strings::speech_reset, true);
+                speech::speak(strings::speech_reset, speech::Mode::Interrupt);
                 break;
             case core::Command::NextFighter:
             case core::Command::PreviousFighter:
@@ -366,7 +366,7 @@ void on_fault() {
     input::set_walk_stick(false);  // never leave the stick held if the mod stops
     input::release_all_buttons();
     input::set_stick_block(false);
-    speech::speak(strings::engine_fault, true);
+    speech::speak(strings::engine_fault, speech::Mode::Interrupt);
 }
 
 }  // namespace

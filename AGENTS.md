@@ -23,7 +23,7 @@
 | `src/input/` | Win32, MinHook, core, speech | the mod's own input: XInputGetState hook (mod button and chords, hidden from the game), keyboard polling; commands queued for the game thread |
 | `src/engine/` | Win32, MinHook | **the only code that knows Unreal's memory layout** |
 | `src/audio/` | Win32, XAudio2 | navigation cue sounds: placeholder tones or `sounds/<cue>.wav`, pan and pitch |
-| `src/speech/` | Win32, Prism | `speech::speak(utf8, urgent)` |
+| `src/speech/` | Win32, Prism | `speech::speak(utf8, mode)`: Auto, Interrupt or Queue |
 | `src/core/` | the standard library only | pure logic, unit-tested in `tests/` |
 | `src/log.*` | the standard library only | the log file; usable from every layer |
 
@@ -44,6 +44,10 @@ the game belongs there and gets a doctest.
   string anywhere else.
 - Speech interrupts only on focus moves and on direct feedback to a key the player pressed.
   Everything else queues.
+  `speech::Mode::Auto` (the default) interrupts only for the first line within 50 ms of a press,
+  so a line that answers a press but is found later (polled on the next frame, like a slider's
+  value) must say so with `Mode::Interrupt`; a line that must not cut off the one before it uses
+  `Mode::Queue`.
 - Every spoken line is logged: `[speak]` for queued lines, `[speak!]` for interrupting ones.
 - Never say the same line twice for a single focus move (see `core/announce_gate`).
 - **Say only what's new and useful.** No filler or role words the content already makes clear

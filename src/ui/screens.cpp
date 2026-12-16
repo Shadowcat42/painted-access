@@ -5,9 +5,11 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <deque>
 #include <chrono>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -120,17 +122,41 @@ std::string read_loot_currency(Obj w) {
 constexpr std::array<std::string_view, 9> kPortraitNames = {
     "Gustave", "Maelle", "Lune", "Verso", "Sciel", "Monoco", "Noco", "Esquie", "Sophie"};
 
+// The box keeps earlier lines on screen while later ones play, and CharacterWhoTalk is the box's,
+// so it names whoever speaks now. Each line keeps the speaker it had when its text was set;
+// otherwise a change of speaker re-read every line still showing, under the new name (log,
+// 2026-12-16: "Gustave, Come on Gustave, speed up a bit.", Maelle's line, said again).
+struct NotifSpeaker {
+    engine::Ref line;
+    std::string text;
+    std::string speaker;
+};
+std::deque<NotifSpeaker> g_notif_speakers;  // newest last; a box shows only a few lines
+
 std::string read_notif_line(Obj line) {
     const std::string text = text_of_prop(line, "DialogText");
     // The designer's sample line, there until the box sets the real one (seen read once,
     // 2026-12-14): never on screen.
     if (text.empty() || text.starts_with("Hey Lucien look at frey")) return {};
-    std::string speaker;
-    if (Obj box = engine::outer(line); box && engine::is_a(box, "WBP_DialogNotifBox_C")) {
+    // The box's layout holds a sample line (outer: its WidgetTree) that its start-up code removes
+    // with ClearChildren before anything shows; each real line is spawned with the box as outer
+    // (WBP_DialogNotifBox's ubergraph, read 2026-12-16). The sample's leftover text was read at the
+    // start of every conversation, with no speaker ("An advantage.").
+    Obj box = engine::outer(line);
+    if (!box || !engine::is_a(box, "WBP_DialogNotifBox_C")) return {};
+    const engine::Ref r = engine::ref(line);
+    auto it = std::find_if(g_notif_speakers.begin(), g_notif_speakers.end(),
+                           [&](const NotifSpeaker& n) { return n.line == r && n.text == text; });
+    if (it == g_notif_speakers.end()) {
+        std::string speaker;
         if (auto who = engine::byte_prop(box, "CharacterWhoTalk"); who && *who < kPortraitNames.size())
             speaker = kPortraitNames[*who];
+        std::erase_if(g_notif_speakers, [&](const NotifSpeaker& n) { return n.line == r; });
+        g_notif_speakers.push_back({r, text, std::move(speaker)});
+        if (g_notif_speakers.size() > 32) g_notif_speakers.pop_front();
+        it = std::prev(g_notif_speakers.end());
     }
-    return core::MessageBuilder().add(speaker).add(text).build();
+    return core::MessageBuilder().add(it->speaker).add(text).build();
 }
 
 // The skill tooltip beside the skill tree (WBP_SkillTooltip, from WBP_Panel_SkillTree's
@@ -341,7 +367,7 @@ void check(Watch& w, Obj obj) {
     log::write("screen", std::format("{} -> \"{}\"", w.spec->cls, text));
     // A new conversation line cuts off the last one, so skipping through (on a replay) keeps up.
     if (w.spec->mode == Mode::Context) speak_context(text, conversation);
-    else speech::speak(text, false);
+    else speech::speak(text);
 }
 
 }  // namespace

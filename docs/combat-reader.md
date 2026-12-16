@@ -219,7 +219,9 @@ zone (window open + 3/4 of ValidityDurationRealTime); when IsActive drops, "Perf
 once (then OnEnemyKilledEvent, CheckBattleEnd). The HP watcher reads PlayerCharacters, Enemies,
 DeadPlayerCharacters and DeadEnemies, so the killing blow is seen; the line is the name, the
 damage (as the damage mode says) and "defeated". When the last enemy dies, waiting lines are
-flushed before the battle is let go.
+flushed before the battle is let go. The killing blow and the empty Enemies list arrive on the same
+poll (seen 2026-12-16: the Mime's last hit was never logged), so a flush also speaks a change seen
+on that poll. The dead enemies' HP is logged at battle end to check this.
 
 **Free aim.**
 - Battle: the manager's UpdateFreeAimHover sets CurrentHoveredCharacterFreeAim from a camera trace;
