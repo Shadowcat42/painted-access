@@ -26,6 +26,7 @@ using engine::Obj;
 std::string attribute_change(Obj row);
 
 std::optional<double> value_key(Obj sel) {
+    if (engine::is_a(sel, "WBP_GM_LuminaElementShort_C")) return lumina::state_key(sel);
     if (engine::is_a(sel, "WBP_Raw_Attributes_Display_C")) {
         if (auto i = engine::int_prop(sel, "CurrentPreviewValue")) return static_cast<double>(*i);
     }
@@ -39,6 +40,7 @@ std::optional<double> value_key(Obj sel) {
 // with_position adds "2 of 19" for multi-choice values: wanted when the value changes, but not in
 // the row's focus line, which already ends with the row's own position.
 std::string value_text(Obj sel, bool with_position = true) {
+    if (engine::is_a(sel, "WBP_GM_LuminaElementShort_C")) return lumina::state(sel, true);
     if (engine::is_a(sel, "WBP_Raw_Attributes_Display_C")) return attribute_change(sel);
     if (engine::is_a(sel, "WBP_SliderSelector_C")) {
         std::string shown = text_of(engine::obj_prop(sel, "TextBlock_ValueName"));
@@ -101,6 +103,7 @@ bool is_selector_part(Obj button, Obj owner) {
 // Kept a pure function of the focused slot: the section said last changes only when the slot does.
 engine::Ref g_slot;
 std::string g_slot_section, g_prev_section;
+engine::Ref g_custo_item, g_custo_category, g_custo_prev_category;  // the wardrobe item focused, its list, the list before
 
 std::string slot_join(Obj w) {
     if (!w || hidden(w)) return {};
@@ -161,14 +164,20 @@ std::optional<Description> describe_attribute(Obj owner) {
         g_attr_preview = preview;
         g_attr_line = attribute_change(owner);
         d.text = g_attr_line;
+        d.value = g_attr_line;  // the gate drops it if the tick already said this change
         return d;
     }
     if (engine::ref(owner) == g_attr_row) {
         d.text = g_attr_line;  // the same focus reported again: the same line, which the gate drops
+        d.value = g_attr_line;
         return d;
     }
     g_attr_row = engine::ref(owner);
     g_attr_preview = preview;
+    // The tick reads each change as attribute_change(); the gate needs the line as it stands now,
+    // or it takes the first change for the row's starting value and says nothing (log, 2026-12-16:
+    // the first point added or removed after moving to a row was silent).
+    d.value = attribute_change(owner);
     core::MessageBuilder mb;
     mb.add(attribute_value(owner));
     if (Obj grade = engine::obj_prop(owner, "AttributeScaling"); grade && !hidden(grade))
@@ -248,6 +257,7 @@ std::optional<std::string> describe_slot(Obj owner) {
         if (std::string ap = text_of_prop(owner, "APIcon"); !ap.empty()) mb.add(strings::ap_cost(ap));
     } else {
         mb.add(name).add(slot_join(engine::obj_prop(owner, weapon ? "WeaponLevel" : "PictoLevel")));
+        if (pictos) mb.add(picto_mastery(engine::obj_prop(owner, "PictoIcon")));
     }
     return mb.build();
 }
@@ -292,7 +302,10 @@ Description describe(Obj button) {
         } else if (auto s = review::picto_section(engine::obj_prop(button, "WBP_PictoCartridge"))) {
             // Its whole card, as the slot shows it: name, level, stats, Lumina cost, description.
             pm.add(s->name);
-            for (const auto& l : s->lines) pm.add(l);
+            for (size_t i = 0; i < s->lines.size(); ++i) {
+                pm.add(s->lines[i]);
+                if (i == 0) pm.add(picto_mastery(engine::obj_prop(button, "WBP_PictoIcon")));  // after the level
+            }
         }
         d.text = pm.add(position_of(button)).build();
         return d;
@@ -321,9 +334,61 @@ Description describe(Obj button) {
         }
         core::MessageBuilder pm;
         pm.add(text_of_prop(owner, "PictoName")).add(slot_join(engine::obj_prop(owner, "PictoLevel")));
+        pm.add(picto_mastery(engine::obj_prop(owner, "PictoIcon")));
         d.text = pm.build();
         return d;
     }
+    // A Lumina: name, cost and state; on the Lumina page its description (the list's
+    // NavigatedLuminaTooltip) follows, and its state is the value said when it's toggled.
+    if (owner && (engine::is_a(owner, "WBP_GM_LuminaElementShort_C") || engine::is_a(owner, "WBP_GM_COV_LuminaElement_C"))) {
+        if (std::string line = lumina::entry_line(owner); !line.empty()) {
+            if (engine::is_a(owner, "WBP_GM_LuminaElementShort_C")) {
+                d.selector = owner;
+                d.value = lumina::state(owner, true);
+                for (Obj o = owner; o; o = engine::outer(o)) {
+                    if (engine::is_a(o, "WBP_GM_LuminasList_C")) {
+                        if (Obj tip = engine::obj_prop(o, "NavigatedLuminaTooltip")) screens::watch(tip);
+                    }
+                    if (engine::is_a(o, "WBP_GM_Luminas_Panel_C")) {
+                        if (Obj pts = engine::obj_prop(o, "LuminaPoints")) screens::watch(pts);
+                        break;
+                    }
+                }
+            }
+            d.text = line;
+            return d;
+        }
+    }
+    // The wardrobe (WBP_Panel_CharacterCustomization): two lists, Outfit and Haircut
+    // (WBP_Category_Customization: CategoryText, CustomizationEntryBox), of
+    // WBP_SlotSquare_CustomizationPanel. The worn one is the selected button (CheckSelectedState:
+    // BaseButton.SetIsSelected where the item is GetEquippedItem), drawn with EquippedOverlay.
+    // The list's name is said when focus moves into it.
+    if (owner && engine::is_a(owner, "WBP_SlotSquare_CustomizationPanel_C")) {
+        Obj cat = owner;
+        while (cat && !engine::is_a(cat, "WBP_Category_Customization_C")) cat = engine::outer(cat);
+        core::MessageBuilder cm;
+        // The game focuses each item twice in a row: the list name depends only on which item
+        // has focus, so the repeat says the same.
+        if (engine::ref(owner) != g_custo_item) {
+            g_custo_item = engine::ref(owner);
+            g_custo_prev_category = g_custo_category;
+            g_custo_category = engine::ref(cat);
+        }
+        if (cat && g_custo_category != g_custo_prev_category) cm.add(text_of_prop(cat, "CategoryText"));
+        cm.add(text_of_prop(owner, "CustomizationName"));
+        engine::Call sel(engine::obj_prop(owner, "BaseButton"), "GetSelected");
+        cm.add_if(sel && sel.invoke() && sel.boolean().value_or(false), strings::equipped);
+        if (cat) {
+            const auto items = dynamic_entries(engine::obj_prop(cat, "CustomizationEntryBox"));
+            const auto it = std::find(items.begin(), items.end(), owner);
+            if (it != items.end() && items.size() > 1)
+                cm.add(strings::position(static_cast<int>(it - items.begin()), static_cast<int>(items.size())));
+        }
+        d.text = cm.build();
+        return d;
+    }
+    g_custo_item = g_custo_category = g_custo_prev_category = {};
     if (auto slot = describe_slot(owner)) {
         d.text = *slot;
         return d;
@@ -408,6 +473,7 @@ std::string g_return_id;
 std::optional<double> g_last_key;
 std::string g_page;  // settings category last announced
 std::chrono::steady_clock::time_point g_context_spoken_at{};
+uint64_t g_context_presses = 0;  // speech::press_count() when it was spoken
 // Focus rescue: at startup the title screen asks for its focus target but no button gets focus
 // until the player clicks. If nothing has focus a second after it opens, focus its target ourselves.
 bool g_focus_seen = false;
@@ -418,7 +484,7 @@ std::chrono::steady_clock::time_point g_rescue_at{};
 // frame or more after the press (a slider's value is read by tick); a line just after a new
 // screen's title queues behind it (the gate's interrupt is false then).
 void say(const std::optional<core::Utterance>& u) {
-    if (u) speech::speak(u->text, u->interrupt ? speech::Mode::Interrupt : speech::Mode::Queue);
+    if (u) speech::speak(u->text, u->interrupt ? speech::Kind::Answer : speech::Kind::Event);
 }
 
 // ---- Focus on a page that isn't up yet ----
@@ -463,13 +529,14 @@ void rescue_focus() {
 }  // namespace
 
 // A new screen, dialog or game event: resets the focus gate so the next focus move reads in full.
-// It interrupts if it follows a press (speech::Mode::Auto); `urgent` always interrupts.
-void speak_context(std::string_view text, bool urgent) {
+// `kind` decides whether it interrupts (see speech::Kind).
+void speak_context(std::string_view text, speech::Kind kind) {
     if (text.empty()) return;
     g_gate.reset();
     g_selector = {};
     g_context_spoken_at = std::chrono::steady_clock::now();
-    speech::speak(text, urgent ? speech::Mode::Interrupt : speech::Mode::Auto);
+    g_context_presses = speech::press_count();
+    speech::speak(text, kind);
 }
 
 namespace focus {
@@ -483,7 +550,7 @@ void on_modal_input_changed(Obj modal) {
     const bool pad = (confirm && !hidden(confirm)) || (cancel && !hidden(cancel));
     const std::string text = modal_buttons(modal);
     log::write("dialog", std::format("input method changed ({}): {}", pad ? "controller" : "keyboard", text));
-    if (pad) speech::speak(text);
+    if (pad) speech::speak(text, speech::Kind::Event);
 }
 
 void on_activated(Obj self) {
@@ -502,7 +569,7 @@ void on_activated(Obj self) {
     if (!g_focus_id.empty()) g_return_id = g_focus_id;
     // A confirmation dialog stops the game until it's answered, so it cuts off whatever was being
     // said (the player's call, 2026-12-14; they had first asked for dialogs to queue).
-    speak_context(text, true);
+    speak_context(text, speech::Kind::Urgent);
 }
 
 void on_focus_received(Obj self) {
@@ -532,7 +599,12 @@ void on_focus_received(Obj self) {
         u->text = core::MessageBuilder().add(d.page).add(strings::role_tab).add(d.text).build();
     }
     if (u || d.page.empty()) g_page = d.page;
-    if (u && std::chrono::steady_clock::now() - g_context_spoken_at < std::chrono::milliseconds(1500)) u->interrupt = false;
+    // Focus the page moves by itself as it opens queues behind its title; a move the player makes
+    // after the title answers that press (character overview, 2026-12-16: moves within 1.5 s of
+    // its summary queued).
+    if (u && std::chrono::steady_clock::now() - g_context_spoken_at < std::chrono::milliseconds(1500) &&
+        speech::press_count() == g_context_presses)
+        u->interrupt = false;
     if (Obj page = u ? inactive_page(self) : Obj{}) {
         log::write("focus", std::format("held until {} activates", engine::class_name(page)));
         g_held = Held{*u, engine::ref(page), std::chrono::steady_clock::now()};

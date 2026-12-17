@@ -23,7 +23,7 @@
 | `src/input/` | Win32, MinHook, core, speech | the mod's own input: XInputGetState hook (mod button and chords, hidden from the game), keyboard polling; commands queued for the game thread |
 | `src/engine/` | Win32, MinHook | **the only code that knows Unreal's memory layout** |
 | `src/audio/` | Win32, XAudio2 | navigation cue sounds: placeholder tones or `sounds/<cue>.wav`, pan and pitch |
-| `src/speech/` | Win32, Prism | `speech::speak(utf8, mode)`: Auto, Interrupt or Queue |
+| `src/speech/` | Win32, Prism | `speech::speak(utf8, kind)`: Answer, Event or Urgent |
 | `src/core/` | the standard library only | pure logic, unit-tested in `tests/` |
 | `src/log.*` | the standard library only | the log file; usable from every layer |
 
@@ -42,12 +42,21 @@ the game belongs there and gets a doctest.
 - Game text is spoken verbatim, apart from removing rich-text markup.
 - All wording the mod writes itself lives in `src/core/strings.h`. Never inline an English
   string anywhere else.
-- Speech interrupts only on focus moves and on direct feedback to a key the player pressed.
-  Everything else queues.
-  `speech::Mode::Auto` (the default) interrupts only for the first line within 50 ms of a press,
-  so a line that answers a press but is found later (polled on the next frame, like a slider's
-  value) must say so with `Mode::Interrupt`; a line that must not cut off the one before it uses
-  `Mode::Queue`.
+- **Every spoken line names its kind** (`speech::Kind`, no default; the user's design, 2026-12-16,
+  as in the reference mods). Interrupting follows from the kind, never from timing alone:
+  - `Answer`: the reply to the player's input (focus moves, values, battle selections and targets,
+    mod commands, QTE results). Interrupts if anything was pressed or held in the last second, so
+    a result the game shows a few frames late still interrupts; otherwise queues (focus the game
+    moves by itself).
+  - `Event`: what happens by itself (turns, hits, dialogue, notifications, route guidance), and any
+    line that follows another in the same response (the first target after the chosen skill, text
+    a screen shows under its title). Always queues.
+  - `Urgent`: must be heard now (a confirmation dialog, a conversation line replacing the one on
+    screen, a fault, the speech reset). Always interrupts.
+  A response with two lines: the first is an `Answer`, the rest `Event`, or the second would cut
+  off the first. Watch pages that move focus by themselves as they open (the skill tree: focus.cpp
+  holds those lines, and focus within 1.5 s of a screen's title queues, unless the player
+  pressed something since the title).
 - Every spoken line is logged: `[speak]` for queued lines, `[speak!]` for interrupting ones.
 - Never say the same line twice for a single focus move (see `core/announce_gate`).
 - **Say only what's new and useful.** No filler or role words the content already makes clear
@@ -81,7 +90,14 @@ the game belongs there and gets a doctest.
 - FText is turned into a string by calling `KismetTextLibrary.Conv_TextToString` through
   ProcessEvent, not by reading FText internals, which change between engine versions.
 - Every hook body is wrapped in an SEH guard (the build uses `/EHa` so faults unwind destructors). If it throws, it logs once and disables that
-  feature instead of crashing the game.
+  feature instead of crashing the game. Each module in ui.cpp's tick (`timed`) has its own guard
+  (`engine::guard`): a fault turns off that module only, releases the controller and sounds, and
+  says which part stopped. A fault outside any module (an event handler) still stops the whole mod.
+- **Read a fault from its log lines.** The `[error] engine:` line gives the access (e.g. "reading
+  0x10"), the faulting instruction as module+offset, and for the mod's own code its function and
+  source line; `[fault] called from` lines give the stack. Names come from `version.pdb`, which the
+  release build writes and deploy copies beside the DLL: without a matching PDB only module+offset
+  is shown (look it up against the PDB of that exact build).
 
 ## Files and paths
 
@@ -139,7 +155,14 @@ the game belongs there and gets a doctest.
   and menus unload, and a new one can be made at the same address. A water surface's ReceiveTick
   took a widget's BP_OnActivated address and every frame counted as "a screen opened", stopping
   auto-walk at once (2026-12-10). Keep the name and owner with the entry and check them on each
-  hit (`FnEvent`, `by_class` in engine.cpp), or key by name.
+  hit (`FnEvent`, `by_class` in engine.cpp), or key by name. The same goes for caches keyed by
+  name that hold a pointer: `find_class` kept raw class pointers forever, and a level's Blueprint
+  classes can unload with it. It now keeps a `Ref` and resolves it on each hit (2026-12-16).
+- **Explore runs the link reading in free play.** `traversal_points` re-reads the level's links
+  every 10 s and its wall holds every 2 s, while levels stream in and out around the player; before
+  explore mode that code ran only when a route started. A fault there (0xC0000005, after the
+  handholds line, Spring Meadows 2026-12-16) is why per-module guards and fault locations exist.
+  The exact pointer is still unknown: the next fault's stack lines will say.
 - **Never walk the object array in play.** find_object(s)_of_class and for_each_object visit
   every UObject (20-30 ms, a dropped frame, and lost parries). Reach objects by path from the
   world/player, or take them from the ProcessEvent hook (watch_function: e.g. the battle manager

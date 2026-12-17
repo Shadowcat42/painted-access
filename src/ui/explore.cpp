@@ -44,8 +44,8 @@ uint64_t now_ms() {
 constexpr double kWallRange = 200;      // cm from the body's edge
 constexpr double kPingRange = 2000;     // cm across
 constexpr double kPingHeight = 1000;    // cm above or below
-// Grapples are seen from further: from the throw area's far edge the grapple can be about 25 m off
-// (throw area to grapple 15-19 m in Lumiere and 18 m in Spring Meadows, the area 4-6 m across).
+// Grapples are seen from further: at least this far, and from anywhere in their throw area
+// (TraversalPoint::reach; throw area to grapple 15-30 m in Lumiere and Spring Meadows).
 constexpr double kGrappleRange = 3000;  // cm across
 constexpr size_t kPingCount = 6;        // the nearest this many in sight take turns
 constexpr uint64_t kRefreshMs = 2000;   // how often the list of things is gathered again
@@ -160,8 +160,8 @@ bool wanted(Kind k) {
     }
 }
 
-bool in_range(const route::Body& b, const Vec3& at, double range = kPingRange) {
-    return std::hypot(at.x - b.feet.x, at.y - b.feet.y) <= range && std::fabs(at.z - b.feet.z) <= kPingHeight;
+bool in_range(const route::Body& b, const Vec3& at, double range = kPingRange, double height = kPingHeight) {
+    return std::hypot(at.x - b.feet.x, at.y - b.feet.y) <= range && std::fabs(at.z - b.feet.z) <= height;
 }
 
 void refresh(const route::Body& b) {
@@ -197,8 +197,18 @@ void refresh(const route::Body& b) {
     if (g_cfg.nav.explore_traversal) {
         engine::set_stage("explore: traversal points");
         for (const auto& tp : route::traversal_points(b)) {
-            const double range = tp.grapple ? kGrappleRange : kPingRange;
-            if (!in_range(b, tp.at, range)) continue;
+            const double range = tp.grapple ? std::max(kGrappleRange, tp.reach + 200) : kPingRange;
+            const double height = tp.grapple ? std::max(kPingHeight, tp.reach_height + 200) : kPingHeight;
+            if (!in_range(b, tp.at, range, height)) {
+                // Logged once each within 50 m, so a silent grapple says why.
+                static std::set<uint64_t> far_logged;
+                const double across = std::hypot(tp.at.x - b.feet.x, tp.at.y - b.feet.y);
+                if (tp.grapple && across < 5000 && far_logged.insert(id_of(tp.at)).second) {
+                    log::write("explore", std::format("grapple out of range: {:.0f} m across, {:.0f} m up or down (range {:.0f} m, {:.0f} m)",
+                                                      across / 100, std::fabs(tp.at.z - b.feet.z) / 100, range / 100, height / 100));
+                }
+                continue;
+            }
             Thing t;
             t.range = range;
             t.actor = tp.actor;
@@ -225,14 +235,16 @@ void refresh(const route::Body& b) {
         if (g_things.size() >= kPingCount || checked >= 24) break;
         ++checked;
         std::string blocker;
-        if (route::in_sight(b, t.at, engine::resolve(t.actor), &blocker)) {
+        // A grapple is seen if the line gets within 3 m: its model stands out past the rock or
+        // cliff edge it's set on (lines stopped 1.9-3 m short of it, Spring Meadows 2026-12-17).
+        if (route::in_sight(b, t.at, engine::resolve(t.actor), &blocker, t.range > kPingRange ? 300 : 75)) {
             g_blocked.erase(t.id);
             g_things.push_back(std::move(t));
         } else if (g_blocked.insert(t.id).second) {
             log::write("explore", std::format("out of sight: {} {:.0f} m, blocked by {}", t.name, t.distance / 100, blocker));
         }
     }
-    const std::string counts = std::format("{} things within {:.0f} m ({:.0f} for grapples), {} checked, {} in sight", near.size(), kPingRange / 100, kGrappleRange / 100, checked,
+    const std::string counts = std::format("{} things within {:.0f} m (grapples from their throw area), {} checked, {} in sight", near.size(), kPingRange / 100, checked,
                                            g_things.size());
     if (counts != g_count_logged) {
         g_count_logged = counts;
@@ -290,8 +302,8 @@ void set_config(const core::Config& config) {
 void toggle() {
     g_on = !g_on;
     log::write("explore", g_on ? "on" : "off");
-    speech::speak(g_on ? strings::explore_on : strings::explore_off);
-    if (g_on && g_cfg.nav.cue_volume == 0) speech::speak(strings::cues_off);
+    speech::speak(g_on ? strings::explore_on : strings::explore_off, speech::Kind::Answer);
+    if (g_on && g_cfg.nav.cue_volume == 0) speech::speak(strings::cues_off, speech::Kind::Event);  // follows "on"
     g_refreshed = 0;
     g_schedule.reset();
 }

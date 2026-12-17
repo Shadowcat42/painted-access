@@ -303,7 +303,7 @@ void battle_aim(Obj manager) {
         const double ap = engine::number_prop(stats_of(hero), "CurrentAP").value_or(0);
         log::write("aim", std::format("battle free aim, type {}, shots {}", engine::byte_prop(shooter, "CurrentFreeAimType").value_or(0),
                                       engine::int_prop(shooter, "ShotsLeft").value_or(-1)));
-        speech::speak(strings::free_aim(format_number(ap)));
+        speech::speak(strings::free_aim(format_number(ap)), speech::Kind::Answer);
     }
     Obj hovered = engine::obj_prop(manager, "CurrentHoveredCharacterFreeAim");
     const engine::Ref hr = engine::ref(hovered);
@@ -313,7 +313,7 @@ void battle_aim(Obj manager) {
         if (hovered && !(hr == g_aim.spoken_hover)) {
             g_aim.spoken_hover = hr;
             const std::string name = name_of(hovered);
-            if (!name.empty()) speech::speak(name);
+            if (!name.empty()) speech::speak(name, speech::Kind::Answer);
         }
     }
     const auto view = camera_view();
@@ -452,7 +452,7 @@ void qte_result(Obj w) {
     if (word.empty() || (word == last_word && now - last_at < std::chrono::milliseconds(100))) return;
     last_word = word;
     last_at = now;
-    speech::speak(word);
+    speech::speak(word, speech::Kind::Answer);
 }
 
 void check_qtes() {
@@ -539,7 +539,9 @@ void on_construct(Obj widget) {
     const auto enemies = engine::obj_array_prop(manager, "Enemies");
     const bool on_enemy = who && std::find(enemies.begin(), enemies.end(), who) != enemies.end();
     log::write("battle", std::format("popup {} over {}{}", text, name_of(who), on_enemy ? " (enemy)" : ""));
-    speech::speak(on_enemy ? strings::popup_on(name_of(who), text) : text);
+    // Over a party member it answers the player's parry or dodge press; over an enemy it's the
+    // game's (your attack missed).
+    speech::speak(on_enemy ? strings::popup_on(name_of(who), text) : text, on_enemy ? speech::Kind::Event : speech::Kind::Answer);
 }
 
 void on_qte_window(Obj qte) {

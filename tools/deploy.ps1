@@ -18,5 +18,8 @@ if ($LogOnly) { return }
 
 $build = Join-Path $root "build\$Config"
 Copy-Item (Join-Path $build 'version.dll') $gameBin -Force
+# The symbols, so a fault's log line names the function and source line.
+$pdb = Join-Path $build 'version.pdb'
+if (Test-Path $pdb) { Copy-Item $pdb $gameBin -Force }
 Copy-Item (Join-Path $root 'third_party\prism\prism.dll') $gameBin -Force
-Write-Output "Deployed version.dll and prism.dll to $gameBin"
+Write-Output "Deployed version.dll, version.pdb and prism.dll to $gameBin"

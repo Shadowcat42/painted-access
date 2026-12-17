@@ -160,6 +160,46 @@ std::string position_of(Obj item) {
     return strings::position(static_cast<int>(it - peers.begin()), static_cast<int>(peers.size()));
 }
 
+std::string character_name(Obj c) {
+    static std::vector<std::pair<engine::Ref, std::string>> cache;
+    if (!c) return {};
+    const engine::Ref r = engine::ref(c);
+    for (const auto& [ref, name] : cache)
+        if (ref == r) return name;
+    engine::Call call(c, "GetCharacterDisplayName");
+    if (!call || !call.invoke()) return {};
+    std::string name = call.text("CharacterDisplayName").value_or("");
+    if (!name.empty()) cache.emplace_back(r, name);
+    if (cache.size() > 16) cache.erase(cache.begin());
+    return name;
+}
+
+std::string_view customization_kind(Obj icon) {
+    if (!icon) return {};
+    Obj hair = engine::obj_prop(icon, "HairBackground");
+    return hair && !hidden(hair) ? strings::haircut : strings::outfit;
+}
+
+// WBP_PictoIcon.LoadPassiveEffectLearnState sets the scalar parameters Pip0State..Pip3State on
+// LearnStateRetainerBox's effect material: 1 for each battle won with the picto equipped (its
+// progression's LearntSteps), all 1 once learnt. The victory screen fills the next pip as it
+// animates (TransitionToNextStep), so reading the values gives what's drawn at that moment.
+std::string picto_mastery(Obj icon) {
+    if (!icon || hidden(icon)) return {};
+    Obj box = engine::obj_prop(icon, "LearnStateRetainerBox");
+    if (!box || hidden(box)) return {};
+    Obj mat = engine::call_obj(box, "GetEffectMaterial");
+    if (!mat) mat = engine::obj_prop(box, "EffectMaterial");
+    int pips = 0, seen = 0;
+    for (const auto& p : engine::struct_array_prop(mat, "ScalarParameterValues")) {
+        const auto n = engine::name_field(engine::struct_field(p, "ParameterInfo"), "Name");
+        if (!n || !n->starts_with("Pip") || !n->ends_with("State")) continue;
+        ++seen;
+        if (engine::number_field(p, "ParameterValue").value_or(0) >= 0.5) ++pips;
+    }
+    return seen ? strings::picto_mastery(pips) : std::string();
+}
+
 std::string format_number(double v) {
     if (std::fabs(v - std::round(v)) < 1e-6) return std::format("{}", static_cast<long long>(std::llround(v)));
     return std::format("{:.2f}", v);

@@ -78,6 +78,25 @@ TEST_CASE("stain and status icons are named, and repeats counted") {
     CHECK(clean_game_text("and 3 <keyword id=\"StatusEffect_Burn\">Burn</>. 1 hit.") == "and 3 Burn. 1 hit.");
 }
 
+TEST_CASE("condition icons on skill cards are named") {
+    CHECK(clean_game_text("<img id=\"StatusEffect_Mark\"/>: Increased damage.") == "Marked: Increased damage.");
+    CHECK(clean_game_text("<img id=\"Rank_B\"/>: Increased damage.") == "Rank B: Increased damage.");
+    CHECK(clean_game_text("Rank <img id=\"Rank_S\"/> on Break") == "Rank S on Break");
+    CHECK(clean_game_text("<img id=\"Stance_Offensive\"/>: Applies 2 more Burn") == "Offensive Stance: Applies 2 more Burn");
+}
+
+TEST_CASE("a skill card keeps its line breaks as lines") {
+    const auto lines = description_lines(
+        "Low <keyword id=\"Element_Fire\">Fire</> damage that applies 3 <keyword id=\"StatusEffect_Burn\">Burn</>. 1 hit.\n"
+        "<img id=\"StatusEffect_Mark\"/>: Applies 2 more <keyword id=\"StatusEffect_Burn\">Burns</>\n"
+        "<keyword id=\"Consume_Ice\">Consumes</> <img id=\"Stain_Ice\"/>: Increased damage.");
+    REQUIRE(lines.size() == 4);
+    CHECK(lines[0] == "Low Fire damage that applies 3 Burn.");
+    CHECK(lines[1] == "1 hit.");
+    CHECK(lines[2] == "Marked: Applies 2 more Burns");
+    CHECK(lines[3] == "Consumes Ice Stain: Increased damage.");
+}
+
 TEST_CASE("sentences split a description for review") {
     CHECK(sentences("Deals medium Ice damage. 1 hit. Consumes 2 Earth Stains : Costs 0 AP") ==
           std::vector<std::string>{"Deals medium Ice damage.", "1 hit.", "Consumes 2 Earth Stains : Costs 0 AP"});

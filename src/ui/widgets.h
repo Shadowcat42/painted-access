@@ -40,6 +40,14 @@ std::string text_of_prop(Obj owner, std::string_view prop);
 
 // "N of M" among visible siblings of the same class, or empty when alone.
 std::string position_of(Obj item);
+// A character's display name from its BP_CharacterData (cached), as its portrait shows it.
+std::string character_name(Obj character_data);
+// "Outfit" or "Haircut", from a WBP_CustomizationIcon: LoadCustomizationIcon shows HairBackground
+// for a face item (BP_DataAsset_Item_CharacterFace) and collapses it for a skin.
+std::string_view customization_kind(Obj icon);
+// A picto's mastery as its icon (WBP_PictoIcon) draws it, "2 of 4 wins" or "mastered"; empty when
+// the icon shows no pips.
+std::string picto_mastery(Obj icon);
 
 // 12 -> "12", 0.4 -> "0.40".
 std::string format_number(double v);

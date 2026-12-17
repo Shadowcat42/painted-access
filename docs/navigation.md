@@ -270,6 +270,23 @@ before it's tuned, F6 (hold Share + right stick up) turns it off.
     `unreadable` doesn't appear, and whether the live zones are the story's next beats or also
     already-used and ambient ones. Then guide to the story point and see what it starts.
 
+## Crouching (from the game's Blueprints and level data, 2026-12-16)
+
+The game crouches the player only inside `BP_GPE_StanceVolume` boxes ("you will crouch
+automatically"): on entering its `Box`, its script calls `Crouch()` (the capsule shrinks to the
+movement component's `CrouchedHalfHeight`) and turns off two capabilities (4 and 1, unnamed in the
+script; jump and sprint is a guess); on leaving, `UnCrouch()`. `ForcedStance` defaults to crouching
+(`NewEnumerator1`). Spring Meadows has two, Lumiere one.
+
+Before this, guide stopped at the edge of Spring Meadows' crawl space twice (route partial ending at
+-2875 4625, the box centred at -2752 4805): the planner's floor check wanted room to stand. Now the
+mod reads the boxes with the traversal links (`[nav] N crouch zones, crouched half height H`, each
+zone logged), and inside one the floor check and the walking step check use the crouched height
+(`core::CrouchZone`, `WorldOracle::crouch_half_height`; tested). The map is cleared when the zones
+change. Explore's wall hum ignores chest-height hits inside a crouch box, so a low opening there
+doesn't hum as a wall; the knee line still finds the passage's walls. Jumps and drops still use the
+standing body.
+
 ## Climbing walls (from the game's Blueprints and level data, 2026-12-15)
 
 Spring Meadows' way up to the Indigo Tree is a climbing wall: two handholds up a rock face, at
@@ -515,13 +532,20 @@ rumbles; Square throws only if the grapple was drawn on screen in the last 0.2 s
 their own idle loop sound (`SFX_CHAR_Common_Rope_Idle`). Something out of sight is logged once as
 `out of sight: <name> N m, blocked by <actor> at A of B cm, C cm below/above the aim, normal z`.
 
-Grapples ping within 30 m across (everything else 20 m): from the throw area's far edge the grapple
-can be about 25 m off. In Spring Meadows (2026-12-16) the grapple up the cliff was 20.9 m across
+Grapples ping from anywhere in their throw area: within 30 m across, or the grapple's distance from
+the throw area's far edge plus 2 m if that's further (and the same for height, at least 10 m). A
+fixed 30 m missed one in Spring Meadows whose grapple is 30 m from its throw area's centre and 9 m
+up (34 m from where the player stood, 2026-12-16); a grapple skipped for range within 50 m is logged
+once (`grapple out of range: ...`). Everything else pings within 20 m. In Spring Meadows (2026-12-16) the grapple up the cliff was 20.9 m across
 and 7.7 m up from the player standing in its throw area, so it was never a candidate, and the one
 ping heard was the other grapple (the one used from the top), whose model sits about 2.4 m under
 the player's feet at the bottom. The sight line looks through invisible walls
 (`SF_GeneratedInvisibleWallBase`, `SF_InvisibleWall`): they block the Visibility channel (the grapple
-21 m off was hidden by one 4 m away) but not the eye; it retraces past up to four.
+21 m off was hidden by one 4 m away) but not the eye; it retraces past up to 16, including the
+corner posts the generated walls are strung between (`BP_WallCorner`, in LevelTools/InvisibleWalls).
+Four weren't enough along a cliff edge, and corner posts weren't on the list (2026-12-17). A grapple
+counts as seen when the line gets within 3 m of it (75 cm for everything else): lines stopped 1.9-3 m
+short of grapples, on the rock or cliff edge they're set on.
 A grapple pings only while the player is nearer its throw area than its landing spot (its
 take-off side), so the one used from the top of a cliff stays quiet at the bottom.
 

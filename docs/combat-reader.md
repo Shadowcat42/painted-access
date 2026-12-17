@@ -31,8 +31,12 @@ screen order. Each list holds these lines:
 - AP (party only).
 - Character resource (party only).
 - Break bar (enemies).
-- One line per status, with its stacks and turns left. A detail command reads the game's
-  description of the status **[to check: Description text]**.
+- One line per status, with the number its icon shows ("Burn 3"). Only Burn, Blight and
+  Barbapapa icons carry a number (a WBP_Buff_*StackCounter in the slot's
+  Overlay_CustomizationContainer, shown when the total is over 1). Turns left are never read: no
+  icon or panel shows them (WBP_jRPG_BuffSlot is an icon; WBP_BuffInfoPanel shows name, stat
+  arrows and description), though BP_BattleBuffInstance holds TurnDuration and the log has it.
+  A change in the number is announced like a new status ("Mime, Burn 5").
 
 Controller: the right stick, as in Say the Spire 2 (the user's suggestion). Battle input contexts
 (from the log's input bindings) use the right stick only in free aim (camera) and R3 to skip a turn

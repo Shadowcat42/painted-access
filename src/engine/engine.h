@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -224,8 +225,16 @@ using TickHandler = void (*)();
 void watch_function(std::string_view function_name, int event_id);
 void set_event_handler(EventHandler h);
 void set_tick_handler(TickHandler h, unsigned interval_ms);
-// Called once if a handler faults; the hook then stops calling handlers.
+// Called once if a handler faults outside any guarded() feature; the hook then stops calling handlers.
 void set_fault_handler(void (*h)());
+// Runs `body` under its own fault guard (game thread, inside a handler). A fault is logged with
+// where it happened (instruction, address touched, call stack) and false comes back: the caller
+// turns that one feature off, and the rest of the mod carries on.
+bool guarded(const char* feature, void (*body)(void*), void* ctx);
+template <class Fn>
+bool guard(const char* feature, Fn&& fn) {
+    return guarded(feature, [](void* c) { (*static_cast<std::remove_reference_t<Fn>*>(c))(); }, &fn);
+}
 // What the mod is doing now, named in the fault line if it faults (a static string; null clears).
 // The fault line alone ("in ProcessEvent handler") couldn't say which module (2026-12-16).
 void set_stage(const char* what);

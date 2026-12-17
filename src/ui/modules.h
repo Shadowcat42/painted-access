@@ -11,6 +11,7 @@
 
 #include "core/config.h"
 #include "core/explore.h"
+#include "speech/speech.h"
 #include "ui/widgets.h"
 
 namespace e33::ui {
@@ -18,7 +19,7 @@ namespace e33::ui {
 // A screen, dialog or announcement that changes what the player is looking at. Speaks with
 // interrupt, makes the next focus move queue behind it instead of cutting it off, and forgets
 // the last focus so returning to the same control speaks it again. (focus.cpp)
-void speak_context(std::string_view text, bool urgent = false);
+void speak_context(std::string_view text, speech::Kind kind);
 
 namespace focus {
 void on_focus_received(Obj button);
@@ -94,7 +95,8 @@ void set_config(const core::Config& config);
 bool active();
 bool walking();
 void start(engine::Ref target, std::string name, bool walk);
-void stop(std::string_view say);
+void stop();                                         // silently
+void stop(std::string_view say, speech::Kind kind);  // and say why
 void frame();
 void on_screen_activated(Obj screen, bool stops_walking);
 void on_fall_kill();
@@ -130,9 +132,10 @@ std::string quiet_reason(const Body& b);
 // lines at knee and chest height; walkable slopes (stairs, ramps) and people don't count.
 std::optional<double> wall_distance(const Body& b, double world_yaw, double range);
 // Can the player see `to`: a line on the Visibility channel from eye height that hits nothing, or
-// `target` itself, or ends within 75 cm of `to`. When it can't, `blocker` (if given) says what the
-// line hit and where, for the log.
-bool in_sight(const Body& b, const engine::Vec3& to, Obj target, std::string* blocker = nullptr);
+// `target` itself, or ends within `near` cm of `to` (a big thing's edge shows past what's beside
+// it). Invisible walls are looked through. When it can't, `blocker` (if given) says what the line
+// hit and where, for the log.
+bool in_sight(const Body& b, const engine::Vec3& to, Obj target, std::string* blocker = nullptr, double near = 75);
 // The level's traversal points: ladders and ropes at each end, short-jump spots, climbing walls'
 // entry holds, where each is used from; grapple points at the grapple itself (its "Grapple" mesh),
 // and only while the player is nearer its throw area than its landing spot (its take-off side),
@@ -143,6 +146,9 @@ struct TraversalPoint {
     engine::Vec3 at;
     bool jump = false;
     bool grapple = false;  // seen from further (explore's grapple range)
+    // Grapples: how far the grapple is from the far edge of its throw area, across and up or down,
+    // so it's heard from anywhere it can be thrown from. 0 for the rest.
+    double reach = 0, reach_height = 0;
 };
 std::vector<TraversalPoint> traversal_points(const Body& b);
 // Guide to a fixed point (a mark) rather than an actor. On arrival, autowalk turns the camera to
@@ -192,6 +198,15 @@ void on_review(core::Command c);  // fighter: section; line: a line in it
 }  // namespace review
 
 // The character sheet on the menu pages. (sheet.cpp)
+namespace lumina {
+// A Lumina entry (WBP_GM_LuminaElementShort or WBP_GM_COV_LuminaElement): "Critical Burn, Lumina
+// cost 5" and what it shows of its state. with_off says "inactive" when it's off.
+std::string entry_line(Obj entry, bool with_off = false);
+std::string state(Obj entry, bool with_off);
+std::optional<double> state_key(Obj entry);  // changes whenever state() does
+std::vector<std::string> description(Obj tooltip);  // WBP_LuminaTooltip, shown
+}  // namespace lumina
+
 namespace sheet {
 std::string summary(Obj overview);                    // the character page's headline
 std::vector<review::Section> sections(Obj sheet);     // headline, Combat Stats, Attributes

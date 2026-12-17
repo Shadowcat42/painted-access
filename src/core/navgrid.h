@@ -46,6 +46,17 @@ struct Floor {
     double dx = 0, dy = 0;
 };
 
+// Where the game crouches the player: a box (centre, yaw, half extents) the game's
+// BP_GPE_StanceVolume puts over a low passage. Stepping in, its script crouches the character
+// (Crouch(), the capsule shrinks to CrouchedHalfHeight) and stands it up on leaving.
+struct CrouchZone {
+    P3 centre;
+    double yaw_deg = 0;
+    P3 extent;  // half sizes along the box's own axes
+};
+// True if `p` lies in the box (its feet: the box's height is checked against `p.z` as given).
+bool inside(const CrouchZone& z, const P3& p);
+
 class WorldOracle {
 public:
     virtual ~WorldOracle() = default;
@@ -66,6 +77,9 @@ public:
     // A walking step from a to b (feet) that the thin lines let through but the body doesn't fit:
     // a gap narrower than the character. For the log.
     virtual void too_narrow(const P3& /*a*/, const P3& /*b*/) {}
+    // The body's half height while standing at `feet` if the game crouches the player there, or 0
+    // where it doesn't (the standing capsule then). floors() applies it to its own room check.
+    virtual double crouch_half_height(const P3& /*feet*/) { return 0; }
 };
 
 // One of the game's own ways from one place to another. `from` is where the player starts it.

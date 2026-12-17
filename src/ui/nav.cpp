@@ -369,7 +369,7 @@ bool save_marks() {
     out << g_marks.text();
     if (!out) {
         log::error("marks: could not write {}", g_marks_path.string());
-        speech::speak(strings::marks_unsaved);
+        speech::speak(strings::marks_unsaved, speech::Kind::Answer);
         return false;
     }
     return true;
@@ -467,7 +467,7 @@ void select(const Player& p, int index, bool with_category) {
         mb.add(strings::position(index, static_cast<int>(g_items.size())));
         text = mb.build();
     }
-    speech::speak(text);
+    speech::speak(text, speech::Kind::Answer);
 }
 
 // ---- Objective ----
@@ -535,7 +535,7 @@ void snap_camera(const Player& p, int step) {
     }
     route::camera_turned_by_mod();
     log::write("nav", std::format("snap camera: yaw {:.0f} -> {:.0f} (north {:.0f})", camera, yaw, north));
-    speech::speak(strings::compass_points[static_cast<size_t>(((k % 8) + 8) % 8)]);  // just the point: the player asked for it
+    speech::speak(strings::compass_points[static_cast<size_t>(((k % 8) + 8) % 8)], speech::Kind::Answer);  // just the point: the player asked for it
 }
 
 // ---- Mark commands ----
@@ -559,21 +559,21 @@ void drop_mark(const Player& p) {
     // Where and which way are taken now: the name is typed after.
     prompt::open(std::string(strings::mark_prompt), "", [mk](std::optional<std::string> name) mutable {
         if (!name) {
-            speech::speak(strings::cancelled);
+            speech::speak(strings::cancelled, speech::Kind::Answer);
             return;
         }
         mk.name = *name;
         const size_t i = g_marks.add(mk);
         const auto& m = g_marks.all()[i];
         log::write("marks", std::format("added \"{}\" in {} at {:.0f} {:.0f} {:.0f}, yaw {:.0f}", m.name, m.level, m.x, m.y, m.z, m.yaw));
-        if (save_marks()) speech::speak(strings::marked(m.name));
+        if (save_marks()) speech::speak(strings::marked(m.name), speech::Kind::Answer);
     });
 }
 
 void rename_mark() {
     const auto i = selected_mark();
     if (!i) {
-        speech::speak(strings::no_mark_selected);
+        speech::speak(strings::no_mark_selected, speech::Kind::Answer);
         return;
     }
     const std::string old = g_marks.all()[*i].name;
@@ -581,14 +581,14 @@ void rename_mark() {
     prompt::open(strings::rename_prompt(old), old, [index, old](std::optional<std::string> name) {
         // The list can't change while the prompt is up (it takes every input), but check anyway.
         if (!name || index >= g_marks.all().size() || g_marks.all()[index].name != old) {
-            speech::speak(strings::cancelled);
+            speech::speak(strings::cancelled, speech::Kind::Answer);
             return;
         }
         g_marks.rename(index, *name);
         const std::string now = g_marks.all()[index].name;
         if (g_selected_mark == static_cast<int>(index)) g_selected_name = now;
         log::write("marks", std::format("renamed \"{}\" to \"{}\"", old, now));
-        if (save_marks()) speech::speak(strings::renamed(now));
+        if (save_marks()) speech::speak(strings::renamed(now), speech::Kind::Answer);
     });
 }
 
@@ -599,7 +599,7 @@ uint64_t g_delete_at = 0;
 void delete_mark() {
     const auto i = selected_mark();
     if (!i) {
-        speech::speak(strings::no_mark_selected);
+        speech::speak(strings::no_mark_selected, speech::Kind::Answer);
         return;
     }
     const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
@@ -607,17 +607,17 @@ void delete_mark() {
     if (g_delete_armed != static_cast<int>(*i) || now - g_delete_at > 2000) {
         g_delete_armed = static_cast<int>(*i);
         g_delete_at = now;
-        speech::speak(strings::delete_again(name));
+        speech::speak(strings::delete_again(name), speech::Kind::Answer);
         return;
     }
     g_delete_armed = -1;
-    if (route::active()) route::stop({});
+    if (route::active()) route::stop();
     g_marks.remove(*i);
     g_selected_mark = -1;
     g_selected = {};
     g_items.clear();
     log::write("marks", std::format("deleted \"{}\"", name));
-    if (save_marks()) speech::speak(strings::mark_deleted(name));
+    if (save_marks()) speech::speak(strings::mark_deleted(name), speech::Kind::Answer);
 }
 
 void objective(const Player& p) {
@@ -654,7 +654,7 @@ void objective(const Player& p) {
     } else {
         mb.add(strings::objective_no_place);
     }
-    speech::speak(mb.build());
+    speech::speak(mb.build(), speech::Kind::Answer);
 }
 
 }  // namespace
@@ -664,7 +664,7 @@ namespace nav {
 void on_command(Command c) {
     const auto p = player();
     if (!p) {
-        speech::speak(strings::not_in_world);
+        speech::speak(strings::not_in_world, speech::Kind::Answer);
         return;
     }
     switch (c) {
@@ -691,14 +691,14 @@ void on_command(Command c) {
         case Command::WhereIsItem: {
             if (const auto mi = selected_mark()) {
                 const auto& mk = g_marks.all()[*mi];
-                speech::speak(core::MessageBuilder().add(mk.name).add(offset_words(*p, mark_pos(mk))).build());
+                speech::speak(core::MessageBuilder().add(mk.name).add(offset_words(*p, mark_pos(mk))).build(), speech::Kind::Answer);
                 break;
             }
             Obj a = engine::resolve(g_selected);
             const auto tp = a ? find_target_point(a, p->pos) : std::nullopt;
             const auto pos = tp ? std::optional<Vec3>(tp->pos) : std::nullopt;
             if (!pos) {
-                speech::speak(g_selected.p ? strings::target_gone : strings::nothing_selected);
+                speech::speak(g_selected.p ? strings::target_gone : strings::nothing_selected, speech::Kind::Answer);
                 break;
             }
             log::write("nav", std::format("where: player {:.0f} {:.0f} {:.0f}, target {} at {:.0f} {:.0f} {:.0f}, camera yaw {:.0f}",
@@ -706,14 +706,14 @@ void on_command(Command c) {
             core::MessageBuilder mb;
             mb.add(g_selected_name);
             mb.add(offset_words(*p, *pos));
-            speech::speak(mb.build());
+            speech::speak(mb.build(), speech::Kind::Answer);
             break;
         }
         case Command::Guide:
         case Command::AutoWalk: {
             const bool walk = c == Command::AutoWalk;
             if (route::active() && route::walking() == walk) {
-                route::stop(strings::stopped);
+                route::stop(strings::stopped, speech::Kind::Answer);
                 break;
             }
             if (const auto mi = selected_mark()) {
@@ -722,12 +722,12 @@ void on_command(Command c) {
                 break;
             }
             Obj target = engine::resolve(g_selected);
-            if (!target) speech::speak(g_selected.p ? strings::target_gone : strings::nothing_selected);
+            if (!target) speech::speak(g_selected.p ? strings::target_gone : strings::nothing_selected, speech::Kind::Answer);
             else route::start(g_selected, g_selected_name, walk);
             break;
         }
         case Command::Stop:
-            route::stop(strings::stopped);
+            route::stop(strings::stopped, speech::Kind::Answer);
             break;
         case Command::LedgeGuard:
             route::toggle_ledge_guard();
@@ -754,7 +754,7 @@ void on_command(Command c) {
             delete_mark();
             break;
         case Command::Facing:
-            speech::speak(strings::facing(strings::compass_points[static_cast<size_t>(core::compass_sector(p->yaw - route::north_yaw()))]));
+            speech::speak(strings::facing(strings::compass_points[static_cast<size_t>(core::compass_sector(p->yaw - route::north_yaw()))]), speech::Kind::Answer);
             break;
         default:
             break;

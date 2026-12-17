@@ -1,5 +1,5 @@
 // The victory screen (WBP_HUD_GM_EndBattle_Panel_C). Opening it says the headline: the header,
-// XP gained, the no-damage bonus, Chroma and level-ups. Everything is in sections reviewed with
+// XP gained, the no-damage bonus, Chroma, outfits and haircuts, and level-ups. Everything is in sections reviewed with
 // the battle review commands, as fighters are in battle: the headline, party, loot, kills, stats.
 //
 // Layout, from the game's Blueprints (WBP_HUD_GM_EndBattle_Panel and its children):
@@ -61,6 +61,7 @@ std::string strip_colon(std::string s) {
 }
 
 std::string entry_line(Obj e);
+std::string line_of(const std::vector<std::string>& parts);
 
 // Each entry of a DynamicEntryBox, as one line.
 void add_entries(std::vector<std::string>& lines, Obj box) {
@@ -69,6 +70,36 @@ void add_entries(std::vector<std::string>& lines, Obj box) {
         if (hidden(e)) continue;
         if (std::string t = entry_line(e); !t.empty()) lines.push_back(std::move(t));
     }
+}
+
+// A party member (WBP_EndBattle_CharacterEntry): its line, then each equipped picto
+// (DynamicEntryBox_Pictos of WBP_EndBattle_CharacterPicto: PictoName, and the icon's pips, the
+// next one filling as the screen animates) with its mastery.
+std::string party_line(Obj e) {
+    std::vector<std::string> pictos;
+    for (Obj p : dynamic_entries(engine::obj_prop(e, "DynamicEntryBox_Pictos"))) {
+        const std::string name = text_of_prop(p, "PictoName");
+        if (name.empty()) continue;
+        pictos.push_back(core::MessageBuilder().add(name).add(picto_mastery(engine::obj_prop(p, "WBP_PictoIcon"))).build());
+    }
+    if (pictos.empty()) return entry_line(e);
+    // The line without the pictos' names, which come last with their mastery.
+    Obj box = engine::obj_prop(e, "DynamicEntryBox_Pictos");
+    std::vector<std::string> names;
+    for (Obj p : dynamic_entries(box)) names.push_back(text_of_prop(p, "PictoName"));
+    std::vector<std::string> parts;
+    for (std::string part : text_parts(e)) {
+        auto it = std::find(names.begin(), names.end(), part);
+        if (it != names.end()) {
+            names.erase(it);
+            continue;
+        }
+        parts.push_back(std::move(part));
+    }
+    core::MessageBuilder mb;
+    mb.add(line_of(parts));
+    for (const auto& p : pictos) mb.add(p);
+    return mb.build();
 }
 
 std::string header(Obj panel) {
@@ -86,6 +117,10 @@ std::vector<std::string> headline(Obj panel) {
     if (std::string chroma = text_at(panel, "WBP_BattleLoot_Box.WBP_GoldAmount.ValueText"); !chroma.empty()) {
         out.push_back(strings::chroma(chroma));
     }
+    // Outfits and haircuts: the unlock notice shown with this screen has no name; the loot here does.
+    for (Obj e : dynamic_entries(child(panel, "WBP_BattleLoot_Box.DynamicEntryBox_WeaponsCustos")))
+        if (engine::is_a(e, "WBP_BattleLoot_Customization_C"))
+            if (std::string t = entry_line(e); !t.empty()) out.push_back(std::move(t));
     // Level-ups, which the screen marks on the party member.
     for (Obj e : dynamic_entries(child(panel, "WBP_EndBattle_CharacterBox.DynamicEntryBox_Character"))) {
         const std::string up = text_at(e, "WBP_BattleEnd_ExperienceBar.LevelUpText");
@@ -96,7 +131,16 @@ std::vector<std::string> headline(Obj panel) {
 
 // An entry's texts, with a label and the number after it joined: "Level", "1" -> "Level 1".
 std::string entry_line(Obj e) {
-    const auto parts = text_parts(e);
+    // An outfit or haircut (WBP_BattleLoot_Customization): its name (CustoName) and an icon that
+    // shows which kind it is.
+    if (engine::is_a(e, "WBP_BattleLoot_Customization_C")) {
+        return core::MessageBuilder().add(text_of_prop(e, "CustoName")).add(customization_kind(engine::obj_prop(e, "WBP_CustomizationIcon"))).build();
+    }
+    return line_of(text_parts(e));
+}
+
+// Parts as one line, a label and the number after it read together ("Level 5").
+std::string line_of(const std::vector<std::string>& parts) {
     core::MessageBuilder mb;
     for (size_t i = 0; i < parts.size(); ++i) {
         const bool number_next = i + 1 < parts.size() && !parts[i + 1].empty() &&
@@ -117,7 +161,8 @@ std::vector<Section> sections(Obj panel) {
     if (auto h = headline(panel); !h.empty()) out.push_back({header(panel), std::move(h)});
 
     Section party{std::string(strings::results_party), {}};
-    add_entries(party.lines, child(panel, "WBP_EndBattle_CharacterBox.DynamicEntryBox_Character"));
+    for (Obj e : dynamic_entries(child(panel, "WBP_EndBattle_CharacterBox.DynamicEntryBox_Character")))
+        if (std::string t = party_line(e); !t.empty()) party.lines.push_back(std::move(t));
     if (!party.lines.empty()) out.push_back(std::move(party));
 
     Obj loot = child(panel, "WBP_BattleLoot_Box");
@@ -198,7 +243,7 @@ void on_review(core::Command c) {
         const Section& s = secs[std::min(g_section, n - 1)];
         const std::string text = core::MessageBuilder().add(s.name).add(s.lines.front()).build();
         log::write("results", std::format("section -> \"{}\"", text));
-        speech::speak(text);
+        speech::speak(text, speech::Kind::Answer);
         return;
     }
     g_section = std::min(g_section, n - 1);
@@ -207,7 +252,7 @@ void on_review(core::Command c) {
     if (c == core::Command::PreviousLine && g_line > 0) --g_line;
     g_line = std::min(g_line, lines.size() - 1);
     log::write("results", std::format("line {} -> \"{}\"", g_line, lines[g_line]));
-    speech::speak(lines[g_line]);
+    speech::speak(lines[g_line], speech::Kind::Answer);
 }
 
 }  // namespace e33::ui::results

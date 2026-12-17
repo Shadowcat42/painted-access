@@ -83,7 +83,7 @@ uint32_t stick_bits(const XINPUT_GAMEPAD& g, uint32_t previous) {
     return core::bit(y > 0 ? Button::RStickUp : Button::RStickDown);
 }
 
-// Everything the player can press, for speech (see speech::note_press): buttons, triggers, and
+// Everything the player can press, for speech (see speech::note_input): buttons, triggers, and
 // each stick's direction past halfway (menus move with the left stick).
 uint32_t press_bits(const XINPUT_GAMEPAD& g) {
     const auto dir = [](int x, int y, int shift) -> uint32_t {
@@ -198,12 +198,10 @@ DWORD WINAPI get_state_detour(DWORD user, XINPUT_STATE* state) {
     if (!pad.filter) {
         pad.filter = std::make_unique<core::PadFilter>(g_config.mod_button, static_cast<uint32_t>(g_config.hold_ms));
     }
-    if (const uint32_t pb = press_bits(state->Gamepad); pb & ~pad.pressed) {
-        speech::note_press();
-        pad.pressed = pb;
-    } else {
-        pad.pressed = pb;
-    }
+    // Read before the mod's own injected input (auto-walk's stick), so only the player's counts.
+    const uint32_t pb = press_bits(state->Gamepad);
+    if (pb) speech::note_input((pb & ~pad.pressed) != 0);  // held too: a held D-pad repeats a slider
+    pad.pressed = pb;
     pad.stick = stick_bits(state->Gamepad, pad.stick);
     const uint32_t raw = to_mask(state->Gamepad);
     const uint32_t held = raw | pad.stick;
@@ -264,7 +262,7 @@ DWORD WINAPI get_state_detour(DWORD user, XINPUT_STATE* state) {
     }
     state->dwPacketNumber += pad.packet_bias;
 
-    if (out.entered_by_hold && g_config.announce_mod_layer) speech::speak(strings::mod_layer);
+    if (out.entered_by_hold && g_config.announce_mod_layer) speech::speak(strings::mod_layer, speech::Kind::Answer);
     for (Button b : out.chords) {
         // Every command on the button; the game thread keeps the one for the current context.
         const auto cmds = g_config.commands_for_button(b);
@@ -341,7 +339,7 @@ LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
         }
         if (down && !passes && g_menu_on.load() && game_in_front()) {
             g_key_blocked[vk] = true;
-            speech::note_press();
+            speech::note_input(true);
             push_menu({false, Button{}, static_cast<int>(vk), typed_char(k)});
             return 1;
         }
@@ -388,10 +386,10 @@ DWORD WINAPI keyboard_thread(LPVOID) {
         // taken as a new press.
         const bool menu = g_menu_on.load();
         const bool front = game_in_front();
-        // Any key newly pressed (not mouse buttons) counts as a press for speech.
+        // Any key down (not mouse buttons) counts as input for speech, held keys too.
         for (int vk = 8; vk < 255; ++vk) {
             const bool now = front && (GetAsyncKeyState(vk) & 0x8000) != 0;
-            if (now && !any_down[static_cast<size_t>(vk)]) speech::note_press();
+            if (now) speech::note_input(!any_down[static_cast<size_t>(vk)]);
             any_down[static_cast<size_t>(vk)] = now;
         }
         for (size_t i = 0; i < core::kCommandCount; ++i) {

@@ -189,7 +189,7 @@ DWORD WINAPI main_thread(LPVOID) {
     const auto build = core::find_build(id.timestamp, id.size_of_image);
     if (!build) {
         log::error("unknown game build; no hooks installed");
-        speech::speak(strings::unsupported_build);
+        speech::speak(strings::unsupported_build, speech::Kind::Urgent);
         // A new build is exactly when Dumper-7 is needed, so it still loads (once the game is up).
         wait_for_game_window();
         load_dev_tools(dir);
@@ -198,7 +198,7 @@ DWORD WINAPI main_thread(LPVOID) {
     log::info("recognised {}", build->label);
     const DWORD window_thread = wait_for_game_window();
     log::info("main thread {}, first window's thread {}", g_main_thread, window_thread);
-    speech::speak(strings::mod_loaded);
+    speech::speak(strings::mod_loaded, speech::Kind::Event);
 
     // Attach once the engine has loaded its classes: retry every half second for up to 3 minutes.
     input::install(config);
@@ -211,7 +211,7 @@ DWORD WINAPI main_thread(LPVOID) {
     }
     if (result != engine::InstallResult::Ok) {
         if (result == engine::InstallResult::NotReady) log::error("engine: still not ready after 3 minutes");
-        speech::speak(strings::engine_failed);
+        speech::speak(strings::engine_failed, speech::Kind::Urgent);
     }
 
     if (HANDLE t = CreateThread(nullptr, 0, watch_foreground, nullptr, 0, nullptr)) CloseHandle(t);

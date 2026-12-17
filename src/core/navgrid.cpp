@@ -6,6 +6,13 @@
 
 namespace e33::core {
 
+bool inside(const CrouchZone& z, const P3& p) {
+    const double a = z.yaw_deg * 3.14159265358979323846 / 180.0;
+    const double dx = p.x - z.centre.x, dy = p.y - z.centre.y;
+    const double lx = dx * std::cos(a) + dy * std::sin(a), ly = -dx * std::sin(a) + dy * std::cos(a);
+    return std::fabs(lx) <= z.extent.x && std::fabs(ly) <= z.extent.y && std::fabs(p.z - z.centre.z) <= z.extent.z;
+}
+
 namespace {
 
 constexpr double kSqrt2 = 1.4142135623730951;
@@ -332,7 +339,13 @@ bool Planner::walk_ok(WorldOracle& o, const P3& a, const P3& b, uint64_t ka, uin
     const int cached = grid_->edge(ka, kb, kind);
     if (cached >= 0) return cached == 1;
     const auto& L = grid_->settings().limits;
-    const double knee = L.step_height + 10, chest = L.capsule_half_height * 1.5;
+    // Crouched where the game crouches the player (either end in a crouch zone): the smaller body.
+    // Standing only, the planner stopped at the edge of Spring Meadows' crawl space (2026-12-16).
+    double body = L.capsule_half_height;
+    for (const P3& p : {a, b}) {
+        if (const double c = o.crouch_half_height(p); c > 0) body = std::min(body, c);
+    }
+    const double knee = L.step_height + 10, chest = body * 1.5;
     bool ok = o.clear({a.x, a.y, a.z + knee}, {b.x, b.y, b.z + knee}) &&
               o.clear({a.x, a.y, a.z + chest}, {b.x, b.y, b.z + chest});
     if (ok) {
@@ -341,7 +354,7 @@ bool Planner::walk_ok(WorldOracle& o, const P3& a, const P3& b, uint64_t ka, uin
         // fit through gaps narrower than the character: a crate beside a low wall at the Lumière
         // festival stalled auto-walk (2026-12-14). Starting where the body fits, a step along a
         // wall doesn't start inside it.
-        const double half = L.capsule_half_height - L.step_height / 2;
+        const double half = body - L.step_height / 2;
         const double lift = L.step_height + half + 5;
         const P3 sa = grid_->stand_at(grid_->cell_of(a.x), grid_->cell_of(a.y), a.z);
         const P3 sb = grid_->stand_at(grid_->cell_of(b.x), grid_->cell_of(b.y), b.z);

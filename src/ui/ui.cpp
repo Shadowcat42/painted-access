@@ -41,6 +41,13 @@ enum Event : int {
 // logged once; it runs when the title screen or pause menu opens, when the game has loaded them.
 std::set<std::string> g_dumped_contexts;
 
+// Modules a fault turned off, by their timed() name. One module's fault turns off only that module:
+// explore's traversal-point read faulted while the level streamed, and the old all-or-nothing
+// guard took menu reading down with it (2026-12-16).
+std::set<std::string_view> g_off;
+
+bool module_off(std::string_view what) { return g_off.contains(what); }
+
 void dump_input_mappings() {
     for (Obj imc : engine::find_objects_of_class("InputMappingContext")) {
         const std::string ctx = engine::name(imc);
@@ -132,7 +139,7 @@ void speak_help() {
     std::string text = strings::help_controller(g_config.button_name(g_config.mod_button), chords);
     if (!keys.empty()) text += " " + strings::help_keyboard(keys);
     if (!battle.empty()) text += " " + strings::help_battle(battle);
-    speech::speak(text);
+    speech::speak(text, speech::Kind::Answer);
 }
 
 // ---- Settings menu ----
@@ -157,18 +164,18 @@ void apply_settings(const core::Config& c) {
 }
 
 void open_menu() {
-    if (route::walking()) route::stop("");  // the game no longer sees the controller
+    if (route::walking()) route::stop();  // the game no longer sees the controller
     input::release_all_buttons();
     g_menu.set_config(g_config);
     g_menu_open = true;
     input::set_menu_mode(true);
-    speech::speak(g_menu.open().speech);
+    speech::speak(g_menu.open().speech, speech::Kind::Answer);
 }
 
 void close_menu(std::string_view say) {
     g_menu_open = false;
     input::set_menu_mode(false);
-    if (!say.empty()) speech::speak(say);
+    if (!say.empty()) speech::speak(say, speech::Kind::Answer);
 }
 
 core::MenuReply menu_key(core::MenuKey k) { return g_menu.press(k); }
@@ -242,16 +249,16 @@ void prompt_event(const input::MenuEvent& e) {
     if (e.pad) {
         if (e.button == Button::Cross) close_prompt(g_entry.text());
         else if (e.button == Button::Circle) close_prompt(std::nullopt);
-        else if (e.button == Button::Square) speech::speak(g_entry.backspace());
+        else if (e.button == Button::Square) speech::speak(g_entry.backspace(), speech::Kind::Answer);
         return;
     }
     switch (e.vk) {
         case VK_RETURN: close_prompt(g_entry.text()); return;
         case VK_ESCAPE: close_prompt(std::nullopt); return;
-        case VK_BACK: speech::speak(g_entry.backspace()); return;
+        case VK_BACK: speech::speak(g_entry.backspace(), speech::Kind::Answer); return;
         default: break;
     }
-    if (const std::string said = g_entry.type(e.text); !said.empty()) speech::speak(said);
+    if (const std::string said = g_entry.type(e.text); !said.empty()) speech::speak(said, speech::Kind::Answer);
 }
 
 void menu_frame() {
@@ -272,7 +279,7 @@ void menu_frame() {
         }
         if (r.play_cue >= 0) route::play_glossary_cue(static_cast<size_t>(r.play_cue));
         if (r.help) speak_help();
-        else if (!r.speech.empty()) speech::speak(r.speech);
+        else if (!r.speech.empty()) speech::speak(r.speech, speech::Kind::Answer);
     }
 }
 
@@ -297,7 +304,7 @@ void run_commands() {
                 break;
             case core::Command::RepeatLast: {
                 const std::string last = speech::last_line();
-                speech::speak(last.empty() ? std::string(strings::nothing_to_repeat) : last);
+                speech::speak(last.empty() ? std::string(strings::nothing_to_repeat) : last, speech::Kind::Answer);
                 break;
             }
             case core::Command::Settings:
@@ -306,7 +313,7 @@ void run_commands() {
                 break;
             case core::Command::ResetSpeech:
                 speech::reset();
-                speech::speak(strings::speech_reset, speech::Mode::Interrupt);
+                speech::speak(strings::speech_reset, speech::Kind::Urgent);
                 break;
             case core::Command::NextFighter:
             case core::Command::PreviousFighter:
@@ -320,7 +327,8 @@ void run_commands() {
                 battle::speak_mechanic();
                 break;
             case core::Command::Explore:
-                explore::toggle();
+                if (module_off("explore")) speech::speak(strings::feature_fault(strings::feature_explore), speech::Kind::Answer);
+                else explore::toggle();
                 break;
             default:
                 nav::on_command(c);
@@ -329,13 +337,33 @@ void run_commands() {
     }
 }
 
-// Each module timed: one over 4 ms is logged by name, to find what stalls the frame.
+// Never leave the game without its controller, or a sound playing, when part of the mod stops.
+// Only the mod's own state: nothing here calls into the game.
+void release_everything() {
+    close_menu("");
+    g_prompt_open = false;
+    g_prompt_done = nullptr;
+    input::set_walk_stick(false);
+    input::release_all_buttons();
+    input::set_stick_block(false);
+    audio::stop_loops();
+}
+
+// Each module timed (one over 4 ms is logged by name, to find what stalls the frame) and guarded.
 template <class Fn>
-void timed(const char* what, Fn&& fn) {
+void timed(const char* what, std::string_view spoken, Fn&& fn) {
+    if (module_off(what)) return;
     const auto t0 = std::chrono::steady_clock::now();
     engine::set_stage(what);
-    fn();
+    const bool ok = engine::guard(what, fn);
     engine::set_stage(nullptr);
+    if (!ok) {
+        g_off.insert(what);
+        log::error("{} is off until the game restarts", what);
+        release_everything();
+        speech::speak(strings::feature_fault(spoken), speech::Kind::Urgent);
+        return;
+    }
     const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
     if (us >= 4000) log::write("perf", std::format("{}: {:.1f} ms", what, us / 1000.0));
 }
@@ -346,29 +374,24 @@ void timed(const char* what, Fn&& fn) {
 // Commands run about every frame (5 ms), so a mod button press is acted on at once; the readers poll every
 // 100 ms, which is plenty for them and keeps the per-frame cost down.
 void on_tick() {
-    timed("commands", [] { run_commands(); });
-    timed("settings", [] { menu_frame(); });
-    timed("nav frame", [] { nav::frame(); });
-    timed("explore", [] { explore::frame(); });
-    timed("combat cues", [] { cues::frame(); });
+    timed("commands", strings::feature_commands, [] { run_commands(); });
+    timed("settings", strings::feature_settings, [] { menu_frame(); });
+    timed("nav frame", strings::feature_nav, [] { nav::frame(); });
+    timed("explore", strings::feature_explore, [] { explore::frame(); });
+    timed("combat cues", strings::feature_combat_cues, [] { cues::frame(); });
     static auto last = std::chrono::steady_clock::time_point{};
     const auto now = std::chrono::steady_clock::now();
     if (now - last < std::chrono::milliseconds(100)) return;
     last = now;
-    timed("input type", [] { bindings::keyboard(); });  // logs each switch
-    timed("focus", [] { focus::tick(); });
-    timed("screens", [] { screens::tick(); });
-    timed("battle", [] { battle::tick(); });
+    timed("input type", strings::feature_input_type, [] { bindings::keyboard(); });  // logs each switch
+    timed("focus", strings::feature_focus, [] { focus::tick(); });
+    timed("screens", strings::feature_screens, [] { screens::tick(); });
+    timed("battle", strings::feature_battle, [] { battle::tick(); });
 }
 
 void on_fault() {
-    close_menu("");
-    g_prompt_open = false;
-    g_prompt_done = nullptr;
-    input::set_walk_stick(false);  // never leave the stick held if the mod stops
-    input::release_all_buttons();
-    input::set_stick_block(false);
-    speech::speak(strings::engine_fault, speech::Mode::Interrupt);
+    release_everything();
+    speech::speak(strings::engine_fault, speech::Kind::Urgent);
 }
 
 }  // namespace
@@ -377,13 +400,13 @@ namespace prompt {
 void open(std::string speech, std::string initial, std::function<void(std::optional<std::string>)> done) {
     if (g_menu_open) close_menu("");
     if (g_prompt_open) close_prompt(std::nullopt);
-    if (route::walking()) route::stop("");  // the game no longer sees the controller
+    if (route::walking()) route::stop();  // the game no longer sees the controller
     input::release_all_buttons();
     g_entry = core::TextEntry(initial);
     g_prompt_done = std::move(done);
     g_prompt_open = true;
     input::set_menu_mode(true);
-    speech::speak(speech);
+    speech::speak(speech, speech::Kind::Answer);
 }
 bool is_open() { return g_prompt_open; }
 }  // namespace prompt

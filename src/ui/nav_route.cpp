@@ -228,6 +228,20 @@ engine::Tracer tracer(const Me& m) {
     return t;
 }
 
+// The game's crouch boxes in this level (BP_GPE_StanceVolume set to crouch), and the body's half
+// height crouched (the movement component's CrouchedHalfHeight); read with the links.
+std::vector<core::CrouchZone> g_crouch;
+double g_crouched_half = 0;
+bool g_crouch_changed = false;
+
+double crouch_half_at(const P3& feet) {
+    if (g_crouched_half <= 0) return 0;
+    for (const auto& z : g_crouch) {
+        if (core::inside(z, feet)) return g_crouched_half;
+    }
+    return 0;
+}
+
 // Floors and line checks through the engine's traces, within a time budget.
 class Probe final : public core::WorldOracle {
 public:
@@ -254,7 +268,9 @@ public:
             // The body's room, from a step up to head height: anything lower is stepped onto, as
             // the character does. Tested from 5 cm up, a 15 cm curb beside the cell rejected a
             // street, and routes "dropped" through it to a hollow below (Lumière, 2026-12-12).
-            const double half = l_.capsule_half_height - l_.step_height / 2;
+            // Crouched where the game crouches the player (its crouch boxes).
+            const double body = crouch_half_at({x, y, fz}) > 0 ? crouch_half_at({x, y, fz}) : l_.capsule_half_height;
+            const double half = body - l_.step_height / 2;
             const Vec3 c{x, y, fz + l_.step_height + half + 5};
             ++queries;
             const double r = l_.capsule_radius * 0.9;
@@ -308,6 +324,8 @@ public:
     bool out_of_time() override { return Clock::now() >= deadline_; }
 
     void too_narrow(const P3& a, const P3& b) override;
+
+    double crouch_half_height(const P3& feet) override { return crouch_half_at(feet); }
 
     int queries = 0;
 
@@ -385,13 +403,49 @@ std::vector<WallHold> read_holds(const Me& m) {
     return out;
 }
 
+// The game's crouch boxes: BP_GPE_StanceVolume with ForcedStance crouching (its default; 0 is
+// standing), its "Box" component's place, turn and scaled extent. Spring Meadows has two, Lumiere
+// one (level data, 2026-12-16).
+void collect_crouch_zones(const Me& m) {
+    std::vector<core::CrouchZone> zones;
+    for (Obj a : engine::actors_of_class(m.pawn, "BP_GPE_StanceVolume_C")) {
+        if (engine::byte_prop(a, "ForcedStance").value_or(1) != 1) continue;
+        Obj box = engine::obj_prop(a, "Box");
+        const auto centre = component_location(box);
+        engine::Call e(box, "GetScaledBoxExtent");
+        engine::Call r(box, "K2_GetComponentRotation");
+        if (!centre || !e || !e.invoke() || !r || !r.invoke()) continue;
+        const auto ext = e.vec();
+        const auto yaw = engine::number_field(r.struct_out("ReturnValue"), "Yaw");
+        if (!ext || !yaw) continue;
+        zones.push_back({p3(*centre), *yaw, p3(*ext)});
+    }
+    // From the pawn, not m.movement: explore's callers fill in only the pawn.
+    g_crouched_half = engine::number_prop(engine::obj_prop(m.pawn, "CharacterMovement"), "CrouchedHalfHeight").value_or(0);
+    std::string sig = std::format("{:.0f};", g_crouched_half);
+    for (const auto& z : zones) sig += std::format("{:.0f} {:.0f} {:.0f};", z.centre.x, z.centre.y, z.centre.z);
+    static std::string logged;
+    if (sig != logged) {
+        logged = sig;
+        g_crouch_changed = true;  // cells mapped before are stale: keep_map clears the map
+        log::write("nav", std::format("{} crouch zones, crouched half height {:.0f}", zones.size(), g_crouched_half));
+        for (const auto& z : zones) {
+            log::write("nav", std::format("  crouch zone at {:.0f} {:.0f} {:.0f}, yaw {:.0f}, half size {:.0f} {:.0f} {:.0f}", z.centre.x,
+                                          z.centre.y, z.centre.z, z.yaw_deg, z.extent.x, z.extent.y, z.extent.z));
+        }
+    }
+    g_crouch = std::move(zones);
+}
+
 void collect_links(const Me& m) {
     std::vector<LinkInfo> out;
+    engine::set_stage("links: short jumps");
     for (Obj a : engine::actors_of_class(m.pawn, "BP_ShortJumper_C")) {
         const auto from = component_location(engine::obj_prop(a, "Box"));
         const auto to = component_location(engine::obj_prop(a, "JumpLandingLocationArrow"));
         if (from && to) add_link(out, a, Move::ShortJump, *from, *to);
     }
+    engine::set_stage("links: grapples");
     for (Obj a : engine::actors_of_class(m.pawn, "BP_GrapplePoint_C")) {
         // Usable from anywhere in its interaction range; the landing spot is where it takes you.
         Obj range = engine::obj_prop(a, "InteractionRange");
@@ -400,6 +454,7 @@ void collect_links(const Me& m) {
         const double r = engine::call_number(range, "GetScaledSphereRadius", "ReturnValue").value_or(300);
         if (centre && to) add_link(out, a, Move::Grapple, *centre, *to, std::max(100.0, r * 0.8));
     }
+    engine::set_stage("links: ropes");
     for (Obj a : engine::actors_of_class(m.pawn, "BP_GPE_Rope_C")) {
         const auto top = component_location(engine::obj_prop(a, "TopInteractionPromptLocation"));
         const auto bottom = component_location(engine::obj_prop(a, "BottomInteractionPromptLocation"));
@@ -426,6 +481,7 @@ void collect_links(const Me& m) {
             }
         }
     }
+    engine::set_stage("links: ladders");
     for (Obj a : engine::actors_with_interface(m.pawn, "BPI_CustomMoveZone_Ladder_C")) {
         const auto bottom = out_vec(a, "GetBottomEnterLocation", "Bottom_Enter_Location", m.pawn);
         const auto top = out_vec(a, "GetTopEnterLocation", "Top_Enter_Location", m.pawn);
@@ -439,6 +495,7 @@ void collect_links(const Me& m) {
     // Climbing walls with a single way through, from the spot at one end where the climber gets
     // on to the spot at the other where they get off. Walls that fork are the player's: on any
     // wall, each hold's ways on are said (climb_guide_frame).
+    engine::set_stage("links: climbing walls");
     const auto holds = read_holds(m);
     std::vector<core::Hold> hs;
     for (const auto& h : holds) hs.push_back(h.hold);
@@ -458,6 +515,9 @@ void collect_links(const Me& m) {
         log::write("nav", std::format("{} climbing-wall handholds loaded; {} walls with a single way through", holds.size(), climbs.size() / 2));
     }
     g_links = std::move(out);
+    engine::set_stage("links: crouch zones");
+    collect_crouch_zones(m);
+    engine::set_stage("links: log");
     // Logged when the set changes, not only its size: one link coming as another goes kept the count.
     std::string sig;
     for (const auto& l : g_links) sig += std::format("{} {:.0f} {:.0f};", core::move_id(l.link.move), l.link.from.x, l.link.from.y);
@@ -505,6 +565,10 @@ void keep_map(const Me& m) {
     if (now - g_links_at > 10000) {
         g_links_at = now;
         collect_links(m);
+        if (g_crouch_changed) {
+            g_crouch_changed = false;
+            g_grid.clear();
+        }
         std::vector<core::Link> links;
         for (const auto& l : g_links) links.push_back(l.link);
         g_grid.set_links(std::move(links));
@@ -824,13 +888,13 @@ void adopt_route(const Me& m, const Vec3& target, core::PlanStatus st) {
         g_r.wps = {core::Waypoint{p3(m.feet)}, core::Waypoint{p3(target)}};
         if (!g_r.said_none) {
             g_r.said_none = true;
-            speech::speak(strings::route_none);
+            speech::speak(strings::route_none, speech::Kind::Event);
         }
     } else {
         g_r.wps = g_plan.route();
         if (g_r.partial && !g_r.said_partial) {
             g_r.said_partial = true;
-            speech::speak(strings::route_partial);
+            speech::speak(strings::route_partial, speech::Kind::Event);
         }
     }
     g_r.next = 1;
@@ -851,10 +915,10 @@ void adopt_route(const Me& m, const Vec3& target, core::PlanStatus st) {
             mb.add(strings::target_height(static_cast<int>(std::lround(std::fabs(rise) / 100)), rise > 0));
         }
         if (g_r.walking) {
-            stop(mb.build());
+            stop(mb.build(), speech::Kind::Event);
         } else if (!g_r.said_no_further) {
             g_r.said_no_further = true;
-            speech::speak(mb.build());
+            speech::speak(mb.build(), speech::Kind::Event);
         }
     }
 }
@@ -878,7 +942,7 @@ void plan_frame(const Me& m, const Vec3& target) {
     if (searching > kSearchLimitMs) g_plan.give_up();
     if (searching > 2000 && g_r.wps.empty() && !g_r.said_searching) {
         g_r.said_searching = true;
-        speech::speak(strings::route_searching);
+        speech::speak(strings::route_searching, speech::Kind::Event);
     }
     // While there's no route yet the player is waiting on it, so the search gets more of each frame.
     const int budget = g_r.wps.empty() ? kWaitBudgetMs : kMapBudgetMs;
@@ -993,10 +1057,10 @@ void fail_move(const Me& m, std::string_view why) {
     reset_act();
     if (i > 0 && i < g_r.wps.size()) g_grid.penalize(g_r.wps[i - 1].pos, 150);
     if (++g_r.failures >= 3) {
-        stop(strings::walk_stuck);
+        stop(strings::walk_stuck, speech::Kind::Event);
         return;
     }
-    speech::speak(strings::move_failed);
+    speech::speak(strings::move_failed, speech::Kind::Event);
     if (auto t = target_pos(m)) {
         start_plan(m, *t);
         // Hold still until the new route is in: carrying on along the old one pressed the same
@@ -1086,7 +1150,7 @@ void climb_walk_frame(const Me& m, const LinkInfo& li) {
     if (k < 0) {
         log::write("nav", std::format("climb: on a hold that isn't this wall's ({})", cur ? engine::name(cur) : "none"));
         input::set_walk_stick(true, 0, 0);
-        stop(strings::climb_yours);
+        stop(strings::climb_yours, speech::Kind::Event);
         return;
     }
     if (k != g_r.climb_hold) {
@@ -1098,7 +1162,7 @@ void climb_walk_frame(const Me& m, const LinkInfo& li) {
         // the ways on said (climb_guide_frame says them once autowalk stops).
         log::write("nav", std::format("climb: stalled on hold {} of {}", k + 1, li.holds.size()));
         input::set_walk_stick(true, 0, 0);
-        stop(strings::climb_yours);
+        stop(strings::climb_yours, speech::Kind::Event);
         return;
     }
     if (k + 1 == static_cast<int>(li.holds.size())) {
@@ -1133,8 +1197,8 @@ void walk_frame(const Me& m) {
         if (flat(m.feet, from.pos) < 100) {
             log::write("nav", std::format("auto-walk stopped for the player's own {}", core::move_id(to.move)));
             const std::string words = move_words(g_r.next);
-            stop({});
-            speech::speak(strings::now(words));
+            stop();
+            speech::speak(strings::now(words), speech::Kind::Event);
             return;
         }
         stick_towards(bearing_to(m, from.pos));
@@ -1324,12 +1388,12 @@ void guide_frame(const Me& m, const Vec3& target) {
         auto same = [&](const P3& at) { return flat(at, takeoff) < 150 && std::fabs(at.z - takeoff.z) < 100; };
         if (d <= 600 && d > 150 && !same(g_r.ahead_at)) {
             g_r.ahead_at = takeoff;
-            speech::speak(strings::ahead_in(std::max(1, static_cast<int>(std::lround(d / 100))), move_words(k)));
+            speech::speak(strings::ahead_in(std::max(1, static_cast<int>(std::lround(d / 100))), move_words(k)), speech::Kind::Event);
             cue(cue_for(g_r.wps[k].move), pan_for(b));
         }
         if (d <= 120 && !same(g_r.now_at)) {
             g_r.now_at = g_r.ahead_at = takeoff;
-            speech::speak(strings::now(move_words(k)));
+            speech::speak(strings::now(move_words(k)), speech::Kind::Event);
             cue(cue_for(g_r.wps[k].move), pan_for(b));
         }
         break;
@@ -1372,9 +1436,9 @@ void guide_frame(const Me& m, const Vec3& target) {
         g_r.said_distance = true;
         log::write("nav", std::format("direction {}{}: bearing {:.0f}, movement yaw {:.0f}, north {:.0f}, aim {:.0f} {:.0f} {:.0f} ({:.1f} m)", sector, compass() ? " (compass)" : "", word, m.yaw, north_yaw(),
                                       aim.x, aim.y, aim.z, flat(m.feet, aim) / 100));
-        speech::speak(mb.build());
+        speech::speak(mb.build(), speech::Kind::Event);
     }
-    if (count > 0 && g_r.said_distance) speech::speak(strings::metres(count));
+    if (count > 0 && g_r.said_distance) speech::speak(strings::metres(count), speech::Kind::Event);
 }
 
 // Auto-walk's last step: turn the camera to the target, so pushing forward goes to it (a route that
@@ -1388,7 +1452,7 @@ void face(const Me& m, const P3& target) {
 void route_frame(const Me& m) {
     const auto target = target_pos(m);
     if (!target) {
-        stop(strings::target_gone);
+        stop(strings::target_gone, speech::Kind::Event);
         return;
     }
     const uint64_t now = now_ms();
@@ -1414,7 +1478,7 @@ void route_frame(const Me& m) {
         } else if (g_r.walking) {
             face(m, p3(*target));
         }
-        stop(strings::arrived(name));
+        stop(strings::arrived(name), speech::Kind::Event);
         cue(audio::Cue::Arrived);
         return;
     }
@@ -1427,7 +1491,7 @@ void route_frame(const Me& m) {
     }
     if (g_r.walking && input::take_stick_override()) {
         log::write("nav", "auto-walk cancelled: the player moved the stick");
-        stop(strings::stopped);
+        stop(strings::stopped, speech::Kind::Answer);
         return;
     }
     advance(m);
@@ -1470,7 +1534,7 @@ void route_frame(const Me& m) {
             g_r.stuck_at = p3(m.feet);
             log::write("nav", std::format("auto-walk made no progress; {:.0f} cm left (stuck {})", remaining, g_r.stuck + 1));
             if (++g_r.stuck >= 3) {
-                stop(strings::walk_stuck);
+                stop(strings::walk_stuck, speech::Kind::Event);
                 return;
             }
             // Look again around here, and keep away from where it stuck: 1.5 m round the point 75 cm
@@ -1780,7 +1844,7 @@ void climb_guide_frame(const Me& m) {
     const std::string said = strings::climb_ways(words, top, bottom);
     log::write("nav", std::format("climbing: on {}{}{}, ways on: {}", engine::name(cur), top ? " (top)" : "", bottom ? " (bottom)" : "", said));
     const auto mode = g_cfg.nav.climb_guide;
-    if (mode == core::ClimbGuide::Both || mode == core::ClimbGuide::Speech) speech::speak(said);
+    if (mode == core::ClimbGuide::Both || mode == core::ClimbGuide::Speech) speech::speak(said, speech::Kind::Event);
     if (mode == core::ClimbGuide::Both || mode == core::ClimbGuide::Sounds) {
         uint64_t t = now;
         for (const auto& [pan, pitch] : tones) {
@@ -1846,7 +1910,7 @@ void camera_watch_frame(const Me& m) {
     if (g_cam_watch.update(now_ms(), *yaw, input::look_input_age_ms())) {
         const int k = core::compass_sector(*yaw - north_yaw());
         log::write("nav", std::format("camera turned by the game: yaw {:.0f}, {}", *yaw, strings::compass_points[static_cast<size_t>(k)]));
-        speech::speak(strings::facing(strings::compass_points[static_cast<size_t>(k)]));
+        speech::speak(strings::facing(strings::compass_points[static_cast<size_t>(k)]), speech::Kind::Event);  // the game turned it
     }
 }
 
@@ -1903,7 +1967,7 @@ namespace {
 void start_route(engine::Ref target, std::optional<Vec3> point, std::optional<double> face, std::string name, bool walk) {
     const auto m = me();
     if (!m) {
-        speech::speak(strings::not_in_world);
+        speech::speak(strings::not_in_world, speech::Kind::Answer);
         return;
     }
     if (g_r.active) release_controls();
@@ -1917,7 +1981,7 @@ void start_route(engine::Ref target, std::optional<Vec3> point, std::optional<do
     g_r.name = std::move(name);
     g_r.last_progress = now_ms();
     log::write("nav", std::format("{} to {}", walk ? "auto-walk" : "guide", g_r.name));
-    speech::speak(walk ? strings::walking_to(g_r.name) : strings::guiding_to(g_r.name));
+    speech::speak(walk ? strings::walking_to(g_r.name) : strings::guiding_to(g_r.name), speech::Kind::Answer);
     if (auto t = target_pos(*m)) start_plan(*m, *t);
 }
 }  // namespace
@@ -1928,11 +1992,15 @@ void start_point(engine::Vec3 at, std::string name, bool walk, std::optional<dou
     start_route({}, at, face_yaw, std::move(name), walk);
 }
 
-void stop(std::string_view say) {
+void stop() {
     if (g_r.active) release_controls();
     g_r = Route{};
     g_planning = false;
-    if (!say.empty()) speech::speak(say);
+}
+
+void stop(std::string_view say, speech::Kind kind) {
+    stop();
+    speech::speak(say, kind);
 }
 
 void frame() {
@@ -1944,7 +2012,7 @@ void frame() {
     if (slow_tick) last = now;
     const auto m = me();
     if (!m) {
-        if (g_r.active) stop({});
+        if (g_r.active) stop();
         unblock();
         return;
     }
@@ -1971,7 +2039,7 @@ void camera_turned_by_mod() { g_cam_watch.reset(); }
 void on_screen_activated(Obj screen, bool stops_walking) {
     if (stops_walking && g_r.walking) {
         log::write("nav", std::format("auto-walk stopped: {} opened", engine::class_name(screen)));
-        stop({});
+        stop();
     }
     // A menu or dialogue: the stick is the menu's now.
     g_guard.reset();
@@ -1992,7 +2060,7 @@ void toggle_ledge_guard() {
         unblock();
     }
     log::write("nav", std::format("ledge guard {}", g_guard_on ? "on" : "off"));
-    speech::speak(g_guard_on ? strings::ledge_guard_on : strings::ledge_guard_off);
+    speech::speak(g_guard_on ? strings::ledge_guard_on : strings::ledge_guard_off, speech::Kind::Answer);
 }
 
 // ---- For explore mode ----
@@ -2034,13 +2102,16 @@ std::optional<double> wall_distance(const Body& b, double world_yaw, double rang
         const auto hit = t.line(from, to);
         if (!hit || !hit->blocking || is_pawn(hit->actor) || hit->start_penetrating) continue;
         if (hit->normal.z >= l.walkable_floor_z) continue;  // stairs or a ramp: walked up, not a wall
+        // A low ceiling's edge in a crouch box is a way in, crouched: the game crouches the player
+        // there. Only the chest line: the knee line still finds the passage's real walls.
+        if (h > l.step_height + 10 && crouch_half_at(p3(hit->impact)) > 0) continue;
         const double d = std::max(0.0, std::hypot(hit->impact.x - from.x, hit->impact.y - from.y) - b.radius);
         if (!nearest || d < *nearest) nearest = d;
     }
     return nearest;
 }
 
-bool in_sight(const Body& b, const engine::Vec3& to, Obj target, std::string* blocker) {
+bool in_sight(const Body& b, const engine::Vec3& to, Obj target, std::string* blocker, double near) {
     Me m;
     m.pawn = b.pawn;
     engine::Tracer t(b.pawn);
@@ -2048,19 +2119,24 @@ bool in_sight(const Body& b, const engine::Vec3& to, Obj target, std::string* bl
     const Vec3 eye{b.feet.x, b.feet.y, b.feet.z + b.half_height * 1.8};
     const Vec3 aim{to.x, to.y, to.z + 30};  // a little above an object's base, which sits in the floor
     // Invisible walls block the Visibility channel (a grapple 21 m off was hidden by one 4 m away,
-    // Spring Meadows 2026-12-16) but not the eye: traced again past each, a few at most.
+    // Spring Meadows 2026-12-16) but not the eye: traced again past each. A line along a cliff edge
+    // crosses many: the generated wall pieces and the corner posts they're strung between
+    // (BP_WallCorner, LevelTools/InvisibleWalls; 425 in Lumiere), so up to 16.
     std::vector<Obj> ignored = people(m);
     std::optional<engine::Hit> hit;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 16; ++i) {
         t.ignore(ignored);
         hit = t.visible(eye, aim);
         if (!hit || !hit->blocking || !hit->actor) break;
-        if (!engine::is_a(hit->actor, "SF_GeneratedInvisibleWallBase") && !engine::is_a(hit->actor, "SF_InvisibleWall")) break;
+        if (!engine::is_a(hit->actor, "SF_GeneratedInvisibleWallBase") && !engine::is_a(hit->actor, "SF_InvisibleWall") &&
+            !engine::is_a(hit->actor, "BP_WallCorner_C")) {
+            break;
+        }
         ignored.push_back(hit->actor);
     }
     if (!hit || !hit->blocking) return true;
     if (target && hit->actor == target) return true;
-    if (std::hypot(hit->impact.x - aim.x, hit->impact.y - aim.y) < 75 && std::fabs(hit->impact.z - aim.z) < 150) return true;
+    if (std::hypot(hit->impact.x - aim.x, hit->impact.y - aim.y) < near && std::fabs(hit->impact.z - aim.z) < std::max(150.0, near)) return true;
     if (blocker) {
         const double along = std::hypot(hit->impact.x - eye.x, hit->impact.y - eye.y, hit->impact.z - eye.z);
         const double total = std::hypot(aim.x - eye.x, aim.y - eye.y, aim.z - eye.z);
@@ -2080,11 +2156,11 @@ std::vector<TraversalPoint> traversal_points(const Body& b) {
         keep_map(m);
     }
     std::vector<TraversalPoint> out;
-    auto add = [&](engine::Ref actor, const Vec3& at, bool jump, bool grapple = false) {
+    auto add = [&](engine::Ref actor, const Vec3& at, bool jump, bool grapple = false, double reach = 0, double reach_height = 0) {
         for (const auto& p : out) {
             if (std::hypot(p.at.x - at.x, p.at.y - at.y) < 100 && std::fabs(p.at.z - at.z) < 100) return;
         }
-        out.push_back({actor, at, jump, grapple});
+        out.push_back({actor, at, jump, grapple, reach, reach_height});
     };
     for (const auto& l : g_links) {
         Vec3 at{l.link.from.x, l.link.from.y, l.link.from.z};
@@ -2102,10 +2178,18 @@ std::vector<TraversalPoint> traversal_points(const Body& b) {
             const auto hook = component_location(engine::obj_prop(a, "Grapple"));
             if (!hook) continue;
             at = *hook;
+            // From the throw area's far edge (the link uses 0.8 of its radius): one in Spring
+            // Meadows is 30 m from its throw area's centre, past a fixed 30 m range (2026-12-16).
+            const double area = l.link.radius / 0.8;
+            const double reach = std::hypot(at.x - l.link.from.x, at.y - l.link.from.y) + area;
+            const double reach_height = std::fabs(at.z - l.link.from.z) + area;
+            add(l.actor, at, false, true, reach, reach_height);
+            continue;
         }
-        add(l.actor, at, l.link.move == Move::ShortJump, l.link.move == Move::Grapple);
+        add(l.actor, at, l.link.move == Move::ShortJump);
     }
     // Walls that fork aren't links: their entry holds, where the climber stands to get on.
+    engine::set_stage("traversal points: wall entry holds");
     Me m;
     m.pawn = b.pawn;
     for (const auto& h : read_holds(m)) {
@@ -2115,7 +2199,7 @@ std::vector<TraversalPoint> traversal_points(const Body& b) {
 }
 
 void play_glossary_cue(size_t index) {
-    if (g_cfg.nav.cue_volume == 0) speech::speak(strings::cues_off);
+    if (g_cfg.nav.cue_volume == 0) speech::speak(strings::cues_off, speech::Kind::Answer);
     play_glossary_cue_inner(index);
 }
 

@@ -102,6 +102,31 @@ std::string read_loot_item(Obj w) {
     return core::MessageBuilder().add(strings::obtained(what)).add(text_of_prop(w, "ItemDescription")).build();
 }
 
+// An outfit or haircut found while exploring (WBP_Loot_Customization): a fixed heading ("New Outfit
+// Unlocked", for haircuts too), the portrait of whose it is (CharacterIcon, loaded in SetItemData)
+// and the item's icon. No item name is shown.
+std::string read_loot_customization(Obj w) {
+    Obj icon = engine::obj_prop(w, "WBP_CustomizationIcon");
+    if (!icon) return {};
+    const std::string who = character_name(engine::obj_prop(engine::obj_prop(w, "CharacterIcon"), "CharacterData"));
+    if (who.empty()) return {};  // not loaded yet
+    return core::MessageBuilder().add(text_of_prop(w, "LootHeading")).add(who).add(customization_kind(icon)).build();
+}
+
+// The Lumina page: the focused Lumina's description (its name was just said), and the points
+// left, said again whenever toggling a Lumina changes them.
+std::string read_lumina_tooltip(Obj t) {
+    core::MessageBuilder mb;
+    for (const auto& l : lumina::description(t)) mb.add(l);
+    return mb.build();
+}
+
+std::string read_lumina_points(Obj h) {
+    const std::string n = text_of_prop(h, "TextBlock_AvailablePoint");
+    if (n.empty() || hidden(h)) return {};
+    return std::format("{} {}", text_of_prop(h, "CommonTextBlock_34"), n);
+}
+
 std::string read_loot_currency(Obj w) {
     std::string what = text_of_prop(w, "CurrencyName");
     if (what.empty() || what == "Currency Name") return {};  // the designer's placeholder, for a frame
@@ -206,18 +231,7 @@ std::string read_attribute_points(Obj panel) {
 // the menu opens and on each switch. The portraits are pictures only; the name stands in for them.
 // The game's own name (GetCharacterDisplayName), cached per character: polled every tick.
 std::string read_selected_character(Obj selector) {
-    static std::vector<std::pair<engine::Ref, std::string>> cache;
-    Obj c = engine::obj_prop(selector, "SelectedCharacter");
-    if (!c) return {};
-    const engine::Ref r = engine::ref(c);
-    for (const auto& [ref, name] : cache)
-        if (ref == r) return name;
-    engine::Call call(c, "GetCharacterDisplayName");
-    if (!call || !call.invoke()) return {};
-    std::string name = call.text("CharacterDisplayName").value_or("");
-    if (!name.empty()) cache.emplace_back(r, name);
-    if (cache.size() > 16) cache.erase(cache.begin());
-    return name;
+    return character_name(engine::obj_prop(selector, "SelectedCharacter"));
 }
 
 // The pictos list's card for the focused picto (WBP_PictoTooltip): name and level were said by
@@ -253,6 +267,7 @@ const std::vector<Spec>& specs() {
         {"WBP_ExplorationPrompt_C", {}, Mode::Queue, read_exploration_prompt},
         {"WBP_Loot_Generic_C", {}, Mode::Queue, read_loot_item},
         {"WBP_Loot_Currency_C", {}, Mode::Queue, read_loot_currency, 400},
+        {"WBP_Loot_Customization_C", {}, Mode::Queue, read_loot_customization, 400},
         // Every other loot pop-up (currency, weapons, pictos, upgrades, ...): all its text, once it
         // stops changing; the currency one shows "Currency Name" as it activates.
         {"WBP_Loot_Base_C", {}, Mode::Queue, nullptr, 400},
@@ -264,12 +279,16 @@ const std::vector<Spec>& specs() {
         {"WBP_SequencerTitleWidget_C", {}, Mode::Context, read_title_card, 300},
         {"WBP_Tooltip_BattleScreen_C", {"TooltipName", "TooltipDescription"}, Mode::Queue},
         {"WBP_DialogNotifLine_C", {}, Mode::Queue, read_notif_line, 150},
-        // The game menu's character page; again when the character is switched.
-        {"WBP_GM_CharacterOverview_C", {}, Mode::Context, sheet::summary, 300},
+        // The game menu's character page; again when the character is switched. Its numbers count
+        // up, so it's read after the focused item: it queues behind it rather than cutting it off
+        // (switching character, the name before it resets the focus gate).
+        {"WBP_GM_CharacterOverview_C", {}, Mode::Queue, sheet::summary, 300},
         // Started by focus on a skill tree node; queued after the node's own line.
         {"WBP_SkillTooltip_C", {}, Mode::Queue, read_skill_tooltip, 200},
         {"WBP_PictoTooltip_C", {}, Mode::Queue, read_picto_tooltip, 200},
         {"WBP_WeaponTooltip_C", {}, Mode::Queue, read_weapon_tooltip, 200},
+        {"WBP_LuminaTooltip_C", {}, Mode::Queue, read_lumina_tooltip, 200},
+        {"WBP_GM_LuminaHeader_C", {}, Mode::Queue, read_lumina_points, 300},
         {"WBP_AttributesStatsPanel_C", {}, Mode::Context, read_attribute_points, 300},
         {"WBP_CharacterSelector_C", {}, Mode::Context, read_selected_character},
         {"WBP_Panel_SkillTree_C", {}, Mode::Context, read_skill_tree, 300},
@@ -292,6 +311,10 @@ struct Watch {
 };
 
 std::vector<Watch> g_watches;
+// The character overview's summary as last said. The game activates the overview again each time a
+// page under it is closed (log, 2026-12-16), and the summary is the same: it's said again only when
+// it changes (another character, a level gained). Forgotten when the game menu opens.
+std::string g_sheet_said;
 bool g_read_dialogue = true;
 bool g_read_subtitles = true;
 
@@ -320,7 +343,7 @@ void subtitle_frame() {
         const bool said = std::any_of(g_sub_said.begin(), g_sub_said.end(), [&](const auto& p) { return p.first == r && p.second == text; });
         if (said || !g_read_subtitles) continue;
         log::write("screen", std::format("subtitle -> \"{}\"", text));
-        if (!speech::said_recently(text, 8000)) speech::speak(text);
+        if (!speech::said_recently(text, 8000)) speech::speak(text, speech::Kind::Event);
     }
     g_sub_said = std::move(now);
     if (g_sub_said.empty()) g_subtitles = {};  // nothing showing: wait for the next line's event
@@ -361,13 +384,19 @@ void check(Watch& w, Obj obj) {
     if (text == w.last) return;
     w.last = text;
     if (text.empty()) return;  // hidden or cleared: speak again when it comes back
+    if (engine::is_a(obj, "WBP_GM_CharacterOverview_C")) {
+        if (text == g_sheet_said) return;
+        g_sheet_said = text;
+    }
     const bool conversation = engine::is_a(obj, "WBP_DialogueContainer_C");
     if (!g_read_dialogue && conversation) return;  // the player turned it off
     if (!g_read_subtitles && engine::is_a(obj, "WBP_DialogNotifLine_C")) return;
     log::write("screen", std::format("{} -> \"{}\"", w.spec->cls, text));
     // A new conversation line cuts off the last one, so skipping through (on a replay) keeps up.
-    if (w.spec->mode == Mode::Context) speak_context(text, conversation);
-    else speech::speak(text);
+    // Other screens' titles answer the press that opened them (or queue if the game opened them);
+    // text that appears on a screen follows its title or the focus line.
+    if (w.spec->mode == Mode::Context) speak_context(text, conversation ? speech::Kind::Urgent : speech::Kind::Answer);
+    else speech::speak(text, speech::Kind::Event);
 }
 
 }  // namespace
@@ -376,6 +405,7 @@ namespace screens {
 
 void on_activated(Obj screen) {
     review::on_activated(screen);
+    if (engine::is_a(screen, "WBP_GameMenu_v3_C")) g_sheet_said.clear();
     const Spec* spec = spec_for(screen);
     if (!spec) {
         // Unknown screen: log a sample of its text so the next version can read it properly.
@@ -390,7 +420,7 @@ void on_activated(Obj screen) {
     if (spec->immediate) {
         first = read(screen, *spec);
         log::write("screen", std::format("{} at once -> \"{}\"", spec->cls, first));
-        if (!first.empty()) speak_context(first);
+        if (!first.empty()) speak_context(first, speech::Kind::Answer);
     }
     const auto not_before = Clock::now() + std::chrono::milliseconds(200);
     for (auto& w : g_watches) {

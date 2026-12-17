@@ -1,11 +1,15 @@
 #include "engine/engine.h"
 
 #include <windows.h>
+// Types and constants only: dbghelp.dll is loaded at run time, and only to name a fault's code.
+#include <dbghelp.h>
 
 #include <MinHook.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 #include <unordered_map>
 
@@ -250,24 +254,173 @@ std::string text_to_string(const void* ftext) {
 }
 
 // ---- SEH guard: a fault in our code must never take the game down ----
+// What a fault leaves for the log: the code, the faulting instruction, for an access violation the
+// address it touched, and the call stack, walked in the exception filter while it's still intact.
+// The fault line alone ("fault 0xC0000005 in ProcessEvent handler") couldn't say which pointer was
+// bad (2026-12-16).
+struct FaultInfo {
+    DWORD code = 0;
+    uintptr_t address = 0;
+    bool access_violation = false;
+    ULONG_PTR access = 0;  // 0 read, 1 write, 8 execute
+    ULONG_PTR target = 0;  // the address it touched
+    uintptr_t frames[24] = {};
+    int frame_count = 0;
+};
+
+// Walks the stack from the fault's context. Its own guard: a garbage stack mustn't fault here.
+void walk_stack(CONTEXT c, FaultInfo* f) {
+    __try {
+        while (f->frame_count < static_cast<int>(std::size(f->frames)) && c.Rip) {
+            f->frames[f->frame_count++] = static_cast<uintptr_t>(c.Rip);
+            DWORD64 base = 0;
+            PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Rip, &base, nullptr);
+            if (fn) {
+                PVOID handler_data = nullptr;
+                DWORD64 frame = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, fn, &c, &handler_data, &frame, nullptr);
+            } else {
+                // A leaf function, or a jump to garbage: the return address is on top of the stack.
+                c.Rip = *reinterpret_cast<DWORD64*>(c.Rsp);
+                c.Rsp += 8;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+int capture_fault(EXCEPTION_POINTERS* ep, FaultInfo* f) {
+    const EXCEPTION_RECORD* r = ep->ExceptionRecord;
+    f->code = r->ExceptionCode;
+    f->address = reinterpret_cast<uintptr_t>(r->ExceptionAddress);
+    if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2) {
+        f->access_violation = true;
+        f->access = r->ExceptionInformation[0];
+        f->target = r->ExceptionInformation[1];
+    }
+    walk_stack(*ep->ContextRecord, f);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 using GuardedBody = void (*)(void*);
-bool seh_call(GuardedBody body, void* ctx, DWORD* code) {
+bool seh_call(GuardedBody body, void* ctx, FaultInfo* f) {
     __try {
         body(ctx);
         return true;
-    } __except (*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
+    } __except (capture_fault(GetExceptionInformation(), f)) {
         return false;
     }
+}
+
+// ---- Naming code addresses: module+offset, and function and line in the mod's own DLL ----
+// DbgHelp is loaded only when a fault is logged, and given its own session handle (any unique
+// value will do when nothing is read from process memory), so it never touches the engine's.
+struct SymApi {
+    using SetOptions = DWORD(WINAPI*)(DWORD);
+    using Initialize = BOOL(WINAPI*)(HANDLE, PCWSTR, BOOL);
+    using LoadModule = DWORD64(WINAPI*)(HANDLE, HANDLE, PCWSTR, PCWSTR, DWORD64, DWORD, void*, DWORD);
+    using FromAddr = BOOL(WINAPI*)(HANDLE, DWORD64, DWORD64*, void*);
+    using LineFromAddr = BOOL(WINAPI*)(HANDLE, DWORD64, DWORD*, void*);
+    FromAddr from_addr = nullptr;
+    LineFromAddr line_from_addr = nullptr;
+    bool ready = false;
+};
+int g_sym_session_tag = 0;
+HANDLE sym_session() { return reinterpret_cast<HANDLE>(&g_sym_session_tag); }
+
+HMODULE module_of(uintptr_t addr) {
+    HMODULE m = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(addr), &m);
+    return m;
+}
+
+std::wstring module_path(HMODULE m) {
+    wchar_t buf[MAX_PATH] = {};
+    const DWORD n = GetModuleFileNameW(m, buf, MAX_PATH);
+    return std::wstring(buf, n);
+}
+
+HMODULE self_module() { return module_of(reinterpret_cast<uintptr_t>(&module_of)); }
+
+const SymApi& sym_api() {
+    static SymApi api;
+    static bool tried = false;
+    if (tried) return api;
+    tried = true;
+    HMODULE dbghelp = LoadLibraryW(L"dbghelp.dll");
+    if (!dbghelp) return api;
+    auto set_options = reinterpret_cast<SymApi::SetOptions>(GetProcAddress(dbghelp, "SymSetOptions"));
+    auto init = reinterpret_cast<SymApi::Initialize>(GetProcAddress(dbghelp, "SymInitializeW"));
+    auto load = reinterpret_cast<SymApi::LoadModule>(GetProcAddress(dbghelp, "SymLoadModuleExW"));
+    api.from_addr = reinterpret_cast<SymApi::FromAddr>(GetProcAddress(dbghelp, "SymFromAddr"));
+    api.line_from_addr = reinterpret_cast<SymApi::LineFromAddr>(GetProcAddress(dbghelp, "SymGetLineFromAddr64"));
+    if (!set_options || !init || !load || !api.from_addr || !api.line_from_addr) return api;
+    // The PDB is looked for beside the DLL (deploy copies it there), then at its build path.
+    const std::wstring dll = module_path(self_module());
+    const std::wstring dir = dll.substr(0, dll.find_last_of(L"\\/"));
+    set_options(SYMOPT_UNDNAME | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS);
+    if (!init(sym_session(), dir.c_str(), FALSE)) return api;
+    api.ready = load(sym_session(), nullptr, dll.c_str(), nullptr, reinterpret_cast<DWORD64>(self_module()), 0, nullptr, 0) != 0;
+    return api;
+}
+
+// "version.dll+0x1A2B3 collect_crouch_zones (nav_route.cpp:415)", or for another module
+// "SandFall-Win64-Shipping.exe+0x123456". `return_address`: a caller's frame, whose address is
+// the instruction after the call, so the line is looked up one byte back.
+std::string describe_address(uintptr_t addr, bool return_address) {
+    HMODULE m = module_of(addr);
+    if (!m) return std::format("0x{:X} (no module)", addr);
+    std::wstring path = module_path(m);
+    path = path.substr(path.find_last_of(L"\\/") + 1);
+    std::string out = std::format("{}+0x{:X}", narrow(path.data(), static_cast<int>(path.size())), addr - reinterpret_cast<uintptr_t>(m));
+    if (m != self_module()) return out;
+    const SymApi& api = sym_api();
+    if (!api.ready) return out;
+    const DWORD64 look = addr - (return_address ? 1 : 0);
+    alignas(SYMBOL_INFO) unsigned char sym_buf[sizeof(SYMBOL_INFO) + 256] = {};
+    auto* sym = reinterpret_cast<SYMBOL_INFO*>(sym_buf);
+    sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+    sym->MaxNameLen = 256;
+    DWORD64 displacement = 0;
+    if (api.from_addr(sym_session(), look, &displacement, sym)) out += " " + std::string(sym->Name, std::min<ULONG>(sym->NameLen, 256));
+    IMAGEHLP_LINE64 line{};
+    line.SizeOfStruct = sizeof(line);
+    DWORD line_disp = 0;
+    if (api.line_from_addr(sym_session(), look, &line_disp, &line) && line.FileName) {
+        std::string file(line.FileName);
+        file = file.substr(file.find_last_of("\\/") + 1);
+        out += std::format(" ({}:{})", file, line.LineNumber);
+    }
+    return out;
+}
+
+std::string describe_fault(const FaultInfo& f) {
+    std::string what = std::format("fault 0x{:08X}", f.code);
+    if (f.access_violation) {
+        const char* verb = f.access == 1 ? "writing" : f.access == 8 ? "executing" : "reading";
+        what = std::format("access violation {} 0x{:X}", verb, f.target);
+    }
+    return std::format("{} at {}", what, describe_address(f.address, false));
+}
+
+void log_fault_stack(const FaultInfo& f) {
+    for (int i = 1; i < f.frame_count; ++i) log::write("fault", std::format("  called from {}", describe_address(f.frames[i], true)));
 }
 
 const char* t_stage = nullptr;              // set_stage: the game thread's current work
 const std::string* t_event_fn = nullptr;    // the hooked function whose event is being handled
 
-void fault(DWORD code, const char* where) {
+std::string stage_text() {
+    if (t_stage) return t_stage;
+    if (t_event_fn) return "event for " + *t_event_fn;
+    return "no stage set";
+}
+
+void fault(const FaultInfo& f, const char* where) {
     if (g_faulted.exchange(true)) return;
-    std::string at = t_stage ? std::string(t_stage) : std::string("no stage set");
-    if (t_event_fn && !t_stage) at = "event for " + *t_event_fn;
-    log::error("engine: fault 0x{:08X} in {} ({}); menu reading is off until the game restarts", code, where, at);
+    log::error("engine: {} in {} ({}); menu reading is off until the game restarts", describe_fault(f), where, stage_text());
+    log_fault_stack(f);
     if (g_fault) g_fault();
 }
 
@@ -360,8 +513,8 @@ void detour(void* self, void* fn, void* parms) {
     if (t_busy || GetCurrentThreadId() != g_game_thread || g_faulted.load(std::memory_order_relaxed)) return;
     t_busy = true;
     PeCall c{self, fn};
-    DWORD code = 0;
-    if (!seh_call(on_process_event, &c, &code)) fault(code, "ProcessEvent handler");
+    FaultInfo f;
+    if (!seh_call(on_process_event, &c, &f)) fault(f, "ProcessEvent handler");
     t_stage = nullptr;
     t_event_fn = nullptr;
     t_busy = false;
@@ -757,7 +910,9 @@ void for_each_object(bool (*fn)(Obj o, void* ctx), void* ctx) {
 }
 
 namespace {
-std::unordered_map<std::string, void*> g_classes;
+// Kept by index and address, and resolved on each use: a level's Blueprint classes can unload
+// with it and be freed, and a raw pointer kept forever would then point at freed memory.
+std::unordered_map<std::string, Ref> g_classes;
 
 bool is_class_object(void* o) {
     const std::string& cn = obj_name(class_of_raw(o));
@@ -771,7 +926,13 @@ std::unordered_map<std::string, ULONGLONG> g_class_misses;
 
 Obj find_class(std::string_view name) {
     std::string key(name);
-    if (auto it = g_classes.find(key); it != g_classes.end()) return Obj{it->second};
+    if (auto it = g_classes.find(key); it != g_classes.end()) {
+        // Still the same object in the same slot, and still that class (a new object can be made
+        // at a freed one's address).
+        if (Obj c = resolve(it->second); c && obj_name(c.p) == key && is_class_object(c.p)) return c;
+        log::write("engine", std::format("class {} was unloaded; looking for it again", key));
+        g_classes.erase(it);
+    }
     const ULONGLONG now = GetTickCount64();
     if (auto it = g_class_misses.find(key); it != g_class_misses.end() && now - it->second < 60000) return {};
     void* found = nullptr;
@@ -782,7 +943,7 @@ Obj find_class(std::string_view name) {
         if (o && obj_name(o) == name && is_class_object(o)) found = o;
     }
     if (found) {
-        g_classes.emplace(std::move(key), found);
+        g_classes.emplace(std::move(key), ref(Obj{found}));
         g_class_misses.erase(std::string(name));
     } else {
         g_class_misses[std::move(key)] = now;
@@ -1182,6 +1343,14 @@ void set_tick_handler(TickHandler h, unsigned interval_ms) {
 void set_fault_handler(void (*h)()) { g_fault = h; }
 void set_stage(const char* what) { t_stage = what; }
 
+bool guarded(const char* feature, void (*body)(void*), void* ctx) {
+    FaultInfo f;
+    if (seh_call(body, ctx, &f)) return true;
+    log::error("engine: {} in {} ({})", describe_fault(f), feature, stage_text());
+    log_fault_stack(f);
+    return false;
+}
+
 InstallResult install(const Addresses& a, uint32_t game_thread) {
     const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     g_base = base;
@@ -1201,9 +1370,9 @@ InstallResult install(const Addresses& a, uint32_t game_thread) {
     // module, which owns KismetTextLibrary, loads later.
     const ULONGLONG t0 = GetTickCount64();
     ScanResult scan;
-    DWORD code = 0;
-    if (!seh_call(scan_objects, &scan, &code)) {
-        log::warn("engine: fault 0x{:08X} while scanning objects; will retry", code);
+    FaultInfo f;
+    if (!seh_call(scan_objects, &scan, &f)) {
+        log::warn("engine: {} while scanning objects; will retry", describe_fault(f));
         return InstallResult::NotReady;
     }
     if (!scan.conv_fn) return InstallResult::NotReady;

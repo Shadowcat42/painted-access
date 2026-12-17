@@ -4,12 +4,31 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
-- Explore mode: grapples ping from the grapple itself, from up to 30 m away, and only from the side
+- Skill descriptions (the wheel's cards and the tooltip while targeting) keep the game's line
+  breaks, so each condition is its own line instead of running into the next. Condition icons are
+  named: "Marked: Applies 2 more Burns", "Rank B: Increased damage", "Offensive Stance: ...".
+- Statuses with a number on their icon (Burn, Blight, Barbapapa) say it: "Burn 3", and a change
+  in it is announced. Turns left aren't read, since the game doesn't show them.
+- An error in one part of the mod now turns off only that part (for example explore sounds), and
+  says which. Before, any error stopped menu reading and everything else until the game restarted.
+  The log now records exactly where an error happened, so it can be fixed.
+- Speech interrupts consistently. Anything that answers what you pressed (menus, sliders,
+  attribute points, battle wheels, skills and targets, mod commands) cuts off what was being said,
+  even when the game shows it a moment late, and holding a direction keeps cutting off. Things that
+  happen by themselves (turns, hits, dialogue, route directions) always wait their turn. Before,
+  it depended on how quickly the game reacted.
+- Character page: the level, experience and health line is read once when you open the menu and
+  again only when it changes (another character, a level gained), not every time you back out of
+  Weapon, Pictos or another page. It also no longer cuts off the item you just moved to.
+- Guide and autowalk go through low passages where the game crouches you automatically, instead of
+  stopping at the entrance. Explore's wall hum no longer hums at those openings.
+- Explore mode: grapples ping from the grapple itself, from anywhere you can throw from, and only from the side
   you take off from. Invisible walls no longer hide things from the pings.
 - Guide, the ledge guard and explore sounds all go quiet in conversations, cutscenes and battle,
   including the moment a battle starts.
 
-- Moving a slider always cuts off the previous value, instead of sometimes queueing behind it.
+- Attributes: the first point added or removed after moving to an attribute is read out. It was
+  silent, and the next press read both.
 - In-world dialogue (party lines while exploring) no longer re-reads the earlier lines, under the
   wrong name, when the other character answers.
 - In-world dialogue no longer starts with "An advantage.", a sample line the game never shows.
@@ -101,6 +120,21 @@ Player-facing changes, newest first.
 - Review buffers on the menu pages follow focus, as in battle: the focused skill or picto first
   (name, AP or level, stats, Lumina cost, its description a sentence per line), then the page's
   own (the skill tree's points), then the character sheet. Moving focus starts them over.
+- Wardrobe: the list name (Outfit, Haircut) is no longer cut off by the game focusing the same
+  item twice.
+- The victory screen's opening line includes outfits and haircuts dropped, by name ("Messy Bun,
+  Haircut"): the unlock notice shown with it has no name.
+- Picto mastery: pictos say "2 of 4 wins" or "mastered", read from the four pips on their
+  icon, in the Pictos list, equipped slots, the character page, the review buffers and the
+  victory screen's party lines (there, as the pips fill).
+- Lumina page: each Lumina says its name, "Lumina cost 5", and its state as drawn: active,
+  from equipped Pictos (can't be turned off), unavailable (can't be afforded), favourite; then
+  its description. Toggling says active or inactive and the points left. The review buffers
+  cover the page: the focused Lumina, the points, then the character sheet. The character
+  page's Lumina list also says "Lumina cost".
+- Outfits and haircuts: an unlock found while exploring says whose it is and which kind ("New
+  Outfit Unlocked, Maelle, Haircut"); battle loot says the kind after the name. The wardrobe
+  says the list's name (Outfit or Haircut) on entering it, and "equipped" on the one worn.
 - Positions count every item in a list, including buttons the game wraps in a widget of their
   own: the Expedition Flag menu says "Rest, 1 of 4" and "Learn Skills, 4 of 4" (it said "1 of 2"
   for Rest and nothing for Upgrade Attributes and Learn Skills).

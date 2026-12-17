@@ -44,6 +44,12 @@ struct TestWorld : WorldOracle {
     int used = 0;
     int total = 0;
     int narrow = 0;
+    std::vector<CrouchZone> crouch;
+    double crouched_half = 60;
+
+    double crouch_half_height(const P3& feet) override {
+        return std::any_of(crouch.begin(), crouch.end(), [&](const CrouchZone& z) { return inside(z, feet); }) ? crouched_half : 0;
+    }
 
     std::vector<Floor> floors(double x, double y, double top, double bottom) override {
         ++used;
@@ -52,9 +58,11 @@ struct TestWorld : WorldOracle {
         // As the game's floor check does: the standing capsule (from a step up to head height, 0.9 x
         // the radius) at the column's centre, or moved 20 cm along an axis; no room anywhere, no floor.
         const MoveLimits L;
-        const double r = L.capsule_radius * 0.9, half = L.capsule_half_height - L.step_height / 2;
+        const double r = L.capsule_radius * 0.9;
         for (double f : floors_at(x, y)) {
             if (f > top || f < bottom) continue;
+            const double ch = crouch_half_height({x, y, f});
+            const double half = (ch > 0 ? ch : L.capsule_half_height) - L.step_height / 2;
             const double cz = f + L.step_height + half + 5;
             for (const auto& [dx, dy] : {std::pair{0.0, 0.0}, {20.0, 0.0}, {-20.0, 0.0}, {0.0, 20.0}, {0.0, -20.0}}) {
                 const P3 c{x + dx, y + dy, cz};
@@ -757,4 +765,25 @@ TEST_CASE("a waypoint counts as passed only from the leg after it") {
     CHECK_FALSE(on_next_leg({40, 0, 0}, {100, 0, 0}, {600, 0, 0}));
     // Too far from it.
     CHECK_FALSE(on_next_leg({400, 0, 0}, {100, 0, 0}, {600, 0, 0}));
+}
+
+TEST_CASE("crouch zones: inside a turned box") {
+    const CrouchZone z{{100, 100, 50}, 90, {200, 50, 100}};  // turned 90: long along y
+    CHECK(inside(z, {100, 280, 0}));
+    CHECK_FALSE(inside(z, {280, 100, 0}));
+    CHECK_FALSE(inside(z, {100, 100, 200}));
+}
+
+TEST_CASE("walks under a low ceiling only where the game crouches the player") {
+    TestWorld w;
+    w.solids.push_back({400, -10000, 140, 600, 10000, 1000});  // a ceiling 1.4 m up, endless across
+    NavGrid g;
+    Planner p;
+    CHECK(plan(w, g, p, {10, 10, 0}, {1000, 10, 0}) != PlanStatus::Found);
+    TestWorld crouched;
+    crouched.solids = w.solids;
+    crouched.crouch.push_back({{500, 0, 100}, 0, {150, 11000, 150}});
+    NavGrid g2;
+    Planner p2;
+    CHECK(plan(crouched, g2, p2, {10, 10, 0}, {1000, 10, 0}) == PlanStatus::Found);
 }

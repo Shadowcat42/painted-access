@@ -175,11 +175,19 @@ bool init(const std::filesystem::path& dll_dir) {
     return open_backend();
 }
 
-// The answer to a press is spoken within this long of it; later lines are the game's own events.
-constexpr uint64_t kPressWindowMs = 50;
-std::atomic<uint64_t> g_press_at{0};
+// An Answer interrupts only this long after the player's last input. Battle menus show a selection
+// up to 280 ms after the press (log, 2026-12-16); a second leaves room while still letting a focus
+// move the game makes by itself, with nothing pressed, queue.
+constexpr uint64_t kAnswerWindowMs = 1000;
+std::atomic<uint64_t> g_input_at{0};
+std::atomic<uint64_t> g_presses{0};
 
-void note_press() { g_press_at.store(GetTickCount64()); }
+void note_input(bool new_press) {
+    g_input_at.store(GetTickCount64());
+    if (new_press) ++g_presses;
+}
+
+uint64_t press_count() { return g_presses.load(); }
 
 namespace {
 std::mutex g_history_mutex;
@@ -200,7 +208,7 @@ bool said_recently(std::string_view utf8, uint64_t ms) {
     return false;
 }
 
-void speak(std::string_view utf8, Mode mode) {
+void speak(std::string_view utf8, Kind kind) {
     if (utf8.empty()) return;
     std::string text(utf8);
     {
@@ -208,13 +216,10 @@ void speak(std::string_view utf8, Mode mode) {
         g_history.emplace_back(GetTickCount64(), text);
         if (g_history.size() > 16) g_history.pop_front();
     }
-    // The first line after a press takes the press; lines after it queue behind it.
-    bool interrupt = mode == Mode::Interrupt;
-    if (mode != Mode::Queue) {
-        uint64_t pressed = g_press_at.load();
-        if (pressed && GetTickCount64() - pressed <= kPressWindowMs) {
-            if (g_press_at.compare_exchange_strong(pressed, 0)) interrupt = true;
-        }
+    bool interrupt = kind == Kind::Urgent;
+    if (kind == Kind::Answer) {
+        const uint64_t input = g_input_at.load();
+        interrupt = input && GetTickCount64() - input <= kAnswerWindowMs;
     }
     log::write(interrupt ? "speak!" : "speak", text);
     std::lock_guard lock(g_queue_mutex);

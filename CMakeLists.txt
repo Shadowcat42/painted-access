@@ -15,6 +15,10 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/W4;/permissive-;/utf-8;/EHa>")
 add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+# Debug information in release builds too, so a fault's log names the function and line (the
+# engine layer reads version.pdb beside the DLL). /Z7 keeps it in each object file, which suits
+# Ninja's parallel compiles; the linker gathers it into the PDB.
+add_compile_options("$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Z7>")
 
 # ---- Pure core: no Windows, no engine. Unit-tested. ----
 add_library(e33core STATIC
@@ -80,6 +84,7 @@ add_library(paintedaccess SHARED
     src/ui/results.cpp
     src/ui/sheet.cpp
     src/ui/review.cpp
+    src/ui/lumina.cpp
     src/ui/combat_cues.cpp
     src/ui/nav.cpp
     src/ui/nav_route.cpp
@@ -90,6 +95,8 @@ add_library(paintedaccess SHARED
 )
 set_target_properties(paintedaccess PROPERTIES OUTPUT_NAME version)
 target_link_libraries(paintedaccess PRIVATE e33core minhook)
+# /DEBUG writes version.pdb; it would also turn off these two optimizations, so they're named again.
+target_link_options(paintedaccess PRIVATE "$<$<CONFIG:Release>:/DEBUG;/OPT:REF;/OPT:ICF>")
 
 # ---- Dev tool: speech without the game ----
 add_executable(speech_test tools/speech_test.cpp src/log.cpp src/speech/speech.cpp)

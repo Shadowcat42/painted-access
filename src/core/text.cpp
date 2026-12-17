@@ -38,6 +38,11 @@ std::string game_icon(std::string_view tag) {
     const std::string_view v = tag.substr(start, end - start);
     if (v == "Stain_Generic") return "Stain";
     if (v.starts_with("Stain_")) return std::string(v.substr(6)) + " Stain";
+    // Skill cards put a condition's icon before its effect: "<Mark>: Applies 2 more Burns",
+    // "<Rank B>: Increased damage", "<Offensive stance>: Applies 2 more Burn" (ST_MainCharacters_Skills).
+    if (v == "StatusEffect_Mark") return "Marked";
+    if (v.starts_with("Rank_")) return "Rank " + std::string(v.substr(5));
+    if (v.starts_with("Stance_")) return std::string(v.substr(7)) + " Stance";
     return {};
 }
 }  // namespace
@@ -67,6 +72,15 @@ std::string strip_rich_text(std::string_view in) {
                         const std::string_view body = tag.ends_with('/') ? tag.substr(0, tag.size() - 1) : tag;
                         std::string words = game_icon(body);
                         if (words.empty() && g_icons) words = g_icons(body);
+                        // "Rank <img Rank_S>" (the text says Rank itself): "Rank S", not "Rank Rank S".
+                        if (const size_t sp = words.find(' '); sp != std::string::npos) {
+                            const std::string_view first = std::string_view(words).substr(0, sp);
+                            const size_t e = out.find_last_not_of(' ');
+                            if (e != std::string::npos && e + 1 >= first.size() &&
+                                std::string_view(out).substr(e + 1 - first.size(), first.size()) == first) {
+                                words.erase(0, sp + 1);
+                            }
+                        }
                         if (!words.empty()) {
                             // The same icon twice in a row ("Earth Stain Earth Stain") is a count:
                             // "2 Earth Stains".

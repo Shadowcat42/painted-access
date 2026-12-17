@@ -17,6 +17,20 @@ inline constexpr std::string_view engine_failed =
     "Painted Access could not attach to the game's menus. Speech is on, but menus will not be read.";
 inline constexpr std::string_view engine_fault =
     "Painted Access hit an error and stopped reading menus until the game restarts.";
+// One part of the mod hit an error and was turned off; the rest carries on. `part` is one of the
+// feature names below.
+inline std::string feature_fault(std::string_view part) {
+    return std::format("Painted Access hit an error in {} and turned it off until the game restarts.", part);
+}
+inline constexpr std::string_view feature_commands = "mod commands";
+inline constexpr std::string_view feature_settings = "the settings menu";
+inline constexpr std::string_view feature_nav = "navigation";
+inline constexpr std::string_view feature_explore = "explore sounds";
+inline constexpr std::string_view feature_combat_cues = "combat cues";
+inline constexpr std::string_view feature_input_type = "input detection";
+inline constexpr std::string_view feature_focus = "menu reading";
+inline constexpr std::string_view feature_screens = "screen reading";
+inline constexpr std::string_view feature_battle = "battle reading";
 
 // Roles, appended after a control's label.
 inline constexpr std::string_view role_button = "button";
@@ -69,6 +83,20 @@ inline std::string switch_columns(std::string_view left, std::string_view right)
 inline std::string ap_cost(std::string_view ap) { return std::format("{} AP", ap); }
 inline std::string stock(std::string_view n) { return std::format("{} left", n); }
 inline constexpr std::string_view locked = "locked";
+// Character customization: the wardrobe's own category names (WBP_Category_Customization
+// CategoryText), for an item whose kind shows only as its icon.
+inline constexpr std::string_view outfit = "Outfit";
+inline constexpr std::string_view haircut = "Haircut";
+inline constexpr std::string_view equipped = "equipped";
+// A Lumina's state, as its entry draws it: the selected button (on), the owning picto's icon
+// (from equipped Pictos, can't be turned off), half opacity (can't be afforded), the star.
+inline constexpr std::string_view lumina_on = "active";
+inline constexpr std::string_view lumina_off = "inactive";
+inline constexpr std::string_view lumina_from_pictos = "from equipped Pictos";
+inline constexpr std::string_view favourite = "favourite";
+// A picto's mastery, from the four pips on its icon: one per battle won with it equipped, all four
+// once mastered (its Lumina learnt).
+inline std::string picto_mastery(int pips) { return pips >= 4 ? std::string("mastered") : std::format("{} of 4 wins", pips); }
 inline constexpr std::string_view empty_slot = "empty";
 // The character page: labels for what the game shows as bars and icons beside its numbers.
 inline constexpr std::string_view experience = "experience";
@@ -158,6 +186,8 @@ inline std::string of(std::string_view a, std::string_view b) { return std::form
 inline std::string statuses(std::string_view list) { return std::format("Status: {}", list); }
 inline constexpr std::string_view no_statuses = "No status effects";
 inline std::string status_ended(std::string_view status) { return std::format("{} ended", status); }
+// A status with the number on its icon: "Burn 3".
+inline std::string status_count(std::string_view status, std::string_view count) { return std::format("{} {}", status, count); }
 inline constexpr std::string_view no_fighters = "No one to review.";
 
 // ---- Controller and mod commands ----

@@ -10,6 +10,8 @@
 // - Equipped picto (WBP_PictoSlot): the slot's own card (WBP_PictoCartridge), unless empty.
 // - Weapon in the weapons list (WBP_Panel_WeaponElement): WeaponsList.NavigatedWeaponTooltip,
 //   while the cards are shown (TooltipGrid).
+// - Lumina on the Lumina page (WBP_GM_LuminaElementShort): its cost and state, then
+//   LuminasList.NavigatedLuminaTooltip's description (lumina.cpp).
 // Page details: the skill tree's points and Rest Point notice; the weapons page's equipped weapon
 // card (EquippedWeaponTooltip). The character sheet
 // (WBP_GM_CharacterSheet, on every page here) is in sheet.cpp.
@@ -33,8 +35,9 @@ namespace e33::ui::review {
 
 namespace {
 
-constexpr std::array<std::string_view, 6> kPages = {"WBP_GM_CharacterOverview_C", "WBP_GM_SkillsPanel_C", "WBP_Panel_SkillTree_C",
-                                                    "WBP_Panel_Pictos_C",         "WBP_Panel_Weapon_C",   "WBP_Panel_Stats_C"};
+constexpr std::array<std::string_view, 7> kPages = {"WBP_GM_CharacterOverview_C", "WBP_GM_SkillsPanel_C", "WBP_Panel_SkillTree_C",
+                                                    "WBP_Panel_Pictos_C",         "WBP_Panel_Weapon_C",   "WBP_Panel_Stats_C",
+                                                    "WBP_GM_Luminas_Panel_C"};
 
 engine::Ref g_page;
 engine::Ref g_owner, g_button;  // what has focus: its buffer comes first
@@ -74,8 +77,14 @@ std::optional<Section> focused_section(Obj page) {
         return skill_section(engine::obj_prop(page, "SkillTooltip"));
     if (owner && engine::is_a(owner, "WBP_GM_SkillElementShort_C") && engine::is_a(page, "WBP_GM_SkillsPanel_C"))
         return skill_section(engine::obj_prop(engine::obj_prop(page, "SkillsList"), "SkillTooltip"));
+    // A picto's card, with its mastery (the pips on its icon) after the level.
+    auto with_mastery = [](std::optional<Section> s, Obj icon) {
+        if (std::string m = picto_mastery(icon); s && !m.empty())
+            s->lines.insert(s->lines.begin() + std::min<size_t>(1, s->lines.size()), m);
+        return s;
+    };
     if (button && engine::is_a(button, "WBP_PictoSlot_C") && !engine::bool_prop(button, "IsEmpty").value_or(false))
-        return picto_section(engine::obj_prop(button, "WBP_PictoCartridge"));
+        return with_mastery(picto_section(engine::obj_prop(button, "WBP_PictoCartridge")), engine::obj_prop(button, "WBP_PictoIcon"));
     if (owner && engine::is_a(owner, "WBP_Raw_Attributes_Display_C") && engine::is_a(page, "WBP_Panel_Stats_C"))
         return attribute_section(owner);
     if (owner && engine::is_a(owner, "WBP_Panel_WeaponElement_C") && engine::is_a(page, "WBP_Panel_Weapon_C")) {
@@ -85,9 +94,18 @@ std::optional<Section> focused_section(Obj page) {
         if (grid && !hidden(grid)) return weapon_section(engine::obj_prop(list, "NavigatedWeaponTooltip"));
         return std::nullopt;
     }
+    if (owner && engine::is_a(owner, "WBP_GM_LuminaElementShort_C") && engine::is_a(page, "WBP_GM_Luminas_Panel_C")) {
+        Section s{text_of_prop(owner, "LuminaName"), {}};
+        if (std::string cost = text_of_prop(owner, "LuminaCost"); !cost.empty()) s.lines.push_back(strings::lumina_cost(cost));
+        if (std::string st = lumina::state(owner, true); !st.empty()) s.lines.push_back(st);
+        for (auto& l : lumina::description(engine::obj_prop(engine::obj_prop(page, "LuminasList"), "NavigatedLuminaTooltip")))
+            s.lines.push_back(std::move(l));
+        return s;
+    }
     if (owner && engine::is_a(owner, "WBP_Panel_PictosElement_C") && engine::is_a(page, "WBP_Panel_Pictos_C")) {
         Obj tip = engine::obj_prop(engine::obj_prop(page, "PictosList"), "PictoTooltip");
-        if (tip && !hidden(tip)) return picto_section(engine::obj_prop(tip, "WBP_PictoCartridge"));
+        if (tip && !hidden(tip))
+            return with_mastery(picto_section(engine::obj_prop(tip, "WBP_PictoCartridge")), engine::obj_prop(owner, "PictoIcon"));
     }
     return std::nullopt;
 }
@@ -145,6 +163,12 @@ std::vector<Section> sections_of(Obj page) {
             head.lines.push_back(std::format("{} {}", pts, shown(engine::obj_prop(page, "AvailableSkillPointsTitle"))));
         if (std::string ro = shown(engine::obj_prop(page, "ReadOnlyText")); !ro.empty()) head.lines.push_back(ro);
         out.push_back(std::move(head));
+    }
+    // The Lumina page's points left.
+    if (engine::is_a(page, "WBP_GM_Luminas_Panel_C")) {
+        Obj h = engine::obj_prop(page, "LuminaPoints");
+        if (std::string n = shown(engine::obj_prop(h, "TextBlock_AvailablePoint")); !n.empty())
+            out.push_back({"", {std::format("{} {}", shown(engine::obj_prop(h, "CommonTextBlock_34")), n)}});
     }
     // The weapons page also shows the equipped weapon's card, beside the list (not in blacksmith mode).
     if (engine::is_a(page, "WBP_Panel_Weapon_C"))
@@ -280,7 +304,7 @@ void on_review(core::Command c) {
         const Section& s = secs[std::min(g_section, n - 1)];
         const std::string text = core::MessageBuilder().add(s.name).add(s.lines.front()).build();
         log::write("review", std::format("section -> \"{}\"", text));
-        speech::speak(text);
+        speech::speak(text, speech::Kind::Answer);
         return;
     }
     g_section = std::min(g_section, n - 1);
@@ -289,7 +313,7 @@ void on_review(core::Command c) {
     if (c == core::Command::PreviousLine && g_line > 0) --g_line;
     g_line = std::min(g_line, lines.size() - 1);
     log::write("review", std::format("line {} -> \"{}\"", g_line, lines[g_line]));
-    speech::speak(lines[g_line]);
+    speech::speak(lines[g_line], speech::Kind::Answer);
 }
 
 }  // namespace e33::ui::review

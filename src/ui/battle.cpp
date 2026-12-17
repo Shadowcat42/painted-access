@@ -57,22 +57,41 @@ std::unordered_map<void*, HpWatch> g_hp;
 // Status effects as the HUD shows them: a buff counts only while one of its slot widgets on the
 // portrait or overhead bar is visible (BuffSlotWidgets). Internal buffs the game uses for its own
 // bookkeeping ("RemovesItselfAtTurnStart") have no slot and stay silent.
-std::vector<std::pair<void*, std::string>> shown_statuses(Obj stats) {
-    std::vector<std::pair<void*, std::string>> out;
+// A status as its icon shows it: the name, and the number some icons carry. Burn, Blight and
+// Barbapapa put a counter widget (WBP_Buff_*StackCounter, in the slot's Overlay_CustomizationContainer)
+// on their icon; its TextBlock_Count shows the stack total only when it is over 1 (UpdateCount).
+// No icon or panel shows turns left (WBP_jRPG_BuffSlot is an icon; WBP_BuffInfoPanel shows name,
+// stat arrows and description), so turns are never read.
+struct Status {
+    void* buff = nullptr;
+    std::string name;
+    std::string count;  // as the icon shows it, or empty
+    std::string spoken() const { return count.empty() ? name : strings::status_count(name, count); }
+};
+std::string icon_count(Obj slot) {
+    for (Obj child : panel_children(engine::obj_prop(slot, "Overlay_CustomizationContainer"))) {
+        if (!child || hidden(child)) continue;
+        Obj text = engine::obj_prop(child, "TextBlock_Count");
+        if (text && !hidden(text)) return text_of(text);
+    }
+    return {};
+}
+std::vector<Status> shown_statuses(Obj stats) {
+    std::vector<Status> out;
     for (Obj wrapper : engine::obj_array_prop(engine::obj_prop(stats, "BattleBuffComponent"), "ActiveBattleBuffs")) {
         Obj buff = engine::obj_prop(wrapper, "BattleBuffInstance");
         if (!buff) continue;
-        bool shown = false;
+        Obj shown_slot;
         for (Obj slot : engine::obj_array_prop(buff, "BuffSlotWidgets")) {
-            if (slot && !hidden(slot)) shown = true;
+            if (slot && !hidden(slot)) { shown_slot = slot; break; }
         }
-        const std::string name = engine::text_prop(buff, "Name").value_or("");
-        if (shown && !name.empty()) out.emplace_back(buff.p, name);
+        std::string name = engine::text_prop(buff, "Name").value_or("");
+        if (shown_slot && !name.empty()) out.push_back({buff.p, std::move(name), icon_count(shown_slot)});
     }
     return out;
 }
 // Per fighter (stats component): the statuses last seen, to announce what's gained and what ends.
-std::unordered_map<void*, std::vector<std::pair<void*, std::string>>> g_statuses;  // keyed by stats component pointer, validated each tick
+std::unordered_map<void*, std::vector<Status>> g_statuses;  // keyed by stats component pointer, validated each tick
 
 struct CharInfo {
     std::string name;
@@ -160,7 +179,7 @@ void describe_action_wheel() {
     // Once per battle: the layout is the same every turn. Read again only if it changes.
     if (text.empty() || text == g_wheel_spoken) return;
     g_wheel_spoken = text;
-    speech::speak(text);
+    speech::speak(text, speech::Kind::Event);  // follows the turn line
 }
 
 // ---- Skill, item and gradient wheels ----
@@ -186,7 +205,7 @@ struct SkillBuffer {
 std::vector<SkillBuffer> g_skill_buffers;
 std::vector<std::string> skill_lines(Obj button, int index);
 Obj shown_skill_tooltip();
-void add_sentences(std::vector<std::string>& lines, const std::string& desc);
+void add_description(std::vector<std::string>& lines, Obj owner, std::string_view prop);
 
 WheelWatch g_wheels[] = {
     {"WBP_HUD_SkillWheel_Skills", strings::wheel_skills},
@@ -249,13 +268,16 @@ void describe_skill_wheel(Obj wheel, WheelWatch& w) {
         if (!l.empty() && !r.empty()) text += ". " + strings::switch_columns(l, r);
     }
     log::write("battle", std::format("{}: {}", w.widget, text));
+    // Opened by a press, but shown only after the game's animation (130-280 ms, log 2026-12-16),
+    // too late for speech's press window: so it says it interrupts. Likewise the chosen skill
+    // and each target below.
     // Unchanged since it was last read this battle: just the wheel's name.
     if (text == w.spoken) {
-        speech::speak(w.title);
+        speech::speak(w.title, speech::Kind::Answer);
         return;
     }
     w.spoken = text;
-    speech::speak(text);
+    speech::speak(text, speech::Kind::Answer);
 }
 
 void check_skill_wheels() {
@@ -347,10 +369,10 @@ void check_turn(Obj manager) {
     log_fighters(manager);
     if (player) {
         const std::string line = strings::player_turn(i.name, strings::hp(format_number(i.hp), i.max_hp), format_number(i.ap));
-        speak_context(line);
+        speak_context(line, speech::Kind::Event);
         describe_action_wheel();
     } else {
-        speech::speak(strings::enemy_turn(i.name));
+        speech::speak(strings::enemy_turn(i.name), speech::Kind::Event);
     }
 }
 
@@ -371,10 +393,13 @@ void check_target(Obj manager) {
     const engine::Ref r = engine::ref(hovered);
     g_hovered = r;
     if (!hovered || r == g_target_spoken) return;
+    // A targeting's first target follows the chosen skill's name (check_skill_tooltip), so it
+    // queues behind it; moving to another target answers the press and cuts off the last one.
+    const bool first = !g_target_spoken.p;
     g_target_spoken = r;
     const std::string text = describe_target(hovered, manager);
     log::write("battle", std::format("target -> \"{}\"", text));
-    speech::speak(text);
+    speech::speak(text, first ? speech::Kind::Event : speech::Kind::Answer);
 }
 
 void check_enemies(Obj manager) {
@@ -388,7 +413,7 @@ void check_enemies(Obj manager) {
     core::MessageBuilder names;
     for (Obj e : enemies) names.add(info_of(e).name);
     log::write("battle", std::format("start: {}", names.build()));
-    speak_context(strings::battle_start(names.build()));
+    speak_context(strings::battle_start(names.build()), speech::Kind::Event);
 }
 
 // HP changes are spoken once the value has been steady for 1.5 s, so a multi-hit attack is one
@@ -405,16 +430,21 @@ void check_statuses(Obj manager) {
         auto now = shown_statuses(stats);
         auto it = g_statuses.find(stats.p);
         if (it != g_statuses.end() && info_of(c).hp > 0) {
-            const auto has = [](const auto& list, void* b) {
-                return std::any_of(list.begin(), list.end(), [&](const auto& x) { return x.first == b; });
+            const auto find = [](const std::vector<Status>& list, void* b) -> const Status* {
+                for (const Status& x : list) if (x.buff == b) return &x;
+                return nullptr;
             };
             core::MessageBuilder mb;
-            for (const auto& [b, name] : now) if (!has(it->second, b)) mb.add(name);
-            for (const auto& [b, name] : it->second) if (!has(now, b)) mb.add(strings::status_ended(name));
+            // Gained, or its icon's number changed ("Burn 5" after "Burn 3").
+            for (const Status& x : now) {
+                const Status* was = find(it->second, x.buff);
+                if (!was || was->count != x.count) mb.add(x.spoken());
+            }
+            for (const Status& x : it->second) if (!find(now, x.buff)) mb.add(strings::status_ended(x.name));
             if (!mb.empty()) {
                 const std::string line = core::MessageBuilder().add(info_of(c).name).add(mb.build()).build();
                 log::write("battle", std::format("status {}", line));
-                speech::speak(line);
+                speech::speak(line, speech::Kind::Event);
             }
         }
         g_statuses[stats.p] = std::move(now);
@@ -446,7 +476,7 @@ std::optional<std::string> banner_text(Obj banner, bool require_shown) {
 
 void speak_action(const std::string& text, const char* how) {
     log::write("battle", std::format("action banner ({}) -> \"{}\"", how, text));
-    speech::speak(text);
+    speech::speak(text, speech::Kind::Event);
     g_banner_said = text;
 }
 
@@ -459,7 +489,7 @@ void check_skill_tooltip() {
         g_tooltip_name = name;
         if (!name.empty()) {
             log::write("battle", std::format("skill tooltip -> \"{}\": {}", name, text_of_prop(tip, "TooltipDescription")));
-            speech::speak(name);
+            speech::speak(name, speech::Kind::Answer);
             g_review = {};  // the buffers change: the chosen skill comes first
         }
     }
@@ -510,7 +540,7 @@ bool check_hp(Obj manager, bool flush) {
             if (full && !w.break_full) {
                 const std::string line = core::MessageBuilder().add(info_of(c).name).add(strings::break_full).build();
                 log::write("battle", std::format("break {}", line));
-                speech::speak(line);
+                speech::speak(line, speech::Kind::Event);
             }
             w.break_full = full;
         }
@@ -526,7 +556,7 @@ bool check_hp(Obj manager, bool flush) {
                     g_instant_who = stats.p;
                     g_instant_at = now;
                     log::write("battle", std::format("hit {}", line));
-                    speech::speak(line);
+                    speech::speak(line, speech::Kind::Event);
                 }
             }
             w.pending = hp;
@@ -563,7 +593,7 @@ bool check_hp(Obj manager, bool flush) {
             if (hp <= 0) mb.add(strings::defeated);  // the killing blow's numbers, then "defeated"
             const std::string line = mb.build();
             log::write("battle", std::format("hp {}", line));
-            speech::speak(line);
+            speech::speak(line, speech::Kind::Event);
             spoke = true;
         }
         next[stats.p] = w;
@@ -586,7 +616,7 @@ std::vector<std::string> buffer_lines(Obj o, Obj manager) {
     }
     if (engine::is_a(o, "WBP_Tooltip_BattleScreen_C")) {
         std::vector<std::string> lines{text_of_prop(o, "TooltipName")};
-        add_sentences(lines, text_of_prop(o, "TooltipDescription"));
+        add_description(lines, o, "TooltipDescription");
         return lines;
     }
     return review_lines(o, manager);
@@ -601,14 +631,15 @@ std::vector<Obj> open_wheel_buttons() {
     return out;
 }
 
-void add_sentences(std::vector<std::string>& lines, const std::string& desc) {
-    size_t start = 0;
-    while (start < desc.size()) {
-        size_t end = desc.find(". ", start);
-        const std::string part = core::MessageBuilder().add(desc.substr(start, end == std::string::npos ? std::string::npos : end + 1 - start)).build();
-        if (!part.empty()) lines.push_back(part);
-        if (end == std::string::npos) break;
-        start = end + 2;
+// A description widget's lines, from its raw rich text so the game's line breaks survive: the
+// card puts each condition on its own line without a full stop ("1 hit.\n<Mark icon>: Applies 2
+// more Burns\nConsumes <Ice Stain icon>: Increased damage."), which read as one run-on line once
+// the breaks were flattened (Immolation, 2026-12-17).
+void add_description(std::vector<std::string>& lines, Obj owner, std::string_view prop) {
+    Obj w = engine::obj_prop(owner, prop);
+    if (!w || hidden(w)) return;
+    for (const std::string& part : text_parts(w)) {
+        for (std::string& line : core::description_lines(part)) lines.push_back(std::move(line));
     }
 }
 
@@ -617,7 +648,7 @@ void add_sentences(std::vector<std::string>& lines, const std::string& desc) {
 std::vector<std::string> skill_lines(Obj button, int index) {
     std::vector<std::string> lines{describe_skill_button(button, index)};
     if (lines[0].empty()) return {};
-    add_sentences(lines, text_of_prop(button, "SkillDescription"));
+    add_description(lines, button, "SkillDescription");
     return lines;
 }
 
@@ -759,7 +790,7 @@ std::vector<std::string> review_lines(Obj fighter, Obj manager) {
         if (std::string m = mechanic_line(fighter); !m.empty()) lines.push_back(std::move(m));
     }
     const auto statuses = shown_statuses(stats);
-    for (const auto& [buff, name] : statuses) lines.push_back(name);
+    for (const Status& x : statuses) lines.push_back(x.spoken());
     if (statuses.empty()) lines.push_back(std::string(strings::no_statuses));
     return lines;
 }
@@ -774,7 +805,7 @@ void on_review_inner(core::Command c);
 void speak_mechanic() {
     Obj manager = engine::resolve(g_manager);
     if (!active()) {
-        speech::speak(strings::not_in_battle);
+        speech::speak(strings::not_in_battle, speech::Kind::Answer);
         return;
     }
     const auto party = engine::obj_array_prop(manager, "PlayerCharacters");
@@ -794,7 +825,7 @@ void speak_mechanic() {
     }
     if (text.empty()) text = strings::no_mechanic;
     log::write("battle", std::format("gauge -> \"{}\"", text));
-    speech::speak(text);
+    speech::speak(text, speech::Kind::Answer);
 }
 
 void on_review(core::Command c) {
@@ -806,12 +837,12 @@ void on_review(core::Command c) {
 void on_review_inner(core::Command c) {
     Obj manager = engine::resolve(g_manager);
     if (!active()) {
-        speech::speak(strings::not_in_battle);
+        speech::speak(strings::not_in_battle, speech::Kind::Answer);
         return;
     }
     const auto fighters = review_fighters(manager);
     if (fighters.empty()) {
-        speech::speak(strings::no_fighters);
+        speech::speak(strings::no_fighters, speech::Kind::Answer);
         return;
     }
     // Free aim starting or ending changes what the lists hold: start over from the first entry.
@@ -840,7 +871,7 @@ void on_review_inner(core::Command c) {
             if (n > 1) mb.add(strings::position(static_cast<int>(k), static_cast<int>(n)));
             const std::string text = mb.build();
             log::write("battle", std::format("review fighter -> \"{}\"", text));
-            speech::speak(text);
+            speech::speak(text, speech::Kind::Answer);
             if (moving_fighter) return;
         }
     }
@@ -850,7 +881,7 @@ void on_review_inner(core::Command c) {
     if (c == core::Command::PreviousLine && g_review.line > 0) --g_review.line;
     g_review.line = std::min(g_review.line, lines.size() - 1);
     log::write("battle", std::format("review line {} -> \"{}\"", g_review.line, lines[g_review.line]));
-    speech::speak(lines[g_review.line]);
+    speech::speak(lines[g_review.line], speech::Kind::Answer);
 }
 
 }  // namespace battle
