@@ -313,6 +313,10 @@ inline std::string exit_to(std::string_view area) { return std::format("Exit to 
 inline constexpr std::string_view exit_unnamed = "Exit";
 inline constexpr std::string_view nothing_selected = "Nothing selected. Pick an item first.";
 // The objective command: the game's objective text, then where the nearest story point is. The
+// An encounter's enemies of one kind: "Portier", "2 Lancelier".
+inline std::string enemy_count(std::string_view name, int n) { return n > 1 ? std::format("{} {}", n, name) : std::string(name); }
+// The scanner's height: "18 metres up", "6 metres down".
+inline std::string height(int m, bool up) { return std::format("{} {}", metres(m), up ? "up" : "down"); }
 // story point is selected, so guide me and autowalk go to it.
 inline constexpr std::string_view objective_target = "story point";
 inline constexpr std::string_view objective_unknown = "No objective shown.";

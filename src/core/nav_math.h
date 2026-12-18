@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 #include <string_view>
 
 namespace e33::core {
@@ -89,5 +90,8 @@ std::string describe_offset(double dx, double dy, double dz, double camera_yaw_d
 // Readable name from an engine object name: "BP_Chest_Regular_C_UAID_0017A0B1_123" -> "Chest Regular",
 // "NPC_GestralMerchant_2" -> "Gestral Merchant", "BP_JRPG_NPC_Dialog_NPC_Lumiere_Benoit_C" -> "Lumiere Benoit".
 std::string readable_name(std::string_view raw);
+// An encounter's enemy names, repeats counted, in first-seen order: {"Lancelier", "Portier",
+// "Lancelier"} -> "2 Lancelier, Portier". Empty names are skipped.
+std::string enemy_group(const std::vector<std::string>& names);
 
 }  // namespace e33::core

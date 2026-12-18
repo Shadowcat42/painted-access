@@ -77,6 +77,12 @@ StructRef struct_field(StructRef s, std::string_view field);
 Obj obj_field(StructRef s, std::string_view field);
 std::vector<Obj> obj_array_field(StructRef s, std::string_view field);  // a TArray of objects
 std::optional<std::string> name_field(StructRef s, std::string_view field);
+std::optional<std::string> text_field(StructRef s, std::string_view field);  // FText, as UTF-8
+// The values of a TMap field whose values are structs (any key type), in the map's slot order.
+std::vector<StructRef> struct_map_values(StructRef s, std::string_view field);
+// The row an FDataTableRowHandle (DataTable, RowName) names, typed by the table's RowStruct;
+// empty if the table or the row isn't there. Reads the table's RowMap directly.
+StructRef data_table_row(StructRef handle);
 
 std::optional<bool> bool_field(StructRef s, std::string_view field);
 // A TWeakObjectPtr field, resolved: null if unset or the object is gone.
@@ -140,6 +146,7 @@ public:
     Call& rot_arg(std::string_view name, double pitch, double yaw, double roll);  // an FRotator, degrees
     Call& name_arg(std::string_view name, Obj named);  // an FName: the name of an existing object (a class "Pawn" gives "Pawn")
     Call& name_arg(std::string_view name, StructRef s, std::string_view field);  // an FName copied from a struct field
+    Call& name_arg(std::string_view name, const Call& from, std::string_view out);  // an FName output of another call
     Call& array_arg(std::string_view name, const ArrayBuffer& b);
     bool invoke();  // false if the call is invalid or an argument name was wrong
 

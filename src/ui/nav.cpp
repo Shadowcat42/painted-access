@@ -171,7 +171,11 @@ std::optional<Player> player() {
 double flat_distance(const Vec3& a, const Vec3& b) { return std::hypot(b.x - a.x, b.y - a.y); }
 
 std::string offset_words(const Player& p, const Vec3& to) {
-    return core::describe_offset(to.x - p.pos.x, to.y - p.pos.y, to.z - p.pos.z, p.yaw,
+    // Height from the feet (p.pos is the body's middle): an object's location is its base, so a
+    // chest on a ledge 18 m above the floor you stand on reads 18 m up.
+    double dz = to.z - p.pos.z;
+    if (const auto b = route::body()) dz = to.z - b->feet.z;
+    return core::describe_offset(to.x - p.pos.x, to.y - p.pos.y, dz, p.yaw,
                                  route::compass_mode() ? std::optional<double>(route::north_yaw()) : std::nullopt);
 }
 
@@ -235,6 +239,73 @@ bool looted_chest(Obj a) {
     return c && c.invoke() && c.boolean("InteractionState").value_or(false);
 }
 
+// ---- The game's own names for people and enemies ----
+// Logged once each, so a wrong or missing name can be traced to its source.
+void log_name(const std::string& key, const std::string& name, std::string_view source) {
+    static std::set<std::string> logged;
+    if (logged.insert(key).second) log::write("nav", std::format("name: {} -> \"{}\" ({})", key, name, source));
+}
+
+// What the subtitles call a talking character: its dialogue data's CharacterName, the name the
+// game's dialogue shows for it (BP_DialogueSystemComponent.GetCurrentSpeakerName reads the same).
+std::string dialogue_name(Obj a) {
+    Obj data = engine::obj_prop(a, "DialogueCharacter");
+    if (!data) return {};
+    const std::string name = engine::text_prop(data, "CharacterName").value_or("");
+    if (!name.empty()) log_name(engine::class_name(a), name, engine::name(data));
+    return name;
+}
+
+// A companion's name, as the game's character data has it (the party's names): its character
+// (GetCharacterEnum), that character's id (BP_FL_CharacterDataHelpers.ToHardcodedName), its data
+// (the game instance's GetCharacterByID), then GetCharacterDisplayName. Asked once per class.
+std::string companion_name(Obj a) {
+    static std::map<std::string, std::string> cache;
+    const std::string cls = engine::class_name(a);
+    if (auto it = cache.find(cls); it != cache.end()) return it->second;
+    std::string name;
+    engine::Call which(a, "GetCharacterEnum");
+    if (which && which.invoke()) {
+        engine::Call id = engine::Call::on_class("BP_FL_CharacterDataHelpers_C", "ToHardcodedName");
+        engine::Call gi = engine::Call::on_class("GameplayStatics", "GetGameInstance");
+        if (id && gi) {
+            id.number_arg("Character", which.number().value_or(0)).obj_arg("__WorldContext", a);
+            gi.obj_arg("WorldContextObject", a);
+            if (id.invoke() && gi.invoke()) {
+                engine::Call data(gi.obj(), "GetCharacterByID");
+                if (data) data.name_arg("CharacterId", id, "HardcodedName");
+                if (data && data.invoke()) {
+                    engine::Call shown(data.obj("CharacterData"), "GetCharacterDisplayName");
+                    if (shown && shown.invoke()) name = shown.text("CharacterDisplayName").value_or("");
+                }
+            }
+        }
+    }
+    cache[cls] = name;
+    if (!name.empty()) log_name(cls, name, "character data");
+    else log::write("nav", std::format("name: {} has no character data name; using its class name", cls));
+    return name;
+}
+
+// An encounter's enemies by the names battle shows (each enemy's EnemyDisplayName), from the
+// encounter's row: its Enemies map holds a row handle per enemy in the enemy table. Once per row.
+std::string encounter_names(Obj a) {
+    static std::map<std::string, std::string> cache;
+    const auto handle = engine::struct_prop(a, "SelectedEncounter");
+    const std::string row = engine::name_field(handle, "RowName").value_or("None");
+    if (row == "None") return {};
+    if (auto it = cache.find(row); it != cache.end()) return it->second;
+    std::vector<std::string> names;
+    for (const auto& enemy : engine::struct_map_values(engine::data_table_row(handle), "Enemies")) {
+        names.push_back(engine::text_field(engine::data_table_row(enemy), "EnemyDisplayName").value_or(""));
+    }
+    const std::string label = core::enemy_group(names);
+    cache[row] = label;
+    if (!label.empty()) log_name(row, label, std::format("{} enemies", names.size()));
+    else log::write("nav", std::format("name: encounter {} gave no enemy names ({} entries); using the row name", row, names.size()));
+    return label;
+}
+
 std::string label_for(Obj a, int cat) {
     core::MessageBuilder mb;
     switch (cat) {
@@ -245,7 +316,8 @@ std::string label_for(Obj a, int cat) {
         }
         case kEnemies: {
             const auto row = engine::name_field(engine::struct_prop(a, "SelectedEncounter"), "RowName");
-            mb.add(row && *row != "None" ? core::readable_name(*row) : actor_name(a));
+            const std::string shown = encounter_names(a);
+            mb.add(!shown.empty() ? shown : row && *row != "None" ? core::readable_name(*row) : actor_name(a));
             mb.add_if(engine::bool_prop(a, "Boss_").value_or(false), strings::boss);
             break;
         }
@@ -262,6 +334,12 @@ std::string label_for(Obj a, int cat) {
             const std::string prompt = engine::text_prop(a, "PromptText").value_or("");
             mb.add(prompt);
             mb.add_if(!engine::bool_prop(a, "InteractionEnabled").value_or(true), strings::unavailable);
+            break;
+        }
+        case kPeople: {
+            std::string shown = dialogue_name(a);
+            if (shown.empty() && engine::is_a(a, "BP_Pawn_AICompanion_C")) shown = companion_name(a);
+            mb.add(!shown.empty() ? shown : actor_name(a));
             break;
         }
         default:

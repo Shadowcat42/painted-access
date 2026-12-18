@@ -94,8 +94,21 @@ std::string describe_offset(double dx, double dy, double dz, double camera_yaw_d
         if (compass_north) mb.add(strings::compass_points[static_cast<size_t>(compass_sector(relative_bearing(dx, dy, *compass_north)))]);
         else mb.add(strings::directions[static_cast<size_t>(direction_sector(relative_bearing(dx, dy, camera_yaw_deg)))]);
     }
-    if (dz > 300.0) mb.add(strings::above);
-    if (dz < -300.0) mb.add(strings::below);
+    // How far, not just which way: a chest 4 m up and one 20 m up both read "above" (2026-12-17).
+    if (std::fabs(dz) > 300.0) mb.add(strings::height(static_cast<int>(std::lround(std::fabs(dz) / 100.0)), dz > 0));
+    return mb.build();
+}
+
+std::string enemy_group(const std::vector<std::string>& names) {
+    std::vector<std::pair<std::string, int>> groups;
+    for (const auto& n : names) {
+        if (n.empty()) continue;
+        auto it = std::find_if(groups.begin(), groups.end(), [&](const auto& g) { return g.first == n; });
+        if (it == groups.end()) groups.emplace_back(n, 1);
+        else ++it->second;
+    }
+    MessageBuilder mb;
+    for (const auto& [n, count] : groups) mb.add(strings::enemy_count(n, count));
     return mb.build();
 }
 

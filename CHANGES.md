@@ -4,6 +4,10 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- The scanner names people and enemies as the game does: "Jar" and "Lune" rather than "Jar Need
+  Light" and "AICompanion Lune", and enemies by their battle names ("2 Lancelier, Portier").
+- The scanner says how far up or down something is ("20 metres, north, 18 metres up"), not just
+  "above" or "below".
 - Skill descriptions (the wheel's cards and the tooltip while targeting) keep the game's line
   breaks, so each condition is its own line instead of running into the next. Condition icons are
   named: "Marked: Applies 2 more Burns", "Rank B: Increased damage", "Offensive Stance: ...".

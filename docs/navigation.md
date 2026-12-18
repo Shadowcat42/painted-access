@@ -474,6 +474,24 @@ fits there, so the map took them for a gap. A jump is now checked for something 
 gap (lines at 30 cm and knee height); if there is, it costs as much as a 15 m detour and is said
 as "jump over it" rather than "jump the gap".
 
+## Scanner names and heights (2026-12-17)
+
+- **People** are named as the subtitles name them: a talking character's `DialogueCharacter`
+  data asset, `CharacterName` (the field `BP_DialogueSystemComponent.GetCurrentSpeakerName`
+  reads). Companions have none; theirs comes from the party's character data:
+  `GetCharacterEnum` -> `BP_FL_CharacterDataHelpers.ToHardcodedName` -> the game instance's
+  `GetCharacterByID` -> `GetCharacterDisplayName`, asked once per class.
+- **Enemies** are named as battle names them: the encounter's row (`SelectedEncounter`, a row
+  handle into the encounter table), its `Enemies` map of row handles into the enemy table, and
+  each enemy's `EnemyDisplayName`; repeats counted ("2 Lancelier, Portier"). The mod reads the
+  tables' `RowMap` and the map directly (engine.cpp: `data_table_row`, `struct_map_values`; the
+  TMap layout is the Dumper-7 SDK's UnrealContainers.hpp). **Untested in game:** each name is
+  logged once as `[nav] name: <class or row> -> "<name>"`, and a failure as "using the class
+  name" / "gave no enemy names", falling back to the old internal names.
+- Objects keep the mod's own words: the game shows no name for them, only a prompt.
+- **Heights** are said in metres past 3 m, from the feet: "20 metres, north, 18 metres up".
+  The distance and the list order stay flat (the part you walk).
+
 ## Known gaps
 
 - Everything above is unverified in play.

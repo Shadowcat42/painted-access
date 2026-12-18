@@ -258,8 +258,17 @@ TEST_CASE("offset wording") {
     CHECK(describe_offset(0, 500, 0, 0, 90.0) == "5 metres, north");  // Lumiere: north is +Y
     CHECK(describe_offset(500, 0, 0, 0, 90.0) == "5 metres, west");
     CHECK(describe_offset(1200, 0, 0, 0) == "12 metres, ahead");
-    CHECK(describe_offset(0, -100, 500, 0) == "1 metre, left, above");
-    CHECK(describe_offset(30, 20, -400, 0) == "here, below");
+    CHECK(describe_offset(0, -100, 500, 0) == "1 metre, left, 5 metres up");
+    CHECK(describe_offset(30, 20, -400, 0) == "here, 4 metres down");
+    CHECK(describe_offset(2000, 0, 2000, 0) == "20 metres, ahead, 20 metres up");
+    CHECK(describe_offset(2000, 0, 290, 0) == "20 metres, ahead");  // under 3 m: level enough
+}
+
+TEST_CASE("enemy groups count repeats in first-seen order") {
+    CHECK(enemy_group({"Portier", "Lancelier", "Volester"}) == "Portier, Lancelier, Volester");
+    CHECK(enemy_group({"Lancelier", "Portier", "Lancelier"}) == "2 Lancelier, Portier");
+    CHECK(enemy_group({"", "Mime"}) == "Mime");
+    CHECK(enemy_group({}).empty());
 }
 
 TEST_CASE("readable names") {

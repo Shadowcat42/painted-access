@@ -856,6 +856,91 @@ std::optional<std::string> name_field(StructRef s, std::string_view field) {
     return fname(rd<uint64_t>(static_cast<const char*>(s.data) + p->offset, 0));
 }
 
+std::optional<std::string> text_field(StructRef s, std::string_view field) {
+    const Prop* p = struct_member(s, field, "TextProperty");
+    if (!p) return std::nullopt;
+    const char* at = static_cast<const char*>(s.data) + p->offset;
+    if (!rd<void*>(at, 0)) return std::nullopt;  // no text data
+    return text_to_string(at);
+}
+
+namespace {
+// TMap / TSet memory (UnrealContainers.hpp in the Dumper-7 SDK; 0x50 bytes): the elements'
+// TSparseArray (TArray at 0: data, num, max), its allocation bits (FBitArray at 0x10: 4 inline
+// dwords, then the secondary pointer at 0x20, NumBits at 0x28), then the free list and the hash.
+// Each element is the key/value pair followed by HashNextId and HashIndex (two int32).
+constexpr size_t kMapNumBits = 0x28, kMapBitsSecondary = 0x20, kMapBitsInline = 0x10;
+// FMapProperty: KeyProp and ValueProp right after FProperty's 0x70 bytes (FStructProperty::Struct
+// is at 0x70 too), then its FScriptMapLayout: ValueOffset, then the set layout's HashNextIdOffset,
+// HashIndexOffset and Size. 0x78/0x80 was wrong: it read the layout's {8, 24} as a pointer and
+// faulted (2026-12-17). For TMap<int32, FDataTableRowHandle> the layout read {8, 24, 28, 32}.
+constexpr size_t kMapKeyProp = 0x70, kMapValueProp = 0x78, kMapValueOffset = 0x80, kMapElementSize = 0x8C;
+constexpr size_t kDataTableRowStruct = 0x28, kDataTableRowMap = 0x30;  // UDataTable (Engine_classes.hpp)
+
+template <class Fn>
+void for_each_map_slot(const void* map, size_t stride, Fn&& fn) {
+    const auto* data = rd<const uint8_t*>(map, 0);
+    const int32_t num = rd<int32_t>(map, 8);
+    const int32_t bits = rd<int32_t>(map, kMapNumBits);
+    if (!data || num <= 0 || num > 200000 || bits < num) return;
+    const auto* secondary = rd<const uint32_t*>(map, kMapBitsSecondary);
+    const auto* flags = secondary ? secondary : reinterpret_cast<const uint32_t*>(static_cast<const char*>(map) + kMapBitsInline);
+    for (int32_t i = 0; i < num; ++i) {
+        if (flags[i / 32] & (1u << (i % 32))) {
+            if (!fn(data + static_cast<size_t>(i) * stride)) return;
+        }
+    }
+}
+
+}  // namespace
+
+std::vector<StructRef> struct_map_values(StructRef s, std::string_view field) {
+    std::vector<StructRef> out;
+    const Prop* p = struct_member(s, field, "MapProperty");
+    if (!p) return out;
+    void* key = rd<void*>(p->field, kMapKeyProp);
+    void* value = rd<void*>(p->field, kMapValueProp);
+    if (!key || !value) return out;
+    const Prop k = describe(key), v = describe(value);
+    if (v.type != "StructProperty" || k.element_size <= 0 || v.element_size <= 0) return out;
+    // The element layout, from the property's own map layout; checked against the sizes so a wrong
+    // read gives nothing rather than a fault.
+    const auto value_off = static_cast<size_t>(rd<int32_t>(p->field, kMapValueOffset));
+    const auto stride = static_cast<size_t>(rd<int32_t>(p->field, kMapElementSize));
+    if (value_off < static_cast<size_t>(k.element_size) || stride < value_off + v.element_size + 8 || stride > 1024 || stride % 4) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            log::warn("engine: map layout looks wrong (value at {}, element {}, key {} bytes, value {}); not read", value_off, stride,
+                      k.element_size, v.element_size);
+        }
+        return out;
+    }
+    void* type = rd<void*>(value, kStructPropStruct);
+    for_each_map_slot(static_cast<const char*>(s.data) + p->offset, stride, [&](const uint8_t* e) {
+        out.push_back({e + value_off, type});
+        return true;
+    });
+    return out;
+}
+
+StructRef data_table_row(StructRef handle) {
+    const Prop* row = struct_member(handle, "RowName", "NameProperty");
+    Obj table = obj_field(handle, "DataTable");
+    if (!row || !table) return {};
+    const auto wanted = rd<uint64_t>(static_cast<const char*>(handle.data) + row->offset, 0);
+    void* row_struct = rd<void*>(table.p, kDataTableRowStruct);
+    if (!row_struct) return {};
+    // RowMap is a TMap<FName, uint8*>: pairs of 16 bytes, elements of 24.
+    StructRef found;
+    for_each_map_slot(static_cast<const char*>(table.p) + kDataTableRowMap, 24, [&](const uint8_t* e) {
+        if (rd<uint64_t>(e, 0) != wanted) return true;
+        found = {rd<const void*>(e, 8), row_struct};
+        return false;
+    });
+    return found.data ? found : StructRef{};
+}
+
 std::optional<bool> bool_field(StructRef s, std::string_view field) {
     const Prop* p = struct_member(s, field, "BoolProperty");
     if (!p) return std::nullopt;
@@ -1127,6 +1212,17 @@ Call& Call::name_arg(std::string_view name, StructRef s, std::string_view field)
         return *this;
     }
     std::memcpy(at, static_cast<const char*>(s.data) + p->offset, sizeof(uint64_t));
+    return *this;
+}
+
+Call& Call::name_arg(std::string_view name, const Call& from, std::string_view out) {
+    void* at = param(name, {"NameProperty"});
+    const void* src = from.param(out, {"NameProperty"});
+    if (!at || !src) {
+        bad_arg_ = true;
+        return *this;
+    }
+    std::memcpy(at, src, sizeof(uint64_t));
     return *this;
 }
 
