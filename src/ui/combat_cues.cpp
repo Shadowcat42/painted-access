@@ -16,6 +16,7 @@
 // There is still no cue for when to press parry or dodge: the game shows none.
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <format>
 #include <string>
@@ -24,6 +25,7 @@
 
 #include "audio/audio.h"
 #include "core/aim.h"
+#include "core/message.h"
 #include "core/strings.h"
 #include "log.h"
 #include "speech/speech.h"
@@ -227,8 +229,15 @@ struct Aim {
     engine::Ref hovered;
     engine::Ref spoken_hover;
     Clock::time_point next_pulse{};
-    // World: the shootable actors nearby, refreshed every 2 s while aiming.
-    std::vector<engine::Ref> world_targets;
+    // World: the shootable actors in reach and the shapes the game's ray must hit on each,
+    // refreshed every 2 s while aiming.
+    struct WorldTarget {
+        engine::Ref actor;
+        std::vector<engine::Ref> shapes;  // its shape components that block the aim ray; empty: the actor's bounds
+    };
+    std::vector<WorldTarget> world_targets;
+    std::vector<std::string> logged_classes;  // world target classes logged this aim
+    engine::Ref picked;                       // world: the target chosen with mod + R1 / L1
     Clock::time_point targets_at{};
     std::vector<engine::Ref> logged;  // enemies whose aim points were logged this aim
     bool on_part = false;             // the crosshair was on the chosen part at the last pulse
@@ -260,7 +269,9 @@ bool pulse_part(const View& view, const Spot& part) {
 void pulse(const View& view, Obj hovered, const std::vector<Obj>& candidates, Obj preferred) {
     const auto now = Clock::now();
     if (now < g_aim.next_pulse) return;
-    if (hovered) {
+    // On target; with an enemy picked in the review lists, only on that one: the crosshair still
+    // on the last enemy ticked while the tone already came from the new one (user, 2026-12-17).
+    if (hovered && (!preferred || hovered == preferred)) {
         audio::play(audio::Cue::AimOn);
         g_aim.next_pulse = now + std::chrono::milliseconds(250);
         return;
@@ -354,6 +365,100 @@ void battle_aim(Obj manager) {
     pulse(*view, hovered, enemies, preferred);
 }
 
+// ---- World free aim ----
+// The game's ray (BP_FreeAim.UpdateFreeAim) runs from the aim camera straight ahead for AimReach on
+// the WorldInteractive channel; the crosshair tints when the first thing it hits implements
+// BPI_FreeAimTarget_World. So a target is something to steer to only where that ray can reach it,
+// and only at the shape that blocks the ray: the Jar who needs light is hit on a 55 cm sphere
+// on its hammer, 2.4 m from the jar (BP_jRPG_NPC_JarNeedLight, freeAimTargetSphere), never on its body.
+constexpr int kChannelWorldInteractive = 16;  // ECC_GameTraceChannel3 (DefaultEngine.ini)
+constexpr int kResponseBlock = 2;
+
+bool blocks_aim_ray(Obj shape) {
+    if (!collides(shape)) return false;
+    engine::Call c(shape, "GetCollisionResponseToChannel");
+    if (!c) return false;
+    c.number_arg("Channel", kChannelWorldInteractive);
+    return c.invoke() && c.number().value_or(0) == kResponseBlock;
+}
+
+// A component's middle and a radius that stays inside it: the smallest half-extent of its bounds
+// (KismetSystemLibrary.GetComponentBounds). Meshes as well as shapes: barrels, crates, pots and the
+// paint-cage buttons are hit on their mesh (worldaim survey).
+std::optional<std::pair<Vec3, double>> component_bounds(Obj comp) {
+    engine::Call c = engine::Call::on_class("KismetSystemLibrary", "GetComponentBounds");
+    if (!c) return std::nullopt;
+    c.obj_arg("Component", comp);
+    if (!c.invoke()) return std::nullopt;
+    const auto origin = c.vec("Origin"), extent = c.vec("BoxExtent");
+    if (!origin || !extent) return std::nullopt;
+    return std::pair{*origin, std::min({extent->x, extent->y, extent->z})};
+}
+
+std::optional<Spot> world_spot(const Aim::WorldTarget& t) {
+    Obj a = engine::resolve(t.actor);
+    if (!a) return std::nullopt;
+    std::vector<std::pair<Vec3, double>> shapes;
+    for (const auto& r : t.shapes) {
+        Obj sh = engine::resolve(r);
+        if (!sh || !collides(sh)) continue;
+        if (auto b = component_bounds(sh)) shapes.push_back(*b);
+    }
+    if (shapes.empty()) {
+        // No shape of its own: whatever of it collides (meshes).
+        engine::Call b(a, "GetActorBounds");
+        if (b && b.bool_arg("bOnlyCollidingComponents", true).invoke()) {
+            const auto origin = b.vec("Origin"), extent = b.vec("BoxExtent");
+            if (origin && extent) return Spot{*origin, std::min({extent->x, extent->y, extent->z})};
+        }
+        if (auto v = actor_location(a)) return Spot{*v, 30};
+        return std::nullopt;
+    }
+    // The nearest-to-centre shape would do as well; the largest is the easiest to hit.
+    const auto best = std::max_element(shapes.begin(), shapes.end(), [](const auto& x, const auto& y) { return x.second < y.second; });
+    return Spot{best->first, best->second};
+}
+
+struct Candidate {
+    Obj actor;
+    core::AimOffset o;
+    Vec3 at;
+};
+
+// Whether the game's ray from the camera would hit this target first (nothing in front of it).
+bool ray_reaches(engine::Tracer& tracer, const View& view, double reach, const Candidate& c) {
+    if (!tracer) return false;
+    const Vec3 d{c.at.x - view.loc.x, c.at.y - view.loc.y, c.at.z - view.loc.z};
+    const double len = std::hypot(d.x, d.y, d.z);
+    if (len < 1 || len > reach) return false;
+    // Just past the shape's middle, so the line meets its near side.
+    const Vec3 end{c.at.x + d.x / len * 20, c.at.y + d.y / len * 20, c.at.z + d.z / len * 20};
+    const auto h = tracer.aim_ray(view.loc, end);
+    return h && h->blocking && h->actor == c.actor;
+}
+
+// The targets the shot can reach now, nearest to the crosshair first, or nearest to the camera
+// (by_distance); at most `limit` traces.
+std::vector<Candidate> reachable(engine::Tracer& tracer, const View& view, double reach, bool by_distance, int limit) {
+    std::vector<Candidate> cands;
+    for (const auto& t : g_aim.world_targets) {
+        const auto sp = world_spot(t);
+        Obj a = engine::resolve(t.actor);
+        if (sp && a) cands.push_back({a, offset_to(view, sp->at), sp->at});
+    }
+    const auto dist = [&](const Candidate& c) { return std::hypot(c.at.x - view.loc.x, c.at.y - view.loc.y, c.at.z - view.loc.z); };
+    std::sort(cands.begin(), cands.end(), [&](const Candidate& x, const Candidate& y) {
+        return by_distance ? dist(x) < dist(y) : std::hypot(x.o.yaw, x.o.pitch) < std::hypot(y.o.yaw, y.o.pitch);
+    });
+    std::vector<Candidate> out;
+    int traced = 0;
+    for (const Candidate& c : cands) {
+        if (++traced > limit) break;
+        if (ray_reaches(tracer, view, reach, c)) out.push_back(c);
+    }
+    return out;
+}
+
 void world_aim() {
     Obj pawn = engine::player_pawn();
     Obj comp = engine::obj_prop(pawn, "BP_FreeAimControlComponent");
@@ -379,7 +484,17 @@ void world_aim() {
             if (disabled && disabled.invoke() && disabled.boolean("IsDisabled").value_or(false)) continue;
             const auto p = actor_location(a);
             if (!p || !me || std::hypot(p->x - me->x, p->y - me->y, p->z - me->z) > reach) continue;
-            g_aim.world_targets.push_back(engine::ref(a));
+            Aim::WorldTarget t{engine::ref(a)};
+            for (Obj sh : engine::components_of(a, "PrimitiveComponent")) {
+                if (sh && blocks_aim_ray(sh)) t.shapes.push_back(engine::ref(sh));
+            }
+            const std::string cls = engine::class_name(a);
+            if (std::find(g_aim.logged_classes.begin(), g_aim.logged_classes.end(), cls) == g_aim.logged_classes.end()) {
+                g_aim.logged_classes.push_back(cls);
+                const auto sp = world_spot(t);
+                log::write("aim", std::format("world target {}: {} aim shapes, radius {:.0f}", cls, t.shapes.size(), sp ? sp->radius : 0));
+            }
+            g_aim.world_targets.push_back(std::move(t));
         }
         log::write("aim", std::format("world targets in reach ({:.0f}): {}", reach, g_aim.world_targets.size()));
     }
@@ -391,13 +506,46 @@ void world_aim() {
         g_aim.next_pulse = {};
         if (hit) log::write("aim", std::format("crosshair on {} [{}]", engine::name(hit), engine::class_name(hit)));
     }
+    if (now < g_aim.next_pulse) return;
+    Obj picked = engine::resolve(g_aim.picked);
+    if (picked && std::none_of(g_aim.world_targets.begin(), g_aim.world_targets.end(), [&](const auto& t) { return t.actor == g_aim.picked; })) {
+        picked = {};  // broken, switched off or out of reach: back to the nearest
+        g_aim.picked = {};
+    }
+    // On target; with one picked, only on that one (as in battle).
+    if (hit && (!picked || hit == picked)) {
+        audio::play(audio::Cue::AimOn);
+        g_aim.next_pulse = now + std::chrono::milliseconds(250);
+        return;
+    }
     const auto view = camera_view();
     if (!view) return;
-    std::vector<Obj> targets;
-    for (const auto& r : g_aim.world_targets) {
-        if (Obj a = engine::resolve(r)) targets.push_back(a);
+    std::optional<Candidate> chosen;
+    if (picked) {
+        // The picked one gets the tone even when something is in the way now: the player chose it.
+        for (const auto& t : g_aim.world_targets) {
+            if (!(t.actor == g_aim.picked)) continue;
+            if (const auto sp = world_spot(t)) chosen = Candidate{picked, offset_to(*view, sp->at), sp->at};
+        }
+    } else {
+        // Nearest to the crosshair first; the first one the game's ray would reach gets the tone.
+        engine::Tracer tracer(pawn);
+        for (const Candidate& c : reachable(tracer, *view, reach, false, 8)) {
+            chosen = c;
+            break;
+        }
     }
-    pulse(*view, hit, targets, {});
+    const engine::Ref cr = engine::ref(chosen ? chosen->actor : Obj{});
+    if (!(cr == g_aim.spoken_hover)) {
+        g_aim.spoken_hover = cr;
+        if (chosen) log::write("aim", std::format("tone towards {} [{}]", engine::name(chosen->actor), engine::class_name(chosen->actor)));
+    }
+    if (!chosen) {
+        g_aim.next_pulse = now + std::chrono::milliseconds(250);
+        return;
+    }
+    audio::play(audio::Cue::AimTone, core::aim_pan(chosen->o, view->half_fov), core::aim_pitch(chosen->o, view->half_vfov));
+    g_aim.next_pulse = now + std::chrono::milliseconds(core::aim_interval_ms(chosen->o));
 }
 
 Clock::time_point g_next_poll{};
@@ -482,6 +630,39 @@ void check_qtes() {
 namespace cues {
 
 bool battle_aiming() { return g_aim.aiming && !g_aim.world; }
+bool world_aiming() { return g_aim.aiming && g_aim.world; }
+
+// Mod + R1 / L1 while aiming in the world: the next or previous target the shot can reach from
+// here, nearest first, said with its distance. The list is made afresh on each press.
+void select_world_target(int step) {
+    Obj pawn = engine::player_pawn();
+    const double reach = engine::number_prop(engine::obj_prop(pawn, "BP_FreeAimControlComponent"), "AimReach").value_or(5000);
+    const auto view = camera_view();
+    if (!view) return;
+    engine::Tracer tracer(pawn);
+    const auto list = reachable(tracer, *view, reach, true, 64);
+    if (list.empty()) {
+        g_aim.picked = {};
+        speech::speak(strings::no_aim_targets, speech::Kind::Answer);
+        return;
+    }
+    int i = -1;
+    for (size_t k = 0; k < list.size(); ++k) {
+        if (engine::ref(list[k].actor) == g_aim.picked) i = static_cast<int>(k);
+    }
+    const int n = static_cast<int>(list.size());
+    i = i < 0 ? (step > 0 ? 0 : n - 1) : (i + step + n) % n;
+    const Candidate& c = list[static_cast<size_t>(i)];
+    g_aim.picked = engine::ref(c.actor);
+    g_aim.next_pulse = {};
+    const auto me = actor_location(pawn);
+    const int m = me ? static_cast<int>(std::lround(std::hypot(c.at.x - me->x, c.at.y - me->y, c.at.z - me->z) / 100)) : 0;
+    std::string name = nav::aim_target_name(c.actor);
+    if (!name.empty()) name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+    const std::string line = core::MessageBuilder().add(name).add(strings::metres(m)).add(strings::of(std::to_string(i + 1), std::to_string(n))).build();
+    log::write("aim", std::format("picked {} [{}]: {}", engine::name(c.actor), engine::class_name(c.actor), line));
+    speech::speak(line, speech::Kind::Answer);
+}
 
 std::vector<std::string> aim_point_names(Obj enemy) {
     std::vector<std::string> names;

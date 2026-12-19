@@ -39,6 +39,10 @@ std::string stains_from_textures(const std::vector<std::string>& textures);
 // A weapon's element icon, from its texture: "T_HUD_Icon_Element_LIGHTNING" -> "Lightning".
 std::string element_from_texture(std::string_view texture);
 
+// A tint's icon, from its texture: "T_UI_HealingTintB" -> "Small Healing Tint" (A: no size, S:
+// Strong), the names DT_Items_Consumables gives the items drawn with them.
+std::string tint_from_texture(std::string_view texture);
+
 // ASCII case-insensitive equality; enough for de-duplicating label parts.
 bool iequals(std::string_view a, std::string_view b);
 

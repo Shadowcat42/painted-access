@@ -172,6 +172,21 @@ struct Waypoint {
     bool standing = false;  // for Jump: from standing still at the edge, not a running jump
 };
 
+// A corner that has to be walked as planned: a turn between walking legs, at least one of them short
+// (the route is merged into long straight legs wherever the ground allows it) and rising or falling.
+// Cut by the usual 75 cm, the route met a rock's edge where it's 61 cm high instead of 36 cm, over
+// what the game walks up (Spring Meadows, before the second expedition flag, 2026-12-19).
+bool tight_corner(const std::vector<Waypoint>& route, size_t i);
+
+// Whether walking waypoint `i` counts as reached from `feet`: within 75 cm or already on the leg
+// after it; at a tight corner, within `tight` cm, or past it along its leg and that close to the side.
+bool walk_reached(const P3& feet, const std::vector<Waypoint>& route, size_t i, double tight);
+
+// Where auto-walk steers for walking waypoint `i`: the waypoint, but on a leg to or from a tight
+// corner a point on the leg just ahead, so it gets back on the planned line instead of heading
+// for the end from wherever it is.
+P3 walk_aim(const P3& feet, const std::vector<Waypoint>& route, size_t i);
+
 enum class PlanStatus : uint8_t { Idle, Searching, Found, Partial, Failed };
 std::string_view status_id(PlanStatus s);
 
@@ -224,6 +239,7 @@ private:
     };
     P3 pos(const Node& n) const;
     double h(const Node& n) const;
+    double closeness(const P3& p) const;  // for the partial route's end
     bool find_start(WorldOracle& o);
     void expand(WorldOracle& o, uint64_t key);
     void push(uint64_t from, int ix, int iy, double z, Move m, double cost, double drop, int link, bool over = false,
@@ -245,7 +261,7 @@ private:
     std::unordered_map<uint64_t, Node> nodes_;
     std::vector<Open> open_;  // a heap (std::push_heap with greater)
     uint64_t best_ = 0;
-    double best_h_ = 0;
+    double best_h_ = 0;  // the best partial end's closeness (closeness(), not the heuristic)
     size_t expansions_ = 0;
     std::vector<Waypoint> raw_, route_;
     size_t si_ = 0, sj_ = 0, sbest_ = 0;  // smoothing progress

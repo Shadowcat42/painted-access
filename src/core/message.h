@@ -28,4 +28,8 @@ private:
 // "2 Ice, Light". Empty items are skipped; empty result when there are none.
 std::string counted_list(const std::vector<std::string_view>& items);
 
+// Damage numbers with what each hit's popup said ("Weakness!", or empty), in order. One word for
+// them all comes last ("35, 17, Weakness!"); mixed, each follows its own number ("35 Weakness!, 17").
+std::string hit_list(const std::vector<std::string>& numbers, const std::vector<std::string>& words);
+
 }  // namespace e33::core

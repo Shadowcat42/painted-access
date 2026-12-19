@@ -626,6 +626,7 @@ struct Route {
     uint64_t last_progress = 0;
     int stuck = 0;
     P3 stuck_at;  // where the last stall was: the count resets 2 m from it
+    P3 step_said{1e18, 0, 0};  // where guide last said to jump up a step
     // Auto-moves.
     Act act = Act::None;
     size_t act_index = SIZE_MAX;
@@ -981,10 +982,11 @@ P3 guide_aim(const Me& m) {
     // stands on, and advance() moves past it only once the player moves. Aimed at, it kept guide
     // under its 2 m quiet distance, words and beacon both, until the stick moved (2026-12-15). A
     // move's take-off point (the next step isn't a walk) is kept.
-    while (i + 1 < w.size() && w[i + 1].move == Move::Walk && flat(m.feet, w[i].pos) < kNearCm) ++i;
+    // So is a tight corner, until it's reached: passed over, the aim led past the low part of a step.
+    while (i + 1 < w.size() && w[i + 1].move == Move::Walk && flat(m.feet, w[i].pos) < kNearCm && !core::tight_corner(w, i)) ++i;
     double dx = w[i].pos.x - m.feet.x, dy = w[i].pos.y - m.feet.y;
     double dist = std::hypot(dx, dy);
-    while (dist < kLookM && i + 1 < w.size() && w[i + 1].move == Move::Walk) {
+    while (dist < kLookM && i + 1 < w.size() && w[i + 1].move == Move::Walk && !core::tight_corner(w, i)) {
         const double lx = w[i + 1].pos.x - w[i].pos.x, ly = w[i + 1].pos.y - w[i].pos.y, len = std::hypot(lx, ly);
         if (len < 1) {
             ++i;
@@ -1035,8 +1037,8 @@ void advance(const Me& m) {
         const double fd = flat(m.feet, t.pos), dz = std::fabs(m.feet.z - t.pos.z);
         bool reached;
         if (t.move == Move::Walk || t.move == Move::Drop) {
-            reached = fd < 75 && dz < 150;
-            if (!reached && g_r.next + 1 < w.size() && dz < 150) reached = core::on_next_leg(p3(m.feet), t.pos, w[g_r.next + 1].pos);
+            // By ear nobody walks to the centimetre, so guide is easier to please than auto-walk.
+            reached = core::walk_reached(p3(m.feet), w, g_r.next, g_r.walking ? 12 : 40);
             if (t.move == Move::Drop) reached = reached && !m.falling;
         } else {
             reached = fd < 120 && dz < 120 && !m.falling && !m.custom;
@@ -1079,6 +1081,25 @@ bool floor_ahead(const Me& m, double dx, double dy, double ahead) {
     const Vec3 b{a.x, a.y, m.feet.z - step};
     const auto hit = t.line(a, b);
     return hit && hit->blocking;
+}
+
+// The step up in the way towards `to`: how much higher the first standable floor over 15 cm up is,
+// within 1 m ahead and no higher than a jump. Nothing if there's none.
+std::optional<double> step_ahead(const Me& m, const P3& to) {
+    const double d = flat(m.feet, to);
+    if (d < 1) return std::nullopt;
+    engine::Tracer t = tracer(m);
+    if (!t) return std::nullopt;
+    const auto& l = g_grid.settings().limits;
+    const double ux = (to.x - m.feet.x) / d, uy = (to.y - m.feet.y) / d, top = core::jump_apex(l);
+    for (double a = l.capsule_radius; a <= 100; a += 10) {
+        const double x = m.feet.x + ux * a, y = m.feet.y + uy * a;
+        const auto hit = t.line({x, y, m.feet.z + top}, {x, y, m.feet.z + 15});
+        if (!hit || !hit->blocking) continue;
+        if (hit->start_penetrating || hit->normal.z < l.walkable_floor_z) return std::nullopt;  // a wall
+        return hit->impact.z - m.feet.z;
+    }
+    return std::nullopt;
 }
 
 const LinkInfo* link_info(int id) {
@@ -1189,7 +1210,7 @@ void walk_frame(const Me& m) {
     set_sprint(m, sprint && auto_moves, now);
 
     if (to.move == Move::Walk || to.move == Move::Drop) {
-        stick_towards(bearing_to(m, to.pos));
+        stick_towards(bearing_to(m, to.move == Move::Walk ? core::walk_aim(p3(m.feet), w, g_r.next) : to.pos));
         return;
     }
     if (!auto_moves) {
@@ -1421,7 +1442,9 @@ void guide_frame(const Me& m, const Vec3& target) {
         const float pitch = 1.0f + static_cast<float>(std::clamp((aim.z - m.feet.z) / 600.0, -0.4, 0.4));
         cue(audio::Cue::Beacon, pan_for(bearing), pitch);
     }
-    if (flat(m.feet, aim) < 200) return;
+    // At a tight corner the last 2 m are the ones that matter, so there the words go on to 60 cm.
+    const bool tight = g_r.next < g_r.wps.size() && core::tight_corner(g_r.wps, g_r.next);
+    if (flat(m.feet, aim) < (tight ? 60 : 200)) return;
     const int sector = g_r.gate.update(now, word);
     int count = g_r.countdown.update(remaining / 100);
     if (sector >= 0 && !g_r.said_distance) count = -1;  // this sentence says the distance itself
@@ -1519,23 +1542,38 @@ void route_frame(const Me& m) {
         if (replan) start_plan(m, *target);
     }
 
+    // Held up: hasn't got 2 m from where it was in 4 s. (Not "closer to the target": routes change
+    // with every replan, and a detour goes away from the target for a while.) Being in the air
+    // doesn't count as getting on: auto-walk slid off the same rock every 4 s for half a minute,
+    // each slip restarted the clock, and it never knew it was stuck (Spring Meadows, 2026-12-19).
+    if (flat(m.feet, g_r.progress_at) > 200 || g_r.act != Act::None || m.custom || (g_planning && g_r.wps.empty())) {
+        g_r.progress_at = p3(m.feet);
+        g_r.last_progress = now;
+    }
+    const bool held_up = now - g_r.last_progress > 4000 && !m.falling;
+
     if (g_r.walking) {
-        // Stuck: hasn't got 75 cm from where it was in 4 s. (Not "closer to the target": routes
-        // change with every replan, and a detour goes away from the target for a while.)
         const double remaining = g_r.next < g_r.wps.size() ? along_route(m, g_r.wps.size() - 1) : flat(m.feet, p3(*target));
-        if (flat(m.feet, g_r.progress_at) > 75 || in_move || (g_planning && g_r.wps.empty())) {
-            g_r.progress_at = p3(m.feet);
-            g_r.last_progress = now;
-        }
         // Reaching waypoints doesn't reset the count: a detour's first ones can be within reach of
         // the stall spot, and the count stayed at 1 for 40 s (Lumière, 2026-12-14).
         if (g_r.stuck > 0 && flat(m.feet, g_r.stuck_at) > 200) g_r.stuck = 0;
-        if (now - g_r.last_progress > 4000) {
+        if (held_up) {
             g_r.stuck_at = p3(m.feet);
             log::write("nav", std::format("auto-walk made no progress; {:.0f} cm left (stuck {})", remaining, g_r.stuck + 1));
             if (++g_r.stuck >= 3) {
                 stop(strings::walk_stuck, speech::Kind::Event);
                 return;
+            }
+            // The first time, if a step up is in the way, jump: how the player got up that rock.
+            if (g_r.stuck == 1 && g_cfg.nav.auto_moves && g_r.next < g_r.wps.size()) {
+                const P3& to = g_r.wps[g_r.next].pos;
+                if (const auto up = step_ahead(m, to)) {
+                    log::write("nav", std::format("held up at a step of {:.0f} cm: jump pressed", *up));
+                    stick_towards(bearing_to(m, to));
+                    input::press_button(core::Button::Cross, jump_press_ms());
+                    g_r.last_progress = now;
+                    return;
+                }
             }
             // Look again around here, and keep away from where it stuck: 1.5 m round the point 75 cm
             // ahead, the whole gap and the player's own spot. With 75 cm the next route went one
@@ -1553,6 +1591,18 @@ void route_frame(const Me& m) {
         if (g_r.next < g_r.wps.size()) walk_frame(m);
         else stick_towards(bearing_to(m, p3(*target)));
         return;
+    }
+    // Guide: held up with a step ahead that's too high to walk up. Said once there.
+    if (held_up && g_r.next < g_r.wps.size() && g_r.wps[g_r.next].move == Move::Walk) {
+        g_r.last_progress = now;  // look again in 4 s
+        if (flat(m.feet, g_r.step_said) > 200 && beacon_allowed(m)) {
+            const auto up = step_ahead(m, guide_aim(m));
+            if (up && *up > g_grid.settings().limits.step_height) {
+                g_r.step_said = p3(m.feet);
+                log::write("nav", std::format("guide held up at a step of {:.0f} cm", *up));
+                speech::speak(strings::now(strings::jump_step(button(core::Button::Cross))), speech::Kind::Event);
+            }
+        }
     }
     guide_frame(m, *target);
 }
@@ -1666,7 +1716,8 @@ void play_glossary_cue_inner(size_t index) {
         case 20: audio::play(audio::Cue::Thing); break;
         case 21: audio::play(audio::Cue::Person); break;
         case 22: audio::play(audio::Cue::Exit); break;
-        default: audio::play(audio::Cue::Breakable); break;
+        case 23: audio::play(audio::Cue::Breakable); break;
+        default: audio::play(audio::Cue::Strike); break;
     }
 }
 

@@ -1,6 +1,8 @@
 ﻿// assetdump: reads the game's packed assets (IoStore .utoc/.ucas) and writes them as JSON, Blueprint
 // bytecode included, so the game's own logic can be read instead of guessed at.
 //
+//   assetdump mesh <out dir> <filter...>  static meshes' triangles as .obj (what "complex as simple" collides with)
+//   assetdump land <package list file> <x0> <x1> <y0> <y1>  landscape heights in that box: "x y z" per vertex
 //   assetdump list <filter...>            asset paths containing every filter (case-insensitive)
 //   assetdump dump <out dir> <filter...>  each matching asset as <out dir>/<path>.json
 //   assetdump raw <out dir> <filter...>   any matching packed file as it is (config .ini files)
@@ -33,7 +35,7 @@ static string GameDir(string repo) {
     return dir;
 }
 
-if (args.Length < 2 || (args[0] != "list" && args[0] != "dump" && args[0] != "raw" && args[0] != "find" && args[0] != "findin" && args[0] != "grep")) {
+if (args.Length < 2 || (args[0] != "list" && args[0] != "dump" && args[0] != "raw" && args[0] != "find" && args[0] != "findin" && args[0] != "grep" && args[0] != "mesh" && args[0] != "land")) {
     Console.Error.WriteLine("usage: assetdump list <filter...> | assetdump dump <out dir> <filter...>");
     return 2;
 }
@@ -74,6 +76,57 @@ if (args[0] == "raw") {
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllBytes(file, provider.SaveAsset(p));
         Console.WriteLine(file);
+    }
+    return 0;
+}
+
+if (args[0] == "land") {
+    var ci = System.Globalization.CultureInfo.InvariantCulture;
+    var box = args.Skip(2).Take(4).Select(a => double.Parse(a, ci)).ToArray();
+    foreach (var p in File.ReadLines(args[1]).Where(l => l.Length > 0)) {
+        foreach (var e in provider.LoadPackage(p).GetExports().Where(e => e.ExportType == "LandscapeComponent")) {
+            var root = e.GetOrDefault<CUE4Parse.UE4.Assets.Exports.UObject?>("AttachParent");
+            var at = root?.GetOrDefault("RelativeLocation", new CUE4Parse.UE4.Objects.Core.Math.FVector(0, 0, 0)) ?? new(0, 0, 0);
+            var sc = root?.GetOrDefault("RelativeScale3D", new CUE4Parse.UE4.Objects.Core.Math.FVector(1, 1, 1)) ?? new(1, 1, 1);
+            var rel = e.GetOrDefault("RelativeLocation", new CUE4Parse.UE4.Objects.Core.Math.FVector(0, 0, 0));
+            int quads = e.GetOrDefault("SubsectionSizeQuads", 63), subs = e.GetOrDefault("NumSubsections", 1);
+            double X(int i) => at.X + sc.X * (rel.X + i);
+            double Y(int j) => at.Y + sc.Y * (rel.Y + j);
+            if (X(0) > box[1] || X(quads * subs) < box[0] || Y(0) > box[3] || Y(quads * subs) < box[2]) continue;
+            var tex = e.GetOrDefault<CUE4Parse.UE4.Assets.Exports.Texture.UTexture2D?>("HeightmapTexture");
+            var mip = tex?.PlatformData?.Mips?.FirstOrDefault(m => m.BulkData?.Data != null);
+            Console.Error.WriteLine($"{e.Name} at {at} scale {sc} rel {rel} texture {tex?.Format} {mip?.SizeX}x{mip?.SizeY}");
+            if (mip == null) continue;
+            var bias = e.GetOrDefault("HeightmapScaleBias", new CUE4Parse.UE4.Objects.Core.Math.FVector4(0, 0, 0, 0));
+            int ox = (int)Math.Round(bias.Z * mip.SizeX), oy = (int)Math.Round(bias.W * mip.SizeY);
+            var d = mip.BulkData!.Data!;
+            for (int sj = 0; sj < subs; sj++) for (int j = 0; j <= quads; j++) for (int si = 0; si < subs; si++) for (int i = 0; i <= quads; i++) {
+                double x = X(si * quads + i), y = Y(sj * quads + j);
+                if (x < box[0] || x > box[1] || y < box[2] || y > box[3]) continue;
+                int o = ((oy + sj * (quads + 1) + j) * mip.SizeX + ox + si * (quads + 1) + i) * 4;  // BGRA: height in R (high), G (low)
+                double h = ((d[o + 2] << 8 | d[o + 1]) - 32768) / 128.0;
+                Console.WriteLine(string.Format(ci, "{0:F1} {1:F1} {2:F1}", x, y, at.Z + sc.Z * (rel.Z + h)));
+            }
+        }
+    }
+    return 0;
+}
+
+if (args[0] == "mesh") {
+    var meshFilters = args.Skip(2).ToArray();
+    foreach (var p in provider.Files.Keys.Where(p => p.EndsWith(".uasset") && meshFilters.All(f => p.Contains(f, StringComparison.OrdinalIgnoreCase))).Take(50).ToList()) {
+        foreach (var m in provider.LoadPackage(p).GetExports().OfType<CUE4Parse.UE4.Assets.Exports.StaticMesh.UStaticMesh>()) {
+            var lod = m.RenderData?.LODs?.FirstOrDefault(l => l.PositionVertexBuffer != null && l.IndexBuffer != null);
+            if (lod == null) continue;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var text = new System.Text.StringBuilder();
+            foreach (var v in lod.PositionVertexBuffer!.Verts) text.Append(string.Format(inv, "v {0} {1} {2}\n", v.X, v.Y, v.Z));
+            for (int i = 0; i + 2 < lod.IndexBuffer!.Length; i += 3) text.Append($"f {lod.IndexBuffer[i] + 1} {lod.IndexBuffer[i + 1] + 1} {lod.IndexBuffer[i + 2] + 1}\n");
+            Directory.CreateDirectory(args[1]);
+            var file = Path.Combine(args[1], m.Name + ".obj");
+            File.WriteAllText(file, text.ToString());
+            Console.WriteLine(file);
+        }
     }
     return 0;
 }

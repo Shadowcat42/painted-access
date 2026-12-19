@@ -45,5 +45,8 @@ Placement placement(const AimOffset& part, const AimOffset& centre);
 // is attached to ("upperarm_l"), or a separate target's class name: "helmet", "left upper arm",
 // "lamp". Empty when neither holds a known word (strings::part_words).
 std::string part_name(std::string_view component, std::string_view bone);
+// A world free-aim target's word from its class ("BP_EnviroDestructible_Barrel_A_C" -> "barrel"),
+// or "target" (strings::world_target_words).
+std::string world_target_word(std::string_view class_name);
 
 }  // namespace e33::core

@@ -3,6 +3,7 @@
 // MenuKeys and the UI layer speaks the replies, saves the ini and applies the config.
 //
 // Layout: a list of categories (and Help); Confirm opens one, Back returns, Back at the top closes.
+// The command categories hold groups (navigation, explore, battle, general), opened the same way.
 // Up and Down move. Left and Right change a value; Confirm flips a switch or steps a value. A
 // binding (a command's chord or key, or the mod button) is set by pressing it: Confirm asks for
 // it, and the next press is taken. An input another command already uses is swapped over to
@@ -54,7 +55,8 @@ private:
         AnnounceLayer, ButtonNames, ModButton, HoldMs, Damage,
         AutoMoves, LedgeGuard, Beacon, CueVolume, Directions, ClimbGuide, PadCommand, KeyCommand,
         Dialogue, Subtitles, GlossaryCue,
-        Explore, ExploreWalls, ExploreThings, ExplorePeople, ExploreExits, ExploreTraversal, ExploreBreakables
+        Explore, ExploreWalls, ExploreThings, ExplorePeople, ExploreExits, ExploreTraversal, ExploreBreakables,
+        WiderWindows, StrikeReach, StrikePing, Awareness
     };
     struct Item {
         Id id;
@@ -64,12 +66,15 @@ private:
     struct Category {
         std::string name;
         std::vector<Item> items;
+        std::vector<Category> groups;  // instead of items: a level of groups, each with its items
     };
 
     std::string label(const Item& it) const;
     std::string value(const Item& it) const;
     std::string describe_item(size_t i) const;
     std::string describe_category(size_t i) const;
+    std::string describe_group(size_t i) const;
+    const Category& current() const;  // the category or group whose items are listed
     MenuReply adjust(const Item& it, int dir);
     MenuReply start_capture(const Item& it);
     MenuReply bind_pad(Command c, std::optional<Button> b);
@@ -79,7 +84,9 @@ private:
     Config cfg_;
     std::vector<Category> cats_;
     bool in_category_ = false;
+    bool in_group_ = false;  // in a group's items (the category has groups)
     size_t cat_ = 0;
+    size_t grp_ = 0;
     size_t item_ = 0;
     Capture capture_ = Capture::None;
 };

@@ -13,7 +13,7 @@
 // - Lumina on the Lumina page (WBP_GM_LuminaElementShort): its cost and state, then
 //   LuminasList.NavigatedLuminaTooltip's description (lumina.cpp).
 // Page details: the skill tree's points and Rest Point notice; the weapons page's equipped weapon
-// card (EquippedWeaponTooltip). The character sheet
+// card (EquippedWeaponTooltip); the expedition flag's menu (rest_point.cpp). The character sheet
 // (WBP_GM_CharacterSheet, on every page here) is in sheet.cpp.
 #include <algorithm>
 #include <array>
@@ -35,9 +35,9 @@ namespace e33::ui::review {
 
 namespace {
 
-constexpr std::array<std::string_view, 7> kPages = {"WBP_GM_CharacterOverview_C", "WBP_GM_SkillsPanel_C", "WBP_Panel_SkillTree_C",
+constexpr std::array<std::string_view, 8> kPages = {"WBP_GM_CharacterOverview_C", "WBP_GM_SkillsPanel_C", "WBP_Panel_SkillTree_C",
                                                     "WBP_Panel_Pictos_C",         "WBP_Panel_Weapon_C",   "WBP_Panel_Stats_C",
-                                                    "WBP_GM_Luminas_Panel_C"};
+                                                    "WBP_GM_Luminas_Panel_C",     "WBP_SavePointMenu_C"};
 
 engine::Ref g_page;
 engine::Ref g_owner, g_button;  // what has focus: its buffer comes first
@@ -170,6 +170,9 @@ std::vector<Section> sections_of(Obj page) {
         if (std::string n = shown(engine::obj_prop(h, "TextBlock_AvailablePoint")); !n.empty())
             out.push_back({"", {std::format("{} {}", shown(engine::obj_prop(h, "CommonTextBlock_34")), n)}});
     }
+    // The expedition flag's menu: health, elixirs and tints, where you are (rest_point.cpp).
+    if (engine::is_a(page, "WBP_SavePointMenu_C"))
+        for (auto& s : rest_point::sections(page)) out.push_back(std::move(s));
     // The weapons page also shows the equipped weapon's card, beside the list (not in blacksmith mode).
     if (engine::is_a(page, "WBP_Panel_Weapon_C"))
         if (auto s = weapon_section(engine::obj_prop(page, "EquippedWeaponTooltip"))) out.push_back(std::move(*s));

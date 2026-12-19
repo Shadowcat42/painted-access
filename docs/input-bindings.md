@@ -31,24 +31,26 @@ names: X, Circle, Square, Triangle, Select, Start (the ini keeps its ids: cross,
 
 ## Mod commands (defaults; change them in the settings menu or `paintedaccess.ini`)
 
-The player's own layout, made the defaults on 2026-12-12. D-pad down is still free.
+The player's own layout, made the defaults on 2026-12-12 (2026-12-17: Stop dropped, since guide
+and autowalk stop when pressed again; repeat moved to Circle; help left to the settings menu and F1).
+D-pad left and down are free. In the settings menu the commands are grouped: Navigation, Explore
+and marks, Battle and menu pages, General.
 
 | Command | Controller (hold Select, then) | Keyboard |
 |---|---|---|
-| next item / previous item | R1 / L1 | `]` / `[` |
+| next item / previous item (while aiming in the world: next / previous target in reach) | R1 / L1 | `]` / `[` |
 | next category / previous category | R2 / L2 | Page Down / Page Up |
 | where is it (selected item's distance and direction) | X | `\` |
 | guide me (spoken turns along the path; again to stop) | Square | Home |
 | autowalk (again to stop) | Triangle | End |
-| stop | Circle | Delete |
 | facing (compass) | R3 | Insert |
 | snap camera to compass | right stick up | none |
 | snap camera left / right (next compass point) | right stick left / right | none |
 | ledge guard on/off | D-pad up | F6 |
 | objective (story point) | D-pad right | F8 |
 | settings menu (anywhere) | Start | F2 |
-| help (every binding), outside battle; in battle it's the settings menu's last entry | D-pad left | F1 |
-| repeat last line (anywhere) | D-pad down | F3 |
+| help (every binding), outside battle; also the settings menu's last entry | none | F1 |
+| repeat last line (anywhere) | Circle | F3 |
 | reset speech | L3 | F9 |
 | next / previous fighter, in battle (review lists); next / previous section on the victory screen and the menu pages (character, skills, skill tree, pictos) | right stick right / left | `]` / `[` |
 | next / previous detail of that fighter, or line of that section | right stick down / up | Page Down / Page Up |

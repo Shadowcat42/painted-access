@@ -130,6 +130,7 @@ Sound placeholder(Cue c) {
         case Cue::Person: return tones({{523, 523, 70, 15}, {659, 659, 90, 0}}, 0.45);      // two soft notes
         case Cue::Exit: return tones({{784, 392, 220, 0}}, 0.45);                           // a falling sweep
         case Cue::Breakable: return tones({{330, 300, 50, 0}}, 0.4);                        // a dull low knock
+        case Cue::Strike: return tones({{440, 440, 40, 10}, {880, 880, 60, 0}}, 0.5);      // a quick up-octave tap
         default: return {};
     }
 }
@@ -212,6 +213,7 @@ std::string_view cue_id(Cue c) {
         case Cue::Person: return "person";
         case Cue::Exit: return "exit";
         case Cue::Breakable: return "breakable";
+        case Cue::Strike: return "strike";
         default: return "?";
     }
 }

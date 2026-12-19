@@ -21,6 +21,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/aim.h"
 #include "core/marks.h"
 #include "core/message.h"
 #include "core/nav_math.h"
@@ -139,6 +140,16 @@ std::optional<TargetShape> target_shape(Obj a) {
     if (engine::is_a(a, "BP_GrapplePoint_C")) {
         if (auto t = sphere(engine::obj_prop(a, "InteractionRange"), 0.8)) return t;
     }
+    // A boulder in a passage is solid and over 6 m wide, so its middle can't be reached: arriving
+    // is standing at its edge (its collision's half width, plus the player's own and a step).
+    if (engine::is_a(a, "BP_DamageableLevelElement_Parent_C")) {
+        engine::Call b(a, "GetActorBounds");
+        if (b) b.bool_arg("bOnlyCollidingComponents", true);
+        if (b && b.invoke()) {
+            const auto at = b.vec("Origin"), e = b.vec("BoxExtent");
+            if (at && e && e->x > 25 && e->y > 25) return TargetShape{*at, std::max(e->x, e->y) + 100, e->z};
+        }
+    }
     return std::nullopt;
 }
 }  // namespace nav
@@ -205,6 +216,9 @@ int category_of(Obj o) {
     // Expedition flags (rest points): a plain Actor with the interaction interface, so none of the
     // object base classes catch it (BP_jRPG_SavePointDialog's parent is Actor; read with assetdump).
     else if (engine::is_a(o, "BP_jRPG_SavePointDialog_C")) cat = kObjects;
+    // Boulders that plug a passage until Paint Break shoots them (a plain Actor, so nothing above
+    // catches it). Unlisted, the chest behind one sounded like a route failure (2026-12-19).
+    else if (engine::is_a(o, "BP_DamageableLevelElement_Parent_C")) cat = kObjects;
     else if (engine::is_a(o, "BP_Holds_C")) cat = kObjects;  // climbing walls: only their entry holds are listed (scan)
     else if (engine::is_a(o, "BP_jRPG_InteractionObject_Base_C") || engine::is_a(o, "BP_InteractionObjectBase_C")) cat = kObjects;
     if (cat < 0 && engine::is_a(o, "Actor")) {
@@ -328,6 +342,10 @@ std::string label_for(Obj a, int cat) {
             }
             if (engine::is_a(a, "BP_jRPG_SavePointDialog_C")) {
                 mb.add(strings::expedition_flag);
+                break;
+            }
+            if (engine::is_a(a, "BP_DamageableLevelElement_Parent_C")) {
+                mb.add(engine::class_name(a).find("VersosDraft") != std::string::npos ? strings::candy_jar : strings::painted_boulder);
                 break;
             }
             mb.add(actor_name(a));
@@ -488,8 +506,13 @@ void scan(const Player& p) {
         const double d = flat_distance(p.pos, tp->pos);
         if (d > kScanRange) continue;
         if (cat == kObjects && looted_chest(a)) continue;
+        // Shot and crumbling: the game removes it some seconds later.
+        if (cat == kObjects && engine::bool_prop(a, "IsDestroyed").value_or(false)) continue;
         if (cat == kObjects && engine::is_a(a, "BP_Holds_C") && !entry_hold(a)) continue;
-        // Hidden actors are kept: the intro's Maelle is flagged hidden yet is the one to walk to.
+        // A beaten group: the game keeps the actor where it stood, hidden and without collision
+        // (OnEnemyBattleStateLoaded), and shows it again if it respawns at a rest.
+        if (cat == kEnemies && engine::bool_prop(a, "bHidden").value_or(false)) continue;
+        // Other hidden actors are kept: the intro's Maelle is flagged hidden yet is the one to walk to.
         // Logged once each, to learn which hidden ones are clutter.
         static std::set<std::string> logged_hidden;
         if (engine::bool_prop(a, "bHidden").value_or(false) && logged_hidden.insert(engine::name(a)).second) {
@@ -804,9 +827,6 @@ void on_command(Command c) {
             else route::start(g_selected, g_selected_name, walk);
             break;
         }
-        case Command::Stop:
-            route::stop(strings::stopped, speech::Kind::Answer);
-            break;
         case Command::LedgeGuard:
             route::toggle_ledge_guard();
             break;
@@ -911,6 +931,15 @@ std::optional<Pingable> pingable(Obj a, const engine::Vec3& from, bool interacta
 std::optional<engine::Vec3> target_point(Obj actor, const engine::Vec3& from) {
     const auto tp = find_target_point(actor, from);
     return tp ? std::optional<engine::Vec3>(tp->pos) : std::nullopt;
+}
+
+// A world free-aim target as a sighted player would call it: an enemy group or a talking character
+// by the game's own name (the Jar, the Portier), anything else by what it is ("barrel", "lamp").
+std::string aim_target_name(Obj a) {
+    const int cat = category_of(a);
+    if (cat == kEnemies) return label_for(a, kEnemies);
+    if (std::string shown = dialogue_name(a); !shown.empty()) return shown;
+    return core::world_target_word(engine::class_name(a));
 }
 
 }  // namespace nav

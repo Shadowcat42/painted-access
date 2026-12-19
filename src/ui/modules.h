@@ -86,6 +86,9 @@ struct TargetShape {
     double half_height = 0;
 };
 std::optional<TargetShape> target_shape(Obj actor);
+// A world free-aim target's spoken name: the game's name for enemies and talking characters, else
+// what it is ("barrel").
+std::string aim_target_name(Obj actor);
 }  // namespace nav
 
 // Routes on the mod's own map, auto-moves, sound cues, ledge guard, and the
@@ -164,6 +167,13 @@ void frame();  // every engine tick; runs at about 20 Hz
 void play_wall_sample(core::HumDir d);  // the sound glossary: half a second of that direction's hum
 }  // namespace explore
 
+// Optional assists beyond parity, all off by default: wider defense windows, strike reach, the
+// strike ping, enemy awareness. (assists.cpp)
+namespace assists {
+void set_config(const core::Config& config);
+void frame();  // every engine tick; runs at about 10 Hz
+}  // namespace assists
+
 namespace battle {
 void on_activated(Obj screen);
 void tick();
@@ -172,6 +182,7 @@ void on_review(core::Command c);  // next/previous fighter or line in the review
 void speak_mechanic();            // mod + X: the current character's gauge (Overcharge, Stains...)
 void set_config(const core::Config& config);
 void on_manager_event(Obj self);  // a battle manager function ran: that manager is the live one
+void on_damage_popup(Obj widget);  // a widget was constructed: a damage number's "Weakness!", "Resistant"...
 void on_action_banner_hidden(Obj banner);  // WBP_HUD_BattleActionTooltip_C.Disappear ran
 Obj manager();           // the live battle manager while a battle is on, else null
 Obj reviewed_fighter();  // the character picked in the review lists, if any
@@ -196,6 +207,14 @@ std::string produced_stains(Obj root);  // a skill's stain icons as words, "" if
 bool open();                      // such a page is up
 void on_review(core::Command c);  // fighter: section; line: a line in it
 }  // namespace review
+
+// The expedition flag's menu: its title, the party's health, elixirs and tints. (rest_point.cpp)
+namespace rest_point {
+void on_activated(Obj screen);
+void before_focus();  // focus is about to be read: the title comes first
+void tick();          // says what changed (resting, healing)
+std::vector<review::Section> sections(Obj menu);
+}  // namespace rest_point
 
 // The character sheet on the menu pages. (sheet.cpp)
 namespace lumina {
@@ -225,6 +244,10 @@ void on_qte_window(Obj qte);    // WBP_HUD_QTE_C.OnAppearAnimationFinished: the 
 void frame();                   // every engine tick: attack kinds, jump counter window, free aim
 void reset();                   // a battle starts or ends
 bool battle_aiming();            // free aim is open in battle
+// While aiming in the world: mod + R1 / L1 step through the targets the shot can reach, nearest
+// first ("Lamp, 12 metres"); the tone and the on-target tick then follow that one.
+bool world_aiming();
+void select_world_target(int step);
 // While aiming in battle: a line per aim point after the enemy's centre ("head, upper"), in the
 // order the review lines use; empty when not aiming.
 std::vector<std::string> aim_point_names(Obj enemy);

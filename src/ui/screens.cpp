@@ -255,6 +255,9 @@ std::string read_skill_tree(Obj p) {
     return mb.build();
 }
 
+// The line above a list on the expedition flag's menu: "Select fast travel point."
+std::string read_list_heading(Obj list) { return text_of(named_widget(list, "WBP_HeadingText_Title")); }
+
 // Class names and fields from the SDK (see docs/ui-map.md, "Coverage").
 const std::vector<Spec>& specs() {
     static const std::vector<Spec> s = {
@@ -275,6 +278,9 @@ const std::vector<Spec>& specs() {
         // XP and loot counters tick up for a moment; read the final numbers once.
         {"WBP_HUD_GM_EndBattle_Panel_C", {}, Mode::Context, results::summary, 1200},
         {"WBP_MM_LoadScreen_C", {"ScreenHeading"}, Mode::Context, nullptr, 0, true},
+        // The expedition flag's Fast Travel and Challenges lists: the line above each.
+        {"WBP_SpawnPointListWidget_C", {}, Mode::Context, read_list_heading, 0, true},
+        {"WBP_ChallengesListWidget_C", {}, Mode::Context, read_list_heading, 0, true},
         {"WBP_CinematicControls_C", {}, Mode::Context, read_cinematic_controls},
         {"WBP_SequencerTitleWidget_C", {}, Mode::Context, read_title_card, 300},
         {"WBP_Tooltip_BattleScreen_C", {"TooltipName", "TooltipDescription"}, Mode::Queue},
@@ -405,6 +411,7 @@ namespace screens {
 
 void on_activated(Obj screen) {
     review::on_activated(screen);
+    rest_point::on_activated(screen);
     if (engine::is_a(screen, "WBP_GameMenu_v3_C")) g_sheet_said.clear();
     const Spec* spec = spec_for(screen);
     if (!spec) {
@@ -456,6 +463,7 @@ void on_subtitle(Obj widget) {
 
 void tick() {
     subtitle_frame();
+    rest_point::tick();
     for (size_t i = 0; i < g_watches.size();) {
         Obj o = engine::resolve(g_watches[i].ref);
         if (!o) {

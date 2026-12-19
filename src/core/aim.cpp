@@ -116,4 +116,12 @@ std::string part_name(std::string_view component, std::string_view bone) {
     return side.empty() ? std::string(word) : strings::sided(side, word);
 }
 
+std::string world_target_word(std::string_view class_name) {
+    const std::string cls = lower(class_name);
+    for (const auto& w : strings::world_target_words) {
+        if (cls.find(w.key) != std::string::npos) return std::string(w.word);
+    }
+    return std::string(strings::world_target_unknown);
+}
+
 }  // namespace e33::core

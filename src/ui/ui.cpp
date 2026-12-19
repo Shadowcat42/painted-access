@@ -97,6 +97,7 @@ void on_event(Obj self, int event_id) {
             break;
         case kConstruct:
             cues::on_construct(self);
+            battle::on_damage_popup(self);
             break;
         case kSubtitle:
             screens::on_subtitle(self);
@@ -156,6 +157,7 @@ void apply_settings(const core::Config& c) {
     battle::set_config(c);
     route::set_config(c);
     explore::set_config(c);
+    assists::set_config(c);
     audio::set_volume(c.nav.cue_volume / 100.0);
     std::ofstream out{g_ini_path, std::ios::binary | std::ios::trunc};
     out << core::config_text(c);
@@ -326,6 +328,11 @@ void run_commands() {
             case core::Command::Mechanic:
                 battle::speak_mechanic();
                 break;
+            case core::Command::NextItem:
+            case core::Command::PreviousItem:
+                if (cues::world_aiming()) cues::select_world_target(c == core::Command::NextItem ? 1 : -1);
+                else nav::on_command(c);
+                break;
             case core::Command::Explore:
                 if (module_off("explore")) speech::speak(strings::feature_fault(strings::feature_explore), speech::Kind::Answer);
                 else explore::toggle();
@@ -379,6 +386,7 @@ void on_tick() {
     timed("nav frame", strings::feature_nav, [] { nav::frame(); });
     timed("explore", strings::feature_explore, [] { explore::frame(); });
     timed("combat cues", strings::feature_combat_cues, [] { cues::frame(); });
+    timed("assists", strings::feature_assists, [] { assists::frame(); });
     static auto last = std::chrono::steady_clock::time_point{};
     const auto now = std::chrono::steady_clock::now();
     if (now - last < std::chrono::milliseconds(100)) return;
@@ -419,6 +427,7 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     battle::set_config(config);
     route::set_config(config);
     explore::set_config(config);
+    assists::set_config(config);
     nav::set_marks_path(ini_path.parent_path() / "paintedaccess_marks.txt");
     engine::watch_function("BP_OnFocusReceived", kFocusReceived);
     engine::watch_function("BP_OnActivated", kActivated);

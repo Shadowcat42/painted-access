@@ -167,6 +167,19 @@ whether every active buff (passives from pictos?) is actually shown on the HUD.
 - **Buff names:** Dumper-7 renamed the property "Name" to "Name_0" (it clashes with UObject's own
   Name), so the reader found nothing. The real name is "Name".
 
+**Affinities (2026-12-19, from the game's scripts; not yet seen in a log).** Each hit makes its own
+WBP_HUD_DamageFeedback (SpawnDamagePopupFromDamages), whose Construct passes the hook. Beside the
+number it writes BattleDamages.BaseTypeAffinity: 2 "Weakness!" (damage x1.5), 3 "Resistant" (x0.5),
+4 "Nullified" (x0), 5 "Absorbed"; nothing for 1, neutral (ST_BattleTooltips; the enum's values
+don't follow its names' numbers). `battle::on_damage_popup` queues the word; check_hp joins it to the
+HP drop, or says it alone after 250 ms when no health was lost. A critical (IsCriticalHit, gold number)
+is said after its number. The element (FinalAttackElement; its icon shows for all but Physical) goes
+only to the damage log, the last review list: every popup this battle, newest first, up to 100
+(user, 2026-12-19: a log rather than a setting). Each line names the attacker (SourceCharacter),
+except for DamageReason 2 BuffEffect and 6 Lumina; a status's popup shows its own name
+(TextBlock_ReasonFeedback, "Burn"), read instead. The battle HUD object stands for it in the list.
+"Damage log" is said on cycling to it, before the newest hit; it isn't a line of its own.
+
 ## Dynamic buffers (2026-12-08)
 
 The buffer list is rebuilt on every press from what's on screen. While a skill, item or gradient
@@ -234,7 +247,53 @@ on that poll. The dead enemies' HP is logged at battle end to check this.
   BP_FreeAimShooterBattleComponent.IsAiming; shots cost AP (shown on the AP counter).
 - World: BP_FreeAim (BP_FreeAimControlComponent on the world character), IsInFreeAimMode; the
   crosshair tints whenever FreeAimTargetData.HitActor is set. Shootable things implement
-  BPI_FreeAimTarget_World.
+  BPI_FreeAimTarget_World. UpdateFreeAim traces from the aim camera straight ahead for AimReach
+  (180 m seen) on TraceTypeQuery5, WorldInteractive (ECC_GameTraceChannel3, DefaultEngine.ini), and
+  keeps the hit actor only if it's a target. Walls (BlockAll) block that channel. The target is
+  often a small shape away from the actor's centre: the Jar who needs light (Spring Meadows quest)
+  is hit on freeAimTargetSphere, 55 cm, on its hammer 2.4 m out; it's disabled until the quest
+  starts (IsFreeAimTargetDisabled).
+- Mod, world (2026-12-17): the tone points at the shape that blocks the aim ray (its shape
+  components answering Block on WorldInteractive, largest first; else its colliding bounds), and
+  only at targets the ray can reach: nearest to the crosshair first, each checked with the same
+  trace from the camera (up to 8 a pulse). The tick while on target is the game's own HitActor.
+  Before, it pointed at every target's centre within 180 m, walls or not (63 at the Jar), so it
+  could never lead onto the hammer. Logged: each target class once (shapes, radius), "tone towards".
+- Aim spots (2026-12-17, from the survey below): any part blocking the ray, mesh or shape
+  (K2_GetComponentsByClass PrimitiveComponent, GetCollisionResponseToChannel), placed at its bounds'
+  middle with its smallest half-extent as the radius (KismetSystemLibrary.GetComponentBounds); the
+  largest such part. Nothing blocking: the actor's colliding bounds.
+- Picking (user, 2026-12-17): mod + R1 / L1 while aiming step through the targets the ray reaches
+  from here, nearest first: "Lamp, 12 metres, 1 of 3". The tone then follows the picked one, even
+  if something steps in front, and the tick plays only when the crosshair is on it. A picked target
+  that breaks or leaves reach is dropped. Names: the game's own for enemy groups and talking
+  characters (the Jar, the Portier), else by class (strings::world_target_words).
+- Battle, same rule (user, 2026-12-17): with an enemy picked in the review lists, the tick plays
+  only while the crosshair is on that enemy. Before, it kept ticking on the previous one while the
+  tone came from the new one.
+
+**World target survey (2026-12-17).** `assetdump grep BPI_FreeAimTarget_World`, then each parent
+class's children; dumped to assets/worldaim, read by tools/assetdump/worldaim_survey.py
+(assets/worldaim/survey.md). WorldInteractive is blocked only by the BlockAll and Destructible
+profiles or a component's own responses; the FreeAimTarget profile doesn't block it.
+- Breakable props (BP_EnviroDestructible_Props: barrels, crates, pots, books, crystal, mirror, toy
+  blocks, toy box; Destructible profile): hit on the mesh. Probably most of the 63 at the Jar.
+- Breakable lamps (BP_Parent_BreakableLamp): an 86 cm sphere.
+- Paint-cage targets (BP_FreeAimTarget_Parent / _Button / _Trigger): hit on a sphere or half-sphere
+  mesh. Used in Flying Waters cutscenes' levels and Verso's drafts. Shape name only; what it looks
+  like in game is unconfirmed.
+- Quest characters: the Jar who needs light (55 cm sphere on the hammer), the Spirit Portier
+  (25 cm sphere: the smallest found).
+- BP_GPE_AttackTrigger (50 cm sphere) and children: a line-trace variant, the door-maze trigger,
+  the crow in the Visages bonus level.
+- Sirène's jellyfish platforms (BP_GPE_Jellyfish): a 150 cm sphere and a cylinder.
+- Visages' moving eye (86 cm sphere); a blue whale (five 4 m spheres) and a manta ray (20 cm).
+- World enemies (BP_jRPG_Enemy_World_Base_Seamless, ~200 classes): FreeAimBoxCollision is sized to
+  the enemy's bounds at run time (UpdateFreeAimCollisionBox); the export doesn't show it blocking
+  WorldInteractive, so what the ray hits on an enemy is checked in play (the log's target lines).
+- BP_WorldSkill_Syph_Arrow names the interface but has nothing blocking; BP_Destructible_Mirror
+  (Gestral Village) and the crystal and mirror props have no parts of their own (set by the parent
+  or the placed actor).
 - Weak points (BP_FreeAimTargetPart: Body, Head, Legs, Custom, with DamageMultiplier) are invisible
   collision shapes, drawn only in debug. A hit on one shows only in the damage number.
 - Mod: speech on start; a steady tick plus the enemy's name while on target; otherwise a tone from

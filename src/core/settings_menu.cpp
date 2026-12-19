@@ -35,14 +35,30 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
                      {{Id::AutoMoves}, {Id::LedgeGuard}, {Id::Beacon}, {Id::CueVolume}, {Id::Directions}, {Id::ClimbGuide},
                       {Id::Explore}, {Id::ExploreWalls}, {Id::ExploreThings}, {Id::ExplorePeople}, {Id::ExploreExits},
                       {Id::ExploreTraversal}, {Id::ExploreBreakables}}});
-    Category pad{std::string(strings::cat_pad_commands), {}};
-    Category keys{std::string(strings::cat_key_commands), {}};
-    for (size_t i = 0; i < kCommandCount; ++i) {
-        pad.items.push_back({Id::PadCommand, static_cast<Command>(i)});
-        keys.items.push_back({Id::KeyCommand, static_cast<Command>(i)});
+    cats_.push_back({std::string(strings::cat_assists), {{Id::WiderWindows}, {Id::StrikeReach}, {Id::StrikePing}, {Id::Awareness}}});
+    // Commands, in groups by where they're used.
+    struct Group {
+        std::string_view name;
+        std::vector<Command> cmds;
+    };
+    const std::vector<Group> groups = {
+        {strings::group_navigation,
+         {Command::NextItem, Command::PreviousItem, Command::NextCategory, Command::PreviousCategory, Command::WhereIsItem,
+          Command::Guide, Command::AutoWalk, Command::Facing, Command::SnapCamera, Command::SnapCameraLeft,
+          Command::SnapCameraRight, Command::LedgeGuard, Command::Objective}},
+        {strings::group_explore, {Command::Explore, Command::DropMark, Command::DeleteMark, Command::RenameMark}},
+        {strings::group_battle, {Command::NextFighter, Command::PreviousFighter, Command::NextLine, Command::PreviousLine, Command::Mechanic}},
+        {strings::group_general, {Command::Settings, Command::RepeatLast, Command::ResetSpeech, Command::Help}},
+    };
+    for (const Id id : {Id::PadCommand, Id::KeyCommand}) {
+        Category cat{std::string(id == Id::PadCommand ? strings::cat_pad_commands : strings::cat_key_commands), {}, {}};
+        for (const auto& g : groups) {
+            Category sub{std::string(g.name), {}, {}};
+            for (Command cmd : g.cmds) sub.items.push_back({id, cmd});
+            cat.groups.push_back(std::move(sub));
+        }
+        cats_.push_back(std::move(cat));
     }
-    cats_.push_back(std::move(pad));
-    cats_.push_back(std::move(keys));
     // Every sound cue by name; Confirm plays it.
     Category glossary{std::string(strings::cat_glossary), {}};
     for (size_t i = 0; i < strings::cue_names.size(); ++i) glossary.items.push_back({Id::GlossaryCue, Command::Count, i});
@@ -76,6 +92,10 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::ExploreExits: return std::string(strings::set_explore_exits);
         case Id::ExploreTraversal: return std::string(strings::set_explore_traversal);
         case Id::ExploreBreakables: return std::string(strings::set_explore_breakables);
+        case Id::WiderWindows: return std::string(strings::set_wider_windows);
+        case Id::StrikeReach: return std::string(strings::set_strike_reach);
+        case Id::StrikePing: return std::string(strings::set_strike_ping);
+        case Id::Awareness: return std::string(strings::set_awareness);
         case Id::PadCommand:
         case Id::KeyCommand: return command_label(it.cmd);
     }
@@ -113,6 +133,10 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::ExploreExits: return onoff(cfg_.nav.explore_exits);
         case Id::ExploreTraversal: return onoff(cfg_.nav.explore_traversal);
         case Id::ExploreBreakables: return onoff(cfg_.nav.explore_breakables);
+        case Id::WiderWindows: return onoff(cfg_.assists.wider_windows);
+        case Id::StrikeReach: return onoff(cfg_.assists.strike_reach);
+        case Id::StrikePing: return onoff(cfg_.assists.strike_ping);
+        case Id::Awareness: return std::string(strings::awareness_values[static_cast<size_t>(cfg_.assists.awareness)]);
         case Id::PadCommand: {
             const auto& b = cfg_.pad[static_cast<size_t>(it.cmd)];
             return b ? std::string(cfg_.button_name(*b)) : std::string(strings::unbound);
@@ -125,8 +149,18 @@ std::string SettingsMenu::value(const Item& it) const {
     return {};
 }
 
+const SettingsMenu::Category& SettingsMenu::current() const {
+    const Category& c = cats_[cat_];
+    return c.groups.empty() ? c : c.groups[grp_];
+}
+
+std::string SettingsMenu::describe_group(size_t i) const {
+    const auto& g = cats_[cat_].groups;
+    return MessageBuilder().add(g[i].name).add(strings::position(static_cast<int>(i), static_cast<int>(g.size()))).build();
+}
+
 std::string SettingsMenu::describe_item(size_t i) const {
-    const auto& items = cats_[cat_].items;
+    const auto& items = current().items;
     return MessageBuilder()
         .add(label(items[i]))
         .add(value(items[i]))
@@ -142,7 +176,9 @@ std::string SettingsMenu::describe_category(size_t i) const {
 
 MenuReply SettingsMenu::open() {
     in_category_ = false;
+    in_group_ = false;
     cat_ = 0;
+    grp_ = 0;
     item_ = 0;
     capture_ = Capture::None;
     return {MessageBuilder().add(strings::settings_title).add(describe_category(0)).build()};
@@ -166,13 +202,37 @@ MenuReply SettingsMenu::press(MenuKey k) {
             case MenuKey::Right:
                 if (cat_ == cats_.size()) return {{}, false, false, true};  // Help
                 in_category_ = true;
+                in_group_ = false;
+                grp_ = 0;
                 item_ = 0;
+                if (!cats_[cat_].groups.empty()) return {MessageBuilder().add(cats_[cat_].name).add(describe_group(0)).build()};
                 return {MessageBuilder().add(cats_[cat_].name).add(describe_item(0)).build()};
             case MenuKey::Back: return {std::string(strings::settings_closed), false, true};
             default: return {};
         }
     }
-    const auto& items = cats_[cat_].items;
+    // A category's list of groups.
+    if (!cats_[cat_].groups.empty() && !in_group_) {
+        const size_t count = cats_[cat_].groups.size();
+        switch (k) {
+            case MenuKey::Up:
+                if (grp_ > 0) --grp_;
+                return {describe_group(grp_)};
+            case MenuKey::Down:
+                if (grp_ + 1 < count) ++grp_;
+                return {describe_group(grp_)};
+            case MenuKey::Confirm:
+            case MenuKey::Right:
+                in_group_ = true;
+                item_ = 0;
+                return {MessageBuilder().add(current().name).add(describe_item(0)).build()};
+            case MenuKey::Back:
+                in_category_ = false;
+                return {describe_category(cat_)};
+            default: return {};
+        }
+    }
+    const auto& items = current().items;
     const Item& it = items[item_];
     switch (k) {
         case MenuKey::Up:
@@ -196,6 +256,10 @@ MenuReply SettingsMenu::press(MenuKey k) {
             if (it.id == Id::KeyCommand) return bind_key(it.cmd, 0);
             return {};
         case MenuKey::Back:
+            if (in_group_) {
+                in_group_ = false;
+                return {describe_group(grp_)};
+            }
             in_category_ = false;
             return {describe_category(cat_)};
     }
@@ -233,6 +297,12 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
         case Id::ExploreExits: cfg_.nav.explore_exits = !cfg_.nav.explore_exits; break;
         case Id::ExploreTraversal: cfg_.nav.explore_traversal = !cfg_.nav.explore_traversal; break;
         case Id::ExploreBreakables: cfg_.nav.explore_breakables = !cfg_.nav.explore_breakables; break;
+        case Id::WiderWindows: cfg_.assists.wider_windows = !cfg_.assists.wider_windows; break;
+        case Id::StrikeReach: cfg_.assists.strike_reach = !cfg_.assists.strike_reach; break;
+        case Id::StrikePing: cfg_.assists.strike_ping = !cfg_.assists.strike_ping; break;
+        case Id::Awareness:
+            cfg_.assists.awareness = static_cast<Awareness>((static_cast<int>(cfg_.assists.awareness) + dir + 3) % 3);
+            break;
         case Id::Directions:
             cfg_.nav.directions = cfg_.nav.directions == DirectionWords::Compass ? DirectionWords::Camera : DirectionWords::Compass;
             break;
@@ -266,7 +336,7 @@ MenuReply SettingsMenu::start_capture(const Item& it) {
 
 MenuReply SettingsMenu::pad_button(Button b) {
     if (capture_ != Capture::PadButton) return {};
-    const Item& it = cats_[cat_].items[item_];
+    const Item& it = current().items[item_];
     if (b == cfg_.mod_button) {
         capture_ = Capture::None;
         return {std::string(strings::cancelled)};
@@ -282,7 +352,7 @@ MenuReply SettingsMenu::pad_button(Button b) {
 
 MenuReply SettingsMenu::key(int vk) {
     if (capture_ != Capture::Key) return {};
-    const Item& it = cats_[cat_].items[item_];
+    const Item& it = current().items[item_];
     if (vk == kEscape) {
         capture_ = Capture::None;
         return {std::string(strings::cancelled)};

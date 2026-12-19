@@ -29,7 +29,7 @@ constexpr uint32_t bit(Button b) { return 1u << static_cast<unsigned>(b); }
 // Mod commands. Order matches strings::command_names.
 enum class Command : uint8_t {
     NextItem, PreviousItem, NextCategory, PreviousCategory, WhereIsItem,
-    Guide, AutoWalk, Stop, Facing, SnapCamera, SnapCameraLeft, SnapCameraRight, LedgeGuard, Objective, Help, Settings, RepeatLast, ResetSpeech,
+    Guide, AutoWalk, Facing, SnapCamera, SnapCameraLeft, SnapCameraRight, LedgeGuard, Objective, Help, Settings, RepeatLast, ResetSpeech,
     NextFighter, PreviousFighter, NextLine, PreviousLine, Mechanic,
     Explore, DropMark, DeleteMark, RenameMark,
     Count
@@ -77,6 +77,20 @@ struct NavConfig {
 //   Instant: each number as it appears; no health line after (the review lists have it).
 enum class DamageMode : uint8_t { Each, Total, Instant };
 
+// [assists] enemy_awareness: how readily enemies in the world notice the player.
+//   Normal: as the game has it. Reduced: they see half as far and take twice as long to notice.
+//   None: they never notice; walking into one, or striking it, still starts the battle.
+enum class Awareness : uint8_t { Normal, Reduced, None };
+
+// [assists]: help beyond what a sighted player gets, for a player who wants it. All off by default
+// (the user's call, 2026-12-17): unlike the rest of the mod, these change the game, not just read it.
+struct AssistConfig {
+    bool wider_windows = false;  // dodge and parry windows as wide as on Story difficulty
+    bool strike_reach = false;   // the world strike reaches further and wider
+    bool strike_ping = false;    // a ping from an enemy within strike reach
+    Awareness awareness = Awareness::Normal;
+};
+
 struct Config {
     Button mod_button = Button::Share;
     ButtonNames names = ButtonNames::PlayStation;  // the preset button_names was set from
@@ -86,6 +100,7 @@ struct Config {
     bool read_dialogue = true;   // [speech] dialogue: conversation boxes are read as they appear
     bool read_subtitles = true;  // [speech] subtitles: lines spoken with no box (in battle, cutscenes)
     NavConfig nav;
+    AssistConfig assists;
     std::array<std::string, kButtonCount> button_names;      // what speech calls each button
     std::array<std::optional<Button>, kCommandCount> pad{};  // chord button, pressed while the mod button is held
     std::array<int, kCommandCount> keys{};                   // virtual-key code, 0 = none
@@ -118,6 +133,7 @@ bool bindable_key(int vk);
 std::string_view command_id(Command c);
 std::string_view button_id(Button b);
 std::string_view climb_guide_id(ClimbGuide g);  // its ini value
+std::string_view awareness_id(Awareness a);     // its ini value
 std::optional<Button> parse_button(std::string_view name);  // PlayStation or Xbox names
 std::optional<int> parse_key(std::string_view name);        // 0 for "none"
 std::string key_ini_name(int vk);

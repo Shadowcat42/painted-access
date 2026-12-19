@@ -639,6 +639,24 @@ std::optional<bool> bool_prop(Obj o, std::string_view prop) {
     return (rd<uint8_t>(at(o, p), byte_off) & mask) != 0;
 }
 
+bool set_number_prop(Obj o, std::string_view prop, double v) {
+    const Prop* p = typed_prop(o, prop, {"DoubleProperty", "FloatProperty"});
+    if (!p) return false;
+    char* where = const_cast<char*>(at(o, p));
+    if (p->type == "FloatProperty") *reinterpret_cast<float*>(where) = static_cast<float>(v);
+    else *reinterpret_cast<double*>(where) = v;
+    return true;
+}
+
+bool set_bool_prop(Obj o, std::string_view prop, bool v) {
+    const Prop* p = typed_prop(o, prop, {"BoolProperty"});
+    if (!p) return false;
+    auto* byte = reinterpret_cast<uint8_t*>(const_cast<char*>(at(o, p))) + rd<uint8_t>(p->field, L::fbool_byte_offset);
+    const auto mask = rd<uint8_t>(p->field, L::fbool_field_mask);
+    *byte = v ? static_cast<uint8_t>(*byte | mask) : static_cast<uint8_t>(*byte & ~mask);
+    return true;
+}
+
 std::optional<uint8_t> byte_prop(Obj o, std::string_view prop) {
     const Prop* p = typed_prop(o, prop, {"ByteProperty", "EnumProperty"});
     if (!p || p->element_size != 1) return std::nullopt;
@@ -825,6 +843,19 @@ std::optional<double> number_field(StructRef s, std::string_view field) {
     if (const Prop* p = struct_member(s, field, "FloatProperty"))
         return static_cast<double>(rd<float>(static_cast<const char*>(s.data) + p->offset, 0));
     return std::nullopt;
+}
+
+bool set_number_field(StructRef s, std::string_view field, double v) {
+    char* base = static_cast<char*>(const_cast<void*>(s.data));
+    if (const Prop* p = struct_member(s, field, "DoubleProperty")) {
+        *reinterpret_cast<double*>(base + p->offset) = v;
+        return true;
+    }
+    if (const Prop* p = struct_member(s, field, "FloatProperty")) {
+        *reinterpret_cast<float*>(base + p->offset) = static_cast<float>(v);
+        return true;
+    }
+    return false;
 }
 
 StructRef struct_field(StructRef s, std::string_view field) {
@@ -1278,9 +1309,11 @@ Obj Call::obj(std::string_view name) const {
 
 std::optional<double> Call::number(std::string_view name) const {
     void* field = nullptr;
-    const void* at = param(name, {"DoubleProperty", "FloatProperty", "IntProperty", "ByteProperty"}, &field);
+    const void* at = param(name, {"DoubleProperty", "FloatProperty", "IntProperty", "ByteProperty", "EnumProperty"}, &field);
     if (!at) return std::nullopt;
-    const std::string& t = describe(field).type;
+    const auto& d = describe(field);
+    const std::string& t = d.type;
+    if (t == "EnumProperty" && d.element_size == 4) return static_cast<double>(rd<int32_t>(at, 0));
     if (t == "DoubleProperty") return rd<double>(at, 0);
     if (t == "FloatProperty") return static_cast<double>(rd<float>(at, 0));
     if (t == "IntProperty") return static_cast<double>(rd<int32_t>(at, 0));
@@ -1396,6 +1429,19 @@ std::optional<Hit> Tracer::visible(const Vec3& a, const Vec3& b) {
     return read_hit(channel_line_);
 }
 
+// The game's free-aim ray in the world: LineTraceSingle on TraceTypeQuery5 (BP_FreeAim's
+// PerformFreeAimRaycast passes 4), the WorldInteractive channel (ECC_GameTraceChannel3 in
+// DefaultEngine.ini; trace types are Visibility, Camera, then the game's trace channels in order).
+constexpr int kTraceWorldInteractive = 4;
+
+std::optional<Hit> Tracer::aim_ray(const Vec3& a, const Vec3& b) {
+    if (!ok_ || !channel_line_) return std::nullopt;
+    channel_line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b)
+        .number_arg("TraceChannel", kTraceWorldInteractive).bool_arg("bIgnoreSelf", true).array_arg("ActorsToIgnore", ignored_buf());
+    if (!channel_line_.invoke()) return std::nullopt;
+    return read_hit(channel_line_);
+}
+
 std::optional<Hit> Tracer::capsule(const Vec3& a, const Vec3& b, double radius, double half_height) {
     if (!ok_) return std::nullopt;
     capsule_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b)
@@ -1428,6 +1474,17 @@ std::vector<Obj> actors_of_class(Obj ctx, std::string_view cls) {
 
 std::vector<Obj> actors_with_interface(Obj ctx, std::string_view iface) {
     return actor_query(ctx, "GetAllActorsWithInterface", "Interface", iface, g_interface_buffer);
+}
+
+std::vector<Obj> components_of(Obj actor, std::string_view cls_name) {
+    static ArrayBuffer buf;  // handed back each call: the engine's assignment frees the last one
+    Obj cls = find_class(cls_name);
+    if (!actor || !cls) return {};
+    Call c(actor, "K2_GetComponentsByClass");
+    c.obj_arg("ComponentClass", cls).array_arg("ReturnValue", buf);
+    if (!c.invoke()) return {};
+    buf = c.array("ReturnValue");
+    return c.obj_array("ReturnValue");
 }
 
 void watch_function(std::string_view function_name, int event_id) { g_watch_names[std::string(function_name)] = event_id; }

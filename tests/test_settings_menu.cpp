@@ -19,15 +19,34 @@ SettingsMenu in_category(size_t cat, Config c = default_config()) {
     m.press(MenuKey::Confirm);
     return m;
 }
+
+// Into a command category's group (0 = Navigation, 2 = Battle and menu pages).
+SettingsMenu in_group(size_t cat, size_t group) {
+    auto m = in_category(cat);
+    for (size_t i = 0; i < group; ++i) m.press(MenuKey::Down);
+    m.press(MenuKey::Confirm);
+    return m;
+}
 }  // namespace
+
+TEST_CASE("settings menu: command categories hold groups") {
+    SettingsMenu m;
+    m.open();
+    for (int i = 0; i < 5; ++i) m.press(MenuKey::Down);
+    CHECK(m.press(MenuKey::Confirm).speech == "Controller commands, Navigation, 1 of 4");
+    CHECK(m.press(MenuKey::Down).speech == "Explore and marks, 2 of 4");
+    CHECK(m.press(MenuKey::Confirm).speech == "Explore and marks, Explore sounds, right stick down, 1 of 4");
+    CHECK(m.press(MenuKey::Back).speech == "Explore and marks, 2 of 4");
+    CHECK(m.press(MenuKey::Back).speech == "Controller commands, 6 of 9");
+}
 
 TEST_CASE("settings menu: opening and moving through categories") {
     SettingsMenu m;
-    CHECK(m.open().speech == "Settings, Speech, 1 of 8");
-    CHECK(m.press(MenuKey::Up).speech == "Speech, 1 of 8");  // stays at the top
-    CHECK(m.press(MenuKey::Down).speech == "Controller, 2 of 8");
+    CHECK(m.open().speech == "Settings, Speech, 1 of 9");
+    CHECK(m.press(MenuKey::Up).speech == "Speech, 1 of 9");  // stays at the top
+    CHECK(m.press(MenuKey::Down).speech == "Controller, 2 of 9");
     for (int i = 0; i < 10; ++i) m.press(MenuKey::Down);
-    CHECK(m.press(MenuKey::Down).speech == "Help, 8 of 8");
+    CHECK(m.press(MenuKey::Down).speech == "Help, 9 of 9");
     CHECK(m.press(MenuKey::Confirm).help);
     const auto back = m.press(MenuKey::Back);
     CHECK(back.closed);
@@ -41,7 +60,7 @@ TEST_CASE("settings menu: a switch flips and says its new value") {
     CHECK(r.changed);
     CHECK(r.speech == "off");
     CHECK_FALSE(m.config().nav.ledge_guard);
-    CHECK(m.press(MenuKey::Back).speech == "Navigation, 4 of 8");
+    CHECK(m.press(MenuKey::Back).speech == "Navigation, 4 of 9");
 }
 
 TEST_CASE("settings menu: direction words switch between camera and compass") {
@@ -98,7 +117,7 @@ TEST_CASE("settings menu: button names switch every button's name") {
 }
 
 TEST_CASE("settings menu: binding a chord swaps with the command that had it") {
-    auto m = in_category(4);  // controller commands, first is next item (R1)
+    auto m = in_group(5, 0);  // controller commands, navigation: first is next item (R1)
     CHECK(m.press(MenuKey::Confirm).speech == "Press a button for Next item. Select cancels.");
     CHECK(m.capture() == Capture::PadButton);
     const auto r = m.pad_button(Button::L1);  // previous item's
@@ -110,8 +129,7 @@ TEST_CASE("settings menu: binding a chord swaps with the command that had it") {
 }
 
 TEST_CASE("settings menu: a battle command may share a world command's button") {
-    auto m = in_category(4);
-    for (size_t i = 0; i < idx(Command::NextFighter); ++i) m.press(MenuKey::Down);
+    auto m = in_group(5, 2);  // battle: first is next fighter
     m.press(MenuKey::Confirm);
     const auto r = m.pad_button(Button::Square);  // guide's, a world command
     CHECK(r.speech == "Square");
@@ -119,7 +137,7 @@ TEST_CASE("settings menu: a battle command may share a world command's button") 
 }
 
 TEST_CASE("settings menu: the mod button cancels a capture; Square or Backspace unbinds") {
-    auto m = in_category(4);
+    auto m = in_group(5, 0);
     m.press(MenuKey::Confirm);
     CHECK(m.pad_button(Button::Share).speech == "Cancelled");
     CHECK(m.config().pad[0] == Button::R1);
@@ -128,7 +146,7 @@ TEST_CASE("settings menu: the mod button cancels a capture; Square or Backspace 
 }
 
 TEST_CASE("settings menu: keys are captured, checked and swapped") {
-    auto m = in_category(5);  // keyboard commands, next item (])
+    auto m = in_group(6, 0);  // keyboard commands, navigation: next item (])
     CHECK(m.press(MenuKey::Confirm).speech == "Press a key for Next item. Escape cancels, Backspace unbinds.");
     CHECK(m.key(0x0D).speech == "That key can't be used. Press another, or Escape.");  // Enter
     CHECK(m.capture() == Capture::Key);
@@ -179,23 +197,13 @@ TEST_CASE("config text: what the menu writes reads back the same") {
     CHECK(r.keys == c.keys);
 }
 
-TEST_CASE("defaults: settings on Options and F2, help on D-pad left") {
+TEST_CASE("defaults: settings on Options and F2, help on F1 only") {
     const Config c = default_config();
     CHECK(c.pad[idx(Command::Settings)] == Button::Options);
     CHECK(c.keys[idx(Command::Settings)] == 0x71);
-    CHECK(c.pad[idx(Command::Help)] == Button::DpadLeft);
+    CHECK_FALSE(c.pad[idx(Command::Help)]);
+    CHECK(c.keys[idx(Command::Help)] == 0x70);
     CHECK(parse_config(default_config_text()).problems.empty());
-}
-
-TEST_CASE("an ini from before the settings menu: help leaves Options for it") {
-    const Config old = parse_config("[controller_commands]\nhelp = options\n");
-    CHECK(old.pad[idx(Command::Help)] == Button::DpadLeft);
-    CHECK(old.pad[idx(Command::Settings)] == Button::Options);
-    CHECK(old.problems.empty());
-    // Chosen on purpose in a file that knows the settings command: kept, and settings loses it.
-    const Config chosen = parse_config("[controller_commands]\nhelp = options\nsettings = dpad_down\n");
-    CHECK(chosen.pad[idx(Command::Help)] == Button::Options);
-    CHECK(chosen.pad[idx(Command::Settings)] == Button::DpadDown);
 }
 
 TEST_CASE("settings menu: speech switches and the sound glossary") {
@@ -205,12 +213,54 @@ TEST_CASE("settings menu: speech switches and the sound glossary") {
     CHECK_FALSE(m.config().read_subtitles);
     SettingsMenu g;
     g.open();
-    for (int i = 0; i < 6; ++i) g.press(MenuKey::Down);
+    for (int i = 0; i < 7; ++i) g.press(MenuKey::Down);
     const auto cat = g.press(MenuKey::Confirm);
-    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 24");
+    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 25");
     g.press(MenuKey::Down);
     const auto r = g.press(MenuKey::Confirm);
     CHECK(r.play_cue == 1);
     CHECK_FALSE(r.changed);
     CHECK(r.speech.empty());
+}
+
+
+TEST_CASE("settings menu: assists start off, awareness cycles both ways") {
+    auto m = in_category(4);
+    CHECK(m.config().assists.awareness == Awareness::Normal);
+    CHECK_FALSE(m.config().assists.wider_windows);
+    CHECK_FALSE(m.config().assists.strike_reach);
+    CHECK_FALSE(m.config().assists.strike_ping);
+    const auto first = m.press(MenuKey::Up);
+    CHECK(first.speech == "Wider dodge and parry windows, off, 1 of 4");
+    const auto on = m.press(MenuKey::Confirm);
+    CHECK(on.changed);
+    CHECK(on.speech == "on");
+    CHECK(m.config().assists.wider_windows);
+    CHECK(m.press(MenuKey::Down).speech == "Longer strike reach, off, 2 of 4");
+    CHECK(m.press(MenuKey::Down).speech == "Strike range ping, off, 3 of 4");
+    CHECK(m.press(MenuKey::Down).speech == "Enemy awareness, normal, 4 of 4");
+    CHECK(m.press(MenuKey::Right).speech == "reduced");
+    CHECK(m.press(MenuKey::Right).speech == "none");
+    CHECK(m.press(MenuKey::Right).speech == "normal");
+    CHECK(m.press(MenuKey::Left).speech == "none");
+    CHECK(m.config().assists.awareness == Awareness::None);
+}
+
+TEST_CASE("config text: assists read back the same") {
+    Config c = default_config();
+    CHECK(parse_config(config_text(c)).assists.awareness == Awareness::Normal);
+    c.assists.wider_windows = true;
+    c.assists.strike_reach = true;
+    c.assists.strike_ping = true;
+    c.assists.awareness = Awareness::Reduced;
+    const Config r = parse_config(config_text(c));
+    CHECK(r.problems.empty());
+    CHECK(r.assists.wider_windows);
+    CHECK(r.assists.strike_reach);
+    CHECK(r.assists.strike_ping);
+    CHECK(r.assists.awareness == Awareness::Reduced);
+    CHECK(parse_config("[assists]\nenemy_awareness = None\n").assists.awareness == Awareness::None);
+    const Config bad = parse_config("[assists]\nenemy_awareness = sleepy\n");
+    CHECK(bad.assists.awareness == Awareness::Normal);
+    CHECK(bad.problems.size() == 1);
 }

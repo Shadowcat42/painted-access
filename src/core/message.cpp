@@ -45,4 +45,18 @@ std::string counted_list(const std::vector<std::string_view>& items) {
     return out;
 }
 
+std::string hit_list(const std::vector<std::string>& numbers, const std::vector<std::string>& words) {
+    const auto word = [&](size_t i) { return i < words.size() ? words[i] : std::string(); };
+    bool alike = true;
+    for (size_t i = 1; i < numbers.size(); ++i) alike = alike && word(i) == word(0);
+    std::string out;
+    for (size_t i = 0; i < numbers.size(); ++i) {
+        if (i) out += ", ";
+        out += numbers[i];
+        if (!alike && !word(i).empty()) out += " " + word(i);
+    }
+    if (alike && !numbers.empty() && !word(0).empty()) out += ", " + word(0);
+    return out;
+}
+
 }  // namespace e33::core

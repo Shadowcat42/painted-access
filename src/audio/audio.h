@@ -23,6 +23,8 @@ enum class Cue : uint8_t {
     // Explore mode: the wall hum (a seamless loop, played through set_loop), and the pings for
     // loot, other things to use, people and exits.
     Wall, Loot, Thing, Person, Exit, Breakable,
+    // Assists: an enemy within strike reach.
+    Strike,
     Count
 };
 inline constexpr size_t kCueCount = static_cast<size_t>(Cue::Count);

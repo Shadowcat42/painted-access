@@ -46,13 +46,39 @@ struct HpWatch {
     double pending = 0;
     Clock::time_point since{};
     std::vector<double> hits;  // each drop since the last line, in order
+    std::vector<std::string> words;  // what each of those hits' popups said ("Weakness!"), or empty
+    std::vector<bool> crits;         // which of them were critical
     bool break_full = false;
 };
 core::DamageMode g_damage_mode = core::DamageMode::Each;
 // Instant mode: who the last number was spoken for, and when, so a burst on one fighter names it once.
 void* g_instant_who = nullptr;
 std::chrono::steady_clock::time_point g_instant_at{};
+std::string g_instant_word;  // the affinity said in that burst: repeated only when it changes
 std::unordered_map<void*, HpWatch> g_hp;
+// Affinity words and criticals from damage popups (on_damage_popup), waiting for the HP drop they
+// belong to. One with no drop (nullified, absorbed, taken by a shield) is said on its own.
+struct HitPopup {
+    void* stats = nullptr;
+    std::string who, word;
+    bool crit = false;
+    Clock::time_point at{};
+};
+std::vector<HitPopup> g_popups;
+std::vector<std::string> g_damage_log;  // this battle's hits, newest first: a review list
+constexpr size_t kDamageLogMax = 100;
+
+// What the popups said of a fighter's hit just seen, and done with.
+HitPopup take_popups(void* stats) {
+    HitPopup out;
+    for (const auto& a : g_popups) {
+        if (a.stats != stats) continue;
+        if (out.word.empty()) out.word = a.word;
+        out.crit = out.crit || a.crit;
+    }
+    std::erase_if(g_popups, [&](const auto& a) { return a.stats == stats; });
+    return out;
+}
 
 // Status effects as the HUD shows them: a buff counts only while one of its slot widgets on the
 // portrait or overhead bar is visible (BuffSlotWidgets). Internal buffs the game uses for its own
@@ -547,12 +573,21 @@ bool check_hp(Obj manager, bool flush) {
         if (hp != w.pending) {
             if (hp < w.pending) {
                 w.hits.push_back(w.pending - hp);
+                const HitPopup said = take_popups(stats.p);
+                const std::string& word = said.word;
+                w.words.push_back(word);
+                w.crits.push_back(said.crit);
                 if (g_damage_mode == core::DamageMode::Instant) {
                     // Each number as its popup appears. The fighter's name comes first unless the
                     // last number was for the same fighter moments ago.
                     const std::string number = format_number(w.pending - hp);
                     const bool same = g_instant_who == stats.p && now - g_instant_at < std::chrono::milliseconds(1500);
-                    const std::string line = same ? number : core::MessageBuilder().add(info_of(c).name).add(number).build();
+                    core::MessageBuilder hit;
+                    if (!same) hit.add(info_of(c).name);
+                    hit.add(said.crit ? strings::critical_hit(number) : number);
+                    if (!same || word != g_instant_word) hit.add(word);
+                    const std::string line = hit.build();
+                    g_instant_word = word;
                     g_instant_who = stats.p;
                     g_instant_at = now;
                     log::write("battle", std::format("hit {}", line));
@@ -575,14 +610,22 @@ bool check_hp(Obj manager, bool flush) {
             if (lost > 0 && g_damage_mode != core::DamageMode::Instant) {  // instant: already said
                 if (g_damage_mode == core::DamageMode::Each && !w.hits.empty()) {
                     // One part: the builder drops a part equal to the one before ("2, 2, 2").
-                    std::string each;
-                    for (double h : w.hits) each += (each.empty() ? "" : ", ") + format_number(h);
-                    mb.add(each);
+                    std::vector<std::string> numbers;
+                    for (size_t k = 0; k < w.hits.size(); ++k) {
+                        const std::string n = format_number(w.hits[k]);
+                        numbers.push_back(k < w.crits.size() && w.crits[k] ? strings::critical_hit(n) : n);
+                    }
+                    mb.add(core::hit_list(numbers, w.words));
                 } else {
                     mb.add(format_number(lost));
+                    const auto crits = static_cast<size_t>(std::count(w.crits.begin(), w.crits.end(), true));
+                    if (crits) mb.add(strings::criticals(crits, w.hits.size()));
+                    for (const std::string& word : w.words) mb.add(word);  // equal neighbours are said once
                 }
             }
             w.hits.clear();
+            w.words.clear();
+            w.crits.clear();
             // Only the numbers the game popped up: the health itself is in the review lists, so it
             // isn't repeated. Instant mode said the damage numbers already.
             if (lost < 0) mb.add(strings::healed(format_number(-lost)));
@@ -599,6 +642,35 @@ bool check_hp(Obj manager, bool flush) {
         next[stats.p] = w;
     }
     g_hp = std::move(next);
+    // Popups no HP drop claimed: the hit took no health, or its drop was read just before the popup.
+    for (auto it = g_popups.begin(); it != g_popups.end();) {
+        if (!flush && now - it->at < std::chrono::milliseconds(250)) {
+            ++it;
+            continue;
+        }
+        const HitPopup a = *it;
+        it = g_popups.erase(it);
+        if (auto w = g_hp.find(a.stats); w != g_hp.end() && !w->second.words.empty() && w->second.words.back().empty() &&
+                                         g_damage_mode != core::DamageMode::Instant) {
+            w->second.words.back() = a.word;  // its line is still to come
+            if (a.crit) w->second.crits.back() = true;
+            continue;
+        }
+        const bool same = g_instant_who == a.stats && now - g_instant_at < std::chrono::milliseconds(1500);
+        const bool repeat = same && g_instant_word == a.word;
+        g_instant_who = a.stats;
+        g_instant_at = now;
+        g_instant_word = a.word;
+        if (repeat && !a.crit) continue;
+        core::MessageBuilder mb;
+        if (!same) mb.add(a.who);
+        if (a.crit) mb.add(strings::critical);
+        if (!repeat) mb.add(a.word);
+        const std::string line = mb.build();
+        log::write("battle", std::format("popup alone {}", line));
+        speech::speak(line, speech::Kind::Event);
+        spoke = true;
+    }
     return spoke;
 }
 
@@ -611,6 +683,7 @@ std::vector<std::string> review_lines(Obj fighter, Obj manager);
 std::vector<std::string> timeline_lines(Obj manager);
 std::vector<std::string> buffer_lines(Obj o, Obj manager) {
     if (o == manager) return timeline_lines(manager);
+    if (o == engine::resolve(g_hud)) return g_damage_log;  // its name is said on cycling to it
     for (const auto& b : g_skill_buffers) {
         if (engine::resolve(b.button) == o) return b.lines;
     }
@@ -686,7 +759,7 @@ std::vector<std::string> timeline_lines(Obj manager) {
 
 // Buffers in order. While a skill, item or gradient wheel is open: only its skills. Once a skill is
 // chosen (its tooltip shows while you target): that skill, then the timeline and the fighters.
-// Otherwise the timeline, then the fighters.
+// Otherwise the timeline, then the fighters. The damage log comes last, once something was hit.
 std::vector<Obj> review_fighters(Obj manager) {
     // In free aim the lists are for picking a target: the living enemies, nothing else.
     if (cues::battle_aiming()) {
@@ -705,6 +778,8 @@ std::vector<Obj> review_fighters(Obj manager) {
             if (c && info_of(c).hp > 0) out.push_back(c);
         }
     }
+    // The damage log last, so one step back from the first entry reaches it; the HUD stands for it.
+    if (Obj hud = engine::resolve(g_hud); hud && !g_damage_log.empty()) out.push_back(hud);
     return out;
 }
 
@@ -867,6 +942,7 @@ void on_review_inner(core::Command c) {
         g_review.line = 0;
         if (moving_fighter || it == fighters.end()) {
             core::MessageBuilder mb;
+            if (fighters[k] == engine::resolve(g_hud)) mb.add(strings::damage_log);
             mb.add(buffer_lines(fighters[k], manager)[0]);
             if (n > 1) mb.add(strings::position(static_cast<int>(k), static_cast<int>(n)));
             const std::string text = mb.build();
@@ -901,6 +977,10 @@ void reset_battle() {
     g_review = {};
     g_enemies.clear();
     g_hp.clear();
+    g_popups.clear();
+    g_damage_log.clear();
+    g_instant_who = nullptr;
+    g_instant_word.clear();
     g_skill_buffers.clear();
     g_statuses.clear();
     g_banner_said.clear();
@@ -929,6 +1009,58 @@ void on_manager_event(Obj self) {
     log::write("battle", "battle manager announced itself");
     reset_battle();
     g_manager = r;
+}
+
+// The number over a fighter that was hit (WBP_HUD_DamageFeedback, one per hit). Beside it the game
+// writes how the target takes that element, from BaseTypeAffinity: "Weakness!" in its own text,
+// "Resistant", "Nullified" or "Absorbed" in another; nothing when neutral. Construct fills both
+// before this runs, so the words are the game's, in its language. A critical's number is gold, and
+// an element other than Physical has its icon beside it. All of it goes to the damage log; speech
+// leaves the element out (user, 2026-12-19).
+void on_damage_popup(Obj widget) {
+    if (!engine::is_a(widget, "WBP_HUD_DamageFeedback_C")) return;
+    Obj damages = engine::obj_prop(widget, "BattleDamages");
+    const int affinity = engine::byte_prop(damages, "BaseTypeAffinity").value_or(0);
+    Obj who = engine::obj_prop(widget, "Actor_Reference");
+    Obj stats = stats_of(who);
+    if (!stats) return;
+    std::string word;
+    if (affinity >= 2 && affinity < static_cast<int>(strings::affinities.size())) {
+        Obj block = engine::obj_prop(widget, affinity == 2 ? "TextBlock_SecondFeedback_Weak" : "TextBlock_SecondFeedback_Resistant");
+        word = engine::text_prop(block, "Text").value_or("");
+        if (word.empty()) word = strings::affinities[static_cast<size_t>(affinity)];
+    }
+    const std::string number = text_of_prop(widget, "DamageText");  // hidden (empty) at 0
+    const bool crit = !number.empty() && engine::bool_prop(damages, "IsCriticalHit").value_or(false);
+    Obj icon = engine::obj_prop(widget, "Element_Picture");
+    // No icon means Physical; any other element without one isn't named.
+    size_t e = engine::byte_prop(damages, "FinalAttackElement").value_or(0);
+    if (e != 1 && (!icon || hidden(icon))) e = 0;
+    const std::string_view element = e < strings::elements.size() ? strings::elements[e] : std::string_view{};
+    const std::string name = info_of(who).name;
+    // Who did it, as the battle shows it. Not for a status or a Lumina (EDamageReason 2 BuffEffect, 6
+    // Lumina): nobody is seen hitting then, and a status's popup says its own name ("Burn").
+    const std::string cause = text_of_prop(widget, "TextBlock_ReasonFeedback");
+    const int reason = engine::byte_prop(damages, "DamageReason").value_or(0);
+    Obj source = engine::obj_prop(damages, "SourceCharacter");
+    const std::string by = source && !(source == stats) && cause.empty() && reason != 2 && reason != 6
+                               ? engine::text_prop(source, "CharacterDisplayName").value_or("") : std::string();
+    core::MessageBuilder mb;
+    mb.add(by.empty() ? name : strings::hit_by(by, name));
+    mb.add(cause);
+    if (number.empty()) mb.add(element);
+    else mb.add(element.empty() ? number : strings::elemental(number, element));
+    if (crit) mb.add(strings::critical);
+    mb.add(word);
+    const std::string line = mb.build();
+    log::write("battle", std::format("damage popup: {} (affinity {}, element {}, reason {})", line, affinity, e, reason));
+    if (!number.empty() || !word.empty()) {
+        g_damage_log.insert(g_damage_log.begin(), line);
+        if (g_damage_log.size() > kDamageLogMax) g_damage_log.pop_back();
+        // Reading the log: stay on the same hit as newer ones push it down.
+        if (g_review.fighter == g_hud) ++g_review.line;
+    }
+    if (crit || !word.empty()) g_popups.push_back({stats.p, name, word, crit, Clock::now()});
 }
 
 void on_action_banner_hidden(Obj banner) {

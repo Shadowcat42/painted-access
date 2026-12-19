@@ -127,9 +127,27 @@ TEST_CASE("weapon element icons by texture") {
     CHECK(element_from_texture("T_UI_LuneStain_FIRE").empty());
 }
 
+TEST_CASE("tint icons by texture") {
+    CHECK(tint_from_texture("T_UI_HealingTintB") == "Small Healing Tint");
+    CHECK(tint_from_texture("T_UI_EnergyTintA") == "Energy Tint");
+    CHECK(tint_from_texture("T_UI_ReviveTintS") == "Strong Revive Tint");
+    CHECK(tint_from_texture("T_UI_HealingElixir").empty());
+    CHECK(tint_from_texture("T_UI_").empty());
+    CHECK(tint_from_texture("").empty());
+}
+
 TEST_CASE("counted list") {
     CHECK(counted_list({"Ice", "Ice", "Light", "Light"}) == "2 Ice, 2 Light");
     CHECK(counted_list({"Ice", "Light", "Ice"}) == "2 Ice, Light");
     CHECK(counted_list({"Fire", "", "Earth"}) == "Fire, Earth");
     CHECK(counted_list({}).empty());
+}
+
+TEST_CASE("damage numbers carry what their popups said") {
+    CHECK(hit_list({"35"}, {"Weakness!"}) == "35, Weakness!");
+    CHECK(hit_list({"2", "2", "2"}, {"", "", ""}) == "2, 2, 2");
+    CHECK(hit_list({"35", "17"}, {"Resistant", "Resistant"}) == "35, 17, Resistant");
+    CHECK(hit_list({"35", "17"}, {"Weakness!", ""}) == "35 Weakness!, 17");
+    CHECK(hit_list({"35", "17"}, {}) == "35, 17");
+    CHECK(hit_list({}, {}) == "");
 }

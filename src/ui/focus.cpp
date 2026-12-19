@@ -262,6 +262,14 @@ std::optional<std::string> describe_slot(Obj owner) {
     return mb.build();
 }
 
+// Upgrade Attributes and Learn Skills on the expedition flag's menu: the star (WBP_NotificationBullet)
+// shown from a level gained until the page is looked at.
+bool notified(Obj owner) {
+    for (const char* name : {"AttributesNotificationBullet", "SkillsNotificationBullet"})
+        if (Obj b = engine::obj_prop(owner, name); b && !hidden(b)) return true;
+    return false;
+}
+
 Description describe(Obj button) {
     Description d;
     core::MessageBuilder mb;
@@ -278,6 +286,19 @@ Description describe(Obj button) {
         mb.add(position_of(owner));
         d.text = mb.build();
         d.page = settings_category(owner);
+        return d;
+    }
+
+    // A challenge on the expedition flag's menu (WBP_ChallengeEntry): its name and, as in the
+    // settings, a value changed with left and right.
+    if (owner && engine::is_a(owner, "WBP_ChallengeEntry_C")) {
+        mb.add(text_of_prop(owner, "ChallengeLabel"));
+        d.selector = engine::obj_prop(owner, "ChallengeSelector");
+        if (d.selector) {
+            d.value = value_text(d.selector);
+            mb.add(value_text(d.selector, false));
+        }
+        d.text = mb.add(position_of(owner)).build();
         return d;
     }
 
@@ -411,8 +432,17 @@ Description describe(Obj button) {
         }
     }
     mb.add(label);
+    mb.add_if(notified(owner), strings::notified);
     mb.add_if(engine::is_a(button, "WBP_Button_TopMenu_Horizontal_C"), strings::role_tab);
-    mb.add(position_of(button));
+    // Fast travel points (WBP_SpawnPointListWidget) are entries of a box that isn't a panel.
+    if (Obj list = ancestor_of_class(owner, "WBP_SpawnPointListWidget_C")) {
+        const auto points = dynamic_entries(engine::obj_prop(list, "SpawnPointsEntryBox"));
+        const auto it = std::find(points.begin(), points.end(), owner);
+        if (it != points.end() && points.size() > 1)
+            mb.add(strings::position(static_cast<int>(it - points.begin()), static_cast<int>(points.size())));
+    } else {
+        mb.add(position_of(button));
+    }
     d.text = mb.build();
     return d;
 }
@@ -578,6 +608,7 @@ void on_focus_received(Obj self) {
     const Obj owner = owning_user_widget(self);
     if (is_selector_part(self, owner)) return;
     review::on_focus(self, owner);
+    rest_point::before_focus();
     const Description d = describe(self);
     log::write("focus", std::format("{} [{}] owner {} panel {} page \"{}\" -> \"{}\"", engine::name(self),
                                     engine::class_name(self), engine::class_name(owner),

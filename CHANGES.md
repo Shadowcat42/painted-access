@@ -4,6 +4,48 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- Autowalk and guide follow tight corners on steps instead of cutting them, which could lead you to
+  a part too high to walk up. If autowalk gets held up at a step it tries a jump, and it now notices
+  when it keeps slipping back in the same place. Guide tells you when to jump up a step.
+- Critical hits are said with their number: "Volester, 35 critical".
+- Damage log: a new last entry in the battle review lists (one step back from the first). Every hit
+  this battle, newest first, with who did it and the damage type: "Volester hit Gustave, 35
+  Physical", "Lune hit Volester, 35 Fire, critical, Weakness!". Damage from a status names the
+  status: "Volester, Burn, 12 Fire".
+- Damage says how the target takes the element, in the game's own words: "Volester, 35, Weakness!",
+  "Resistant", "Nullified", "Absorbed". Hits that are nullified or absorbed used to say nothing.
+  In a run of hits on one target it's said once, and again only if it changes.
+- The expedition flag's menu reads everything it shows (untested in play so far):
+  - Opening it says the flag's number, the zone and the area before the first button.
+  - The review buffers hold the party's health; your Chroma Elixirs, the button that heals the
+    party when someone is hurt, and your tints; and where you are.
+  - Resting or healing says what was refilled.
+  - Upgrade Attributes and Learn Skills say "new" while the game shows its star beside them (a
+    level gained whose points you haven't looked at).
+  - Fast Travel and Challenges read the line above their list. Fast travel points say their
+    position, and changing a challenge says its new value.
+- The scanner no longer lists enemies you've beaten. Ones that come back after a rest are listed
+  again.
+- The scanner lists painted boulders, the rocks that block a passage until you can break them with
+  free aim (Paint Break).
+- When guide or autowalk can't find a full way to something, it goes as close as it can on the
+  target's level, instead of somewhere right below it.
+- Free aim while exploring: hold Select and press R1 or L1 to step through the things you can
+  shoot from where you stand, nearest first ("Lamp, 12 metres, 1 of 3"). The tone then leads to
+  that one. Breakable barrels, crates and pots are aimed at their middle.
+- Free aim in battle: after picking another enemy, the on-target tick no longer plays for the one
+  you were on before.
+- Free aim while exploring: the tone now leads to the exact spot the game's shot has to hit (the
+  Jar's hammer, not the Jar), and only to targets you can actually shoot from where you stand,
+  not ones behind walls or far off.
+- New Assists section in the settings menu, for help beyond what a sighted player gets. Every
+  assist is off until you turn it on (all untested in play so far):
+  - Wider dodge and parry windows: as wide as on Story difficulty, whatever difficulty you play.
+  - Longer strike reach: your strike in the world reaches twice as far and wide.
+  - Strike range ping: a ping (strike.wav) from the nearest enemy you could strike, from its
+    direction. Push the stick that way and strike to start the battle with the first turn.
+  - Enemy awareness: normal, reduced (enemies see half as far and take twice as long to notice
+    you) or none (they never notice you; walking into one or striking it still starts the battle).
 - The scanner names people and enemies as the game does: "Jar" and "Lune" rather than "Jar Need
   Light" and "AICompanion Lune", and enemies by their battle names ("2 Lancelier, Portier").
 - The scanner says how far up or down something is ("20 metres, north, 18 metres up"), not just
@@ -124,6 +166,12 @@ Player-facing changes, newest first.
 - Review buffers on the menu pages follow focus, as in battle: the focused skill or picto first
   (name, AP or level, stats, Lumina cost, its description a sentence per line), then the page's
   own (the skill tree's points), then the character sheet. Moving focus starts them over.
+- Settings menu: Controller commands and Keyboard commands are each split into groups:
+  Navigation, Explore and marks, Battle and menu pages, General.
+- The Stop command is gone: guide and autowalk stop when their button is pressed again. Repeat
+  last line moves to Circle (it was D-pad down), and help has no controller default (it's the
+  settings menu's last entry; F1 still works). D-pad left and down are free. A saved
+  `paintedaccess.ini` keeps its own bindings; a leftover `stop` line is ignored (logged until the settings are next saved).
 - Wardrobe: the list name (Outfit, Haircut) is no longer cut off by the game focusing the same
   item twice.
 - The victory screen's opening line includes outfits and haircuts dropped, by name ("Messy Bun,

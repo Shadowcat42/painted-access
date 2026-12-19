@@ -31,6 +31,7 @@ inline constexpr std::string_view feature_input_type = "input detection";
 inline constexpr std::string_view feature_focus = "menu reading";
 inline constexpr std::string_view feature_screens = "screen reading";
 inline constexpr std::string_view feature_battle = "battle reading";
+inline constexpr std::string_view feature_assists = "assists";
 
 // Roles, appended after a control's label.
 inline constexpr std::string_view role_button = "button";
@@ -70,6 +71,9 @@ inline std::string player_turn(std::string_view name, std::string_view hp_text, 
     return std::format("{}'s turn. {}, {} AP", name, hp_text, ap);
 }
 inline std::string enemy_turn(std::string_view name) { return std::format("{}'s turn", name); }
+// EElementalAffinity by value (0 Invalid, 1 Neutral): the damage popup's words (ST_BattleTooltips),
+// used only when its own text can't be read.
+inline constexpr std::array<std::string_view, 6> affinities = {"", "", "Weakness!", "Resistant", "Nullified", "Absorbed"};
 inline constexpr std::string_view defeated = "defeated";  // after the name and the killing blow's numbers
 inline constexpr std::string_view battle_actions = "Actions";
 inline constexpr std::string_view gradient_attack = "Gradient attack";
@@ -107,10 +111,27 @@ inline constexpr std::string_view learned = "learned";
 // A value and what it will become ("Vitality 0 to 2", "Health 150 to 165"): the game's arrow.
 inline std::string value_to(std::string_view now, std::string_view next) { return std::format("{} to {}", now, next); }
 inline std::string lumina_cost(std::string_view n) { return std::format("Lumina cost {}", n); }
+// The star beside a menu entry: something in it not looked at yet (new attribute or skill points).
+inline constexpr std::string_view notified = "new";
+// The tints, shown by icon only: the game's item names.
+inline constexpr std::string_view healing_tint = "Healing Tint";
+inline constexpr std::string_view energy_tint = "Energy Tint";
+inline constexpr std::string_view revive_tint = "Revive Tint";
+inline constexpr std::string_view tint_small = "Small";
+inline constexpr std::string_view tint_strong = "Strong";
 inline constexpr std::string_view cant_afford = "can't afford";
 inline std::string skill_points(std::string_view n) { return std::format("{} {}", n, n == "1" ? "point" : "points"); }
 inline constexpr std::string_view enemy = "enemy";
 inline constexpr std::string_view timeline = "Timeline";
+inline constexpr std::string_view damage_log = "Damage log";  // the last review list: every hit, newest first
+// A critical hit (its number is gold): after its number, "35 critical"; in a total, how many were.
+inline constexpr std::string_view critical = "critical";
+inline std::string critical_hit(std::string_view number) { return std::format("{} {}", number, critical); }
+inline std::string criticals(size_t crits, size_t hits) { return hits == 1 ? std::string(critical) : std::format("{} {}", crits, critical); }
+// Who hit whom, at the start of a damage log line: "Volester hit Gustave".
+inline std::string hit_by(std::string_view source, std::string_view target) { return std::format("{} hit {}", source, target); }
+// A damage log line's number with its element: "35 Fire".
+inline std::string elemental(std::string_view number, std::string_view element) { return std::format("{} {}", number, element); }
 inline constexpr std::string_view not_in_battle = "Not in battle.";
 // A defense popup ("Dodge") over an enemy: your attack missed it.
 // How a QTE press went, as the ring shows it: the Perfect notification, or its corners turning
@@ -152,6 +173,18 @@ inline std::string sided(std::string_view side, std::string_view word) { return 
 
 inline std::string numbered(std::string_view name, int n) { return std::format("{} {}", name, n); }
 inline std::string aim_point_gone(std::string_view name) { return std::format("{}, gone", name); }
+// World free-aim targets by what they look like, from the class name (case-insensitive part),
+// checked in order (tools/assetdump/worldaim_survey.py lists every target class). Jar, Portier and
+// enemies use the game's own names instead.
+inline constexpr std::array<PartWord, 15> world_target_words = {{
+    {"barrel", "barrel"}, {"crate", "crate"}, {"pottery", "pot"}, {"books", "pile of books"},
+    {"crystal", "crystal"}, {"mirror", "mirror"}, {"toy_block", "toy blocks"}, {"toybox", "toy box"},
+    {"lamp", "lamp"}, {"whale", "whale"}, {"mantaray", "manta ray"}, {"jellyfish", "jellyfish"},
+    {"crow", "crow"}, {"eye", "eye"}, {"freeaimtarget", "target"},
+}};
+inline constexpr std::string_view world_target_unknown = "target";
+// Picking a world free-aim target: "Lamp, 12 metres"; none in reach of the shot.
+inline constexpr std::string_view no_aim_targets = "Nothing to shoot from here";
 
 // Battle review lists: one per fighter, a line per detail.
 inline std::string shield(std::string_view n) { return std::format("Shield {}", n); }
@@ -202,9 +235,9 @@ inline constexpr std::array<std::string_view, 20> xbox_buttons = {
     "right stick up", "right stick down", "right stick left", "right stick right"};
 
 // In core::Command order.
-inline constexpr std::array<std::string_view, 27> command_names = {
+inline constexpr std::array<std::string_view, 26> command_names = {
     "next item", "previous item", "next category", "previous category", "where is it",
-    "guide me", "autowalk", "stop", "facing", "snap camera to compass", "snap camera left", "snap camera right", "ledge guard", "objective", "help", "settings", "repeat last line", "reset speech",
+    "guide me", "autowalk", "facing", "snap camera to compass", "snap camera left", "snap camera right", "ledge guard", "objective", "help", "settings", "repeat last line", "reset speech",
     "next fighter", "previous fighter", "next detail", "previous detail", "character gauge",
     "explore sounds", "drop mark", "delete mark", "rename mark"};
 
@@ -230,9 +263,15 @@ inline constexpr std::string_view cat_speech = "Speech";
 inline constexpr std::string_view cat_controller = "Controller";
 inline constexpr std::string_view cat_combat = "Combat";
 inline constexpr std::string_view cat_navigation = "Navigation";
+inline constexpr std::string_view cat_assists = "Assists";
 inline constexpr std::string_view cat_pad_commands = "Controller commands";
 inline constexpr std::string_view cat_key_commands = "Keyboard commands";
 inline constexpr std::string_view cat_glossary = "Sound glossary";
+// The command categories' groups.
+inline constexpr std::string_view group_navigation = "Navigation";
+inline constexpr std::string_view group_explore = "Explore and marks";
+inline constexpr std::string_view group_battle = "Battle and menu pages";
+inline constexpr std::string_view group_general = "General";
 inline constexpr std::string_view set_dialogue = "Read conversations";
 inline constexpr std::string_view set_subtitles = "Read subtitles";
 inline constexpr std::string_view nothing_to_repeat = "Nothing to repeat";
@@ -256,6 +295,12 @@ inline constexpr std::string_view set_explore_people = "Explore: people";
 inline constexpr std::string_view set_explore_exits = "Explore: exits";
 inline constexpr std::string_view set_explore_traversal = "Explore: ladders, ropes, grapples, jump spots and climbing walls";
 inline constexpr std::string_view set_explore_breakables = "Explore: crates and barrels to smash";
+inline constexpr std::string_view set_wider_windows = "Wider dodge and parry windows";
+inline constexpr std::string_view set_strike_reach = "Longer strike reach";
+inline constexpr std::string_view set_strike_ping = "Strike range ping";
+inline constexpr std::string_view set_awareness = "Enemy awareness";
+// In Awareness's order.
+inline constexpr std::array<std::string_view, 3> awareness_values = {"normal", "reduced", "none"};
 // In ClimbGuide's order.
 inline constexpr std::array<std::string_view, 4> climb_guide_values = {"speech and sounds", "speech", "sounds", "off"};
 inline constexpr std::string_view names_playstation = "PlayStation";
@@ -300,6 +345,10 @@ inline constexpr std::string_view above = "above";
 inline constexpr std::string_view below = "below";
 inline constexpr std::string_view here = "here";
 inline std::string metres(int m) { return m == 1 ? std::string("1 metre") : std::format("{} metres", m); }
+// An encounter's enemies of one kind: "Portier", "2 Lancelier".
+inline std::string enemy_count(std::string_view name, int n) { return n > 1 ? std::format("{} {}", n, name) : std::string(name); }
+// The scanner's height: "18 metres up", "6 metres down".
+inline std::string height(int m, bool up) { return std::format("{} {}", metres(m), up ? "up" : "down"); }
 inline std::string facing(std::string_view compass) { return std::format("Facing {}", compass); }
 
 // Scanner categories, in the order next category cycles through them.
@@ -313,10 +362,6 @@ inline std::string exit_to(std::string_view area) { return std::format("Exit to 
 inline constexpr std::string_view exit_unnamed = "Exit";
 inline constexpr std::string_view nothing_selected = "Nothing selected. Pick an item first.";
 // The objective command: the game's objective text, then where the nearest story point is. The
-// An encounter's enemies of one kind: "Portier", "2 Lancelier".
-inline std::string enemy_count(std::string_view name, int n) { return n > 1 ? std::format("{} {}", n, name) : std::string(name); }
-// The scanner's height: "18 metres up", "6 metres down".
-inline std::string height(int m, bool up) { return std::format("{} {}", metres(m), up ? "up" : "down"); }
 // story point is selected, so guide me and autowalk go to it.
 inline constexpr std::string_view objective_target = "story point";
 inline constexpr std::string_view objective_unknown = "No objective shown.";
@@ -346,6 +391,8 @@ inline constexpr std::string_view move_failed = "That didn't work; trying anothe
 inline constexpr std::string_view climb_yours = "Autowalk stopped on the wall; climbing is yours.";
 // Moves, as the guide names them. Buttons are the player's own button names.
 inline std::string drop_down(int m) { return std::format("drop down, about {}", metres(m)); }
+// Guide, when the player is held up at a step too high to walk up.
+inline std::string jump_step(std::string_view jump) { return std::format("jump up the step, {}", jump); }
 inline std::string climb_ledge(std::string_view jump) { return std::format("climb the ledge, {}", jump); }
 // over: something standing in the way rather than a gap.
 inline std::string jump_gap(std::string_view jump, bool over) { return std::format("{}, {}", over ? "jump over it" : "jump the gap", jump); }
@@ -365,6 +412,9 @@ inline constexpr std::string_view rope = "rope";
 inline constexpr std::string_view grapple_point = "grapple point";
 inline constexpr std::string_view climbing_wall = "climbing wall";
 inline constexpr std::string_view expedition_flag = "Expedition flag";
+// Plugs in a passage that only Paint Break (a free-aim upgrade) breaks; Verso's drawing uses a candy jar.
+inline constexpr std::string_view painted_boulder = "painted boulder";
+inline constexpr std::string_view candy_jar = "candy jar";
 // Ways on from a handhold, in WallDir's order (clockwise from up).
 inline constexpr std::array<std::string_view, 8> wall_dirs = {"up", "up right", "right", "down right", "down", "down left", "left", "up left"};
 // On a handhold: the ways to other holds ("up, left"), then getting off if this hold allows it.
@@ -387,7 +437,7 @@ inline std::string now(std::string_view what) { return std::format("Now: {}", wh
 inline constexpr std::string_view ledge_guard_on = "Ledge guard on.";
 inline constexpr std::string_view ledge_guard_off = "Ledge guard off.";
 inline constexpr std::string_view cues_off = "Navigation sounds are off in the settings.";
-inline constexpr std::array<std::string_view, 24> cue_names = {
+inline constexpr std::array<std::string_view, 25> cue_names = {
     "edge warning", "warning for a drop that sends you back to a checkpoint", "jump coming up", "ladder, rope, grapple or climbing wall coming up",
     "beacon, towards the next turn", "arrived",
     "climbing wall: a way on from your handhold, one each, panned left or right and higher for up",
@@ -396,7 +446,8 @@ inline constexpr std::array<std::string_view, 24> cue_names = {
     "free aim: tone from the nearest target, higher when it's above, quicker when you're close", "free aim: on target",
     "explore: wall ahead", "explore: wall to the right", "explore: wall to the left", "explore: wall behind",
     "explore: loot", "explore: something to use", "explore: a person", "explore: an exit",
-    "explore: a crate, barrel or lamp to smash"};
+    "explore: a crate, barrel or lamp to smash",
+    "assist: an enemy within strike reach, from its direction"};
 
 // ---- Explore mode ----
 inline constexpr std::string_view explore_on = "Explore sounds on.";

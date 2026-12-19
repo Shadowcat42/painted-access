@@ -361,6 +361,53 @@ The same log showed far targets aren't held back by range: the search range alre
 the distance (up to 200 m), and an 83 m zone's searches ended in 0.6 s after every reachable spot
 (about 9,500), well inside it. That area was closed off, most likely behind the same climbing wall.
 
+## Where a partial route ends (2026-12-17)
+
+When no full route is found, the route ends at the reached spot closest to the target. That was
+measured flat, so for Spring Meadows' Chest Regular12 (level with the player, in a pocket closed
+by a painted boulder: see below) it picked the ground 20 m below the
+chest, 6 m across, and led the player back down the climbing wall. Closeness now counts height
+beyond the goal's tolerance (2.5 m) twice: `Planner::closeness` in core/navgrid.cpp. The search's
+heuristic is unchanged (flat).
+
+### Tight corners on steps (2026-12-19)
+
+Before Spring Meadows' second flag, auto-walk slipped off a rock at (-49740 7990) every 4 s until
+stopped. Rebuilt from the level (rock triangles and landscape, `assets/levels/springmeadows-flag2-step`,
+`run2.py`; heights agree with the mod's traces): the rock's edge is 30-45 cm above the ground only
+between y 7912 and 7980, and higher on both sides. The route crossed it at 36 cm, but waypoints
+counted as reached from 75 cm, so it was crossed at 61 cm (the game walks up 45).
+
+- `core::tight_corner` / `walk_reached`: a turn over 20 degrees between walking legs, one of them
+  under 1.5 m and one rising or falling 10 cm or more, is walked to 12 cm (guide: 40 cm).
+- `core::walk_aim`: on the legs either side of one, auto-walk steers back onto the planned line. The
+  12 cm alone still met the edge where it's 49 cm (the unit test uses the real route and edge).
+- Held up = not 2 m away after 4 s. Falling no longer restarts that clock (each slip did). The first
+  time, with a standable step ahead, auto-walk jumps; then it looks for another way, then stops.
+- Guide says "jump up the step" when held up at one over the step height.
+
+Not known: why the player slid back about 48 cm instead of stopping at the edge. The low part is
+about as wide as the body, so the jump may still be needed. Untested in game.
+
+### Beaten enemies (2026-12-19)
+
+The scanner leaves out hidden enemies. When a group is beaten, the game doesn't remove it:
+`OnEnemyBattleStateLoaded(true)` in `BP_jRPG_Enemy_World_Base_Seamless` hides the actor and turns
+its collision off, also when a save loads with it beaten. Called with false (a group that comes
+back after a rest), it shows the actor again, so it's listed again. Untested in game.
+
+### Painted boulders (2026-12-19)
+
+`BP_BoulderBreak_Lvl1` (parent `BP_DamageableLevelElement_Parent`, a plain Actor; about 6.5 m wide)
+plugs passages. Only a free-aim shot of its `RequiredDamageLevel` (1) breaks it: Paint Break,
+unlocked by `DA_GA_SQT_PaintBreakUnlock` at camp. Breaking sets `IsDestroyed`, and the actor goes
+once it has crumbled; a save that has it broken removes it on load. The scanner lists them under
+Objects as "painted boulder" ("candy jar" for the Verso's drawing variant), and guide arrives at
+the rock's edge (`nav::target_shape`, from its collision bounds). Untested in game.
+
+Chest Regular12's pocket (-36865 8920 4237) is behind one at (-37596 9131 4136). The grapple pair
+there goes from the pocket to a platform with a second chest, and back; it isn't a way in.
+
 ## Climbing (from the game's data, 2026-12-09)
 
 The game's mantle (`MantleComponent`, ALS) only grabs ledges on its

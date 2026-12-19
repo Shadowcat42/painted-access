@@ -95,6 +95,7 @@ sibling field named after it (`ContinueButton` -> `ContinueText` / `ContinueText
 | Load game | `WBP_MM_LoadScreen_C`, `WBP_MM_SaveSlot_C` | heading on activation; slots via generic focus | untested |
 | Pause menu | `WBP_PauseMenu_C` | generic focus (labels are `...WrappingText` siblings, may need a reader) | untested |
 | Game menu | `WBP_GameMenu_v3_C`, `WBP_GM_*`, `WBP_Panel_*`, lists | generic focus | untested; likely needs readers for skills, Pictos, Luminas, stats |
+| Expedition flag | `WBP_SavePointMenu_C`, `WBP_HUD_TeamStatus_C`, `WBP_GM_ConsumablesOverview_C`, `WBP_SpawnPointListWidget_C`, `WBP_ChallengesListWidget_C` | title and place before the first focus line; health, elixirs, tints and place as buffers; changes after resting or healing; star as "new" (rest_point.cpp, focus.cpp) | buttons read in play; the rest untested |
 | Merchant | `WBP_Merchant_Panel_C` | generic focus | untested; item details panel not read yet |
 | Dialogue | `WBP_DialogueContainer_C` | speaker + line, watched for changes; choices `WBP_Dialogue_ChoiceOption_C` via generic focus | untested |
 | Tutorials | `WBP_TutorialCard_C` (activated), `WBP_TutorialHint_C` (never activated: read from its `OnAppearAnimationFinished`, each time one shows) | title + description; the hint's text, watched | cards read in play; hints untested |

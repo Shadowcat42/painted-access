@@ -1,5 +1,6 @@
 #include <cctype>
 #include <format>
+#include "core/strings.h"
 #include "core/text.h"
 
 namespace e33::core {
@@ -164,6 +165,22 @@ std::string element_from_texture(std::string_view texture) {
     std::string out(texture.substr(prefix.size()));
     for (size_t i = 1; i < out.size(); ++i) out[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(out[i])));
     return out;
+}
+
+std::string tint_from_texture(std::string_view texture) {
+    constexpr std::string_view prefix = "T_UI_";
+    if (!texture.starts_with(prefix) || texture.size() < prefix.size() + 2) return {};
+    const char grade = texture.back();
+    const std::string_view kind = texture.substr(prefix.size(), texture.size() - prefix.size() - 1);
+    const std::string_view name = kind == "HealingTint"  ? strings::healing_tint
+                                  : kind == "EnergyTint" ? strings::energy_tint
+                                  : kind == "ReviveTint" ? strings::revive_tint
+                                                         : std::string_view{};
+    if (name.empty()) return {};
+    if (grade == 'A') return std::string(name);
+    if (grade == 'B') return std::format("{} {}", strings::tint_small, name);
+    if (grade == 'S') return std::format("{} {}", strings::tint_strong, name);
+    return {};
 }
 
 std::string stains_from_textures(const std::vector<std::string>& textures) {

@@ -68,6 +68,13 @@ the game belongs there and gets a doctest.
   rule, 2026-12-15). It's still read as it appears or as focus lands on it (full descriptions
   included); the buffer is for going back over it a line at a time with the review commands
   (next/previous fighter: buffer; next/previous line: line).
+- **A new screen's reader covers everything the screen shows** (the user's rule, 2026-12-19, after
+  the flag menu turned out to read only its buttons). Before writing it, list what the game puts
+  there from its widget tree and scripts (`tools/assetdump`), nested widgets, icons, numbers drawn
+  by a material and notification stars included, and account for each: said on opening, said with
+  focus, in a buffer, or left out because it isn't shown. Which one depends on context: what the
+  player needs at once is spoken, the rest goes in the buffer. A screen that "works" because its
+  buttons take focus still needs this check.
 - **Buffers follow the situation, as in Say the Spire** (the model the user chose): there is no
   fixed layout per screen. What's focused or open decides the buffers: its own details first, then
   the page's, then the general ones (the character sheet; in battle the fighters). Moving focus, or
@@ -76,7 +83,7 @@ the game belongs there and gets a doctest.
   **Keep a buffer's scope narrow** (the user's call, 2026-12-15): one buffer for the focused item,
   holding what belongs to it, rather than one per panel. On the attributes page that's the focused
   attribute and the combat stats the game highlights for it, not every attribute and stat. Battle:
-  battle.cpp; victory screen: results.cpp; menu pages: `review.cpp` (character, skills, skill
+  battle.cpp; victory screen: results.cpp; expedition flag: rest_point.cpp; menu pages: `review.cpp` (character, skills, skill
   tree, pictos, weapons, attributes so far; shops belong there too). Descriptions keep the game's line
   breaks and are split into sentences (`core::description_lines`).
 

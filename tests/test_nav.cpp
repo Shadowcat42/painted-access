@@ -318,6 +318,22 @@ TEST_CASE("climbs a ledge and drops off one") {
     }
 }
 
+TEST_CASE("a partial route stops on the goal's level, not under it") {
+    // A ledge (the goal) across a gap too wide to jump, with lower ground below the gap and the
+    // ledge 15 m down, reachable by a drop. Closest by the flat distance alone is under the ledge.
+    TestWorld w;
+    w.floors_at = [](double x, double) {
+        if (x < 500) return std::vector<double>{0};
+        if (x < 1300) return std::vector<double>{-1500};  // a long drop, but not a fatal one
+        return std::vector<double>{0, -1500};
+    };
+    NavGrid g;
+    Planner p;
+    CHECK(plan(w, g, p, {10, 10, 0}, {1400, 10, 0}) == PlanStatus::Partial);
+    CHECK(p.route().back().pos.z > -100);  // stays up, at the near edge
+    CHECK_FALSE(has_move(p.route(), Move::Drop));
+}
+
 TEST_CASE("never takes a drop that resets to a checkpoint") {
     TestWorld w;
     w.floors_at = [](double x, double) { return std::vector<double>{x < 500 ? 0.0 : -1500.0}; };
@@ -786,4 +802,61 @@ TEST_CASE("walks under a low ceiling only where the game crouches the player") {
     NavGrid g2;
     Planner p2;
     CHECK(plan(crouched, g2, p2, {10, 10, 0}, {1000, 10, 0}) == PlanStatus::Found);
+}
+
+// The rock before Spring Meadows' second expedition flag (2026-12-19), with the mod's real route and
+// the rock's edge as rebuilt from the level (y, x of the edge, height of the step up): low enough to
+// walk up (45 cm) only between y 7912 and 7980.
+TEST_CASE("a tight corner on a step is walked as planned, not cut") {
+    const auto at = [](double x, double y, double z) {
+        Waypoint p;
+        p.pos = {x, y, z};
+        return p;
+    };
+    const std::vector<Waypoint> r{at(-49675, 8025, 2109), at(-49725, 7975, 2135), at(-49775, 7975, 2154), at(-49875, 8175, 2236), at(-50075, 8375, 2314)};
+    CHECK(tight_corner(r, 1));
+    CHECK(tight_corner(r, 2));
+    CHECK_FALSE(tight_corner(r, 3));  // a slight turn between long legs
+    const double edge[][3] = {{7960, -49766, 37}, {7972, -49748, 38}, {7984, -49734, 49}, {7996, -49724, 52}, {8008, -49722, 57}, {8020, -49720, 63}, {8044, -49720, 81}};
+    // Walks the route in 6 cm frames and returns the height of the step where it meets the edge.
+    const auto step_met = [&](auto reached, auto aim) {
+        P3 f = r[0].pos;
+        size_t next = 1;
+        for (int k = 0; k < 500; ++k) {
+            while (next + 1 < r.size() && reached(f, next)) ++next;
+            const P3 t = aim(f, next);
+            const double d = std::max(1.0, flat_distance(f, t));
+            f = {f.x + (t.x - f.x) / d * 6, f.y + (t.y - f.y) / d * 6, t.z};
+            const auto* e = &edge[0];
+            for (const auto& c : edge) {
+                if (std::fabs(c[0] - f.y) < std::fabs((*e)[0] - f.y)) e = &c;
+            }
+            if (f.x <= (*e)[1]) return (*e)[2];
+        }
+        return 0.0;
+    };
+    CHECK(step_met([&](const P3& f, size_t i) { return flat_distance(f, r[i].pos) < 75 || on_next_leg(f, r[i].pos, r[i + 1].pos); },
+                   [&](const P3&, size_t i) { return r[i].pos; }) > 45);  // before
+    const double met = step_met([&](const P3& f, size_t i) { return walk_reached(f, r, i, 12); },
+                                [&](const P3& f, size_t i) { return walk_aim(f, r, i); });
+    CHECK(met > 0);
+    CHECK(met <= 45);
+}
+
+TEST_CASE("corners on level ground and long legs are still cut") {
+    const auto at = [](double x, double y, double z) {
+        Waypoint p;
+        p.pos = {x, y, z};
+        return p;
+    };
+    const std::vector<Waypoint> flat{at(0, 0, 0), at(100, 0, 0), at(100, 100, 0)};
+    CHECK_FALSE(tight_corner(flat, 1));
+    CHECK(walk_reached({40, 0, 0}, flat, 1, 12));
+    const std::vector<Waypoint> hill{at(0, 0, 0), at(800, 0, 100), at(800, 800, 200)};
+    CHECK_FALSE(tight_corner(hill, 1));
+    // Overshot a tight corner a little: passed, not walked back to.
+    const std::vector<Waypoint> step{at(0, 0, 0), at(100, 0, 20), at(100, 100, 40)};
+    CHECK_FALSE(walk_reached({60, 0, 10}, step, 1, 12));
+    CHECK(walk_reached({115, 5, 20}, step, 1, 12));
+    CHECK_FALSE(walk_reached({115, 60, 20}, step, 1, 12));
 }

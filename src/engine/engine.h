@@ -61,6 +61,10 @@ std::vector<Obj> obj_array_prop(Obj o, std::string_view prop);
 std::vector<std::string> text_array_prop(Obj o, std::string_view prop);
 std::vector<uint8_t> byte_array_prop(Obj o, std::string_view prop);   // bytes or Blueprint enums
 std::optional<std::string> name_prop(Obj o, std::string_view prop);   // FName
+// Writes, for the assists that change the game's own values (double or float; bool). False if the
+// property is missing or of another type.
+bool set_number_prop(Obj o, std::string_view prop, double v);
+bool set_bool_prop(Obj o, std::string_view prop, bool v);
 
 // A struct value inside an object or another struct (valid as long as its owner is).
 struct StructRef {
@@ -73,6 +77,7 @@ struct StructRef {
 std::vector<StructRef> struct_array_prop(Obj o, std::string_view prop);
 StructRef struct_prop(Obj o, std::string_view prop);
 std::optional<double> number_field(StructRef s, std::string_view field);  // double or float
+bool set_number_field(StructRef s, std::string_view field, double v);    // writes into the owner
 StructRef struct_field(StructRef s, std::string_view field);
 Obj obj_field(StructRef s, std::string_view field);
 std::vector<Obj> obj_array_field(StructRef s, std::string_view field);  // a TArray of objects
@@ -201,6 +206,9 @@ public:
     // A line on the Visibility channel (TraceTypeQuery1): what blocks sight rather than movement.
     // Whether the game's invisible walls block it isn't known yet (explore mode logs it).
     std::optional<Hit> visible(const Vec3& a, const Vec3& b);
+    // The game's own free-aim ray in the world (WorldInteractive channel): the first thing it hits
+    // is what the crosshair is on, if that thing is a target.
+    std::optional<Hit> aim_ray(const Vec3& a, const Vec3& b);
     const std::string& profile() const { return profile_; }
     // Actors every later query looks through (ActorsToIgnore), besides the pawn: the characters, so
     // the remembered map holds only what doesn't walk off. Pass only actors valid this tick.
@@ -225,6 +233,8 @@ private:
 std::vector<Obj> actors_of_class(Obj world_context, std::string_view class_name);
 // Every actor implementing a Blueprint interface (e.g. "BPI_CustomMoveZone_Ladder_C").
 std::vector<Obj> actors_with_interface(Obj world_context, std::string_view interface_class);
+// An actor's components of a class or its subclasses (K2_GetComponentsByClass).
+std::vector<Obj> components_of(Obj actor, std::string_view cls);
 
 // Hooks. Register watches and handlers before install().
 using EventHandler = void (*)(Obj self, int event_id);

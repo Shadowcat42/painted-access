@@ -84,11 +84,13 @@ add_library(paintedaccess SHARED
     src/ui/results.cpp
     src/ui/sheet.cpp
     src/ui/review.cpp
+    src/ui/rest_point.cpp
     src/ui/lumina.cpp
     src/ui/combat_cues.cpp
     src/ui/nav.cpp
     src/ui/nav_route.cpp
     src/ui/explore.cpp
+    src/ui/assists.cpp
     src/audio/audio.cpp
     src/ui/bindings.cpp
     src/input/input.cpp

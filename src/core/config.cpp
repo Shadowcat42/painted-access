@@ -22,7 +22,8 @@ struct CommandDefault {
     CommandContext context;
 };
 
-// Defaults, as the player set them up (2026-12-12). Every button pressed with the mod button held is
+// Defaults, as the player set them up (2026-12-12; 2026-12-17: Stop dropped, since guide and
+// autowalk stop when pressed again; repeat on Circle; help unbound, as it's in the settings menu). Every button pressed with the mod button held is
 // hidden from the game, the D-pad included; up and down on it stay free.
 constexpr std::array<CommandDefault, kCommandCount> kCommands{{
     {"next_item", Button::R1, "]", CommandContext::World},
@@ -32,17 +33,17 @@ constexpr std::array<CommandDefault, kCommandCount> kCommands{{
     {"where_is_it", Button::Cross, "\\", CommandContext::World},
     {"guide", Button::Square, "home", CommandContext::World},
     {"auto_walk", Button::Triangle, "end", CommandContext::World},
-    {"stop", Button::Circle, "delete", CommandContext::World},
     {"facing", Button::R3, "insert", CommandContext::World},
     {"snap_camera", Button::RStickUp, "none", CommandContext::World},
     {"snap_camera_left", Button::RStickLeft, "none", CommandContext::World},
     {"snap_camera_right", Button::RStickRight, "none", CommandContext::World},
     {"ledge_guard", Button::DpadUp, "f6", CommandContext::World},
     {"objective", Button::DpadRight, "f8", CommandContext::World},
-    // Help in the world only; in battle it's the settings menu's last entry.
-    {"help", Button::DpadLeft, "f1", CommandContext::World},
+    // Help in the world only; in battle it's the settings menu's last entry. No default chord: the
+    // settings menu has it.
+    {"help", std::nullopt, "f1", CommandContext::World},
     {"settings", Button::Options, "f2", CommandContext::Global},
-    {"repeat_last", Button::DpadDown, "f3", CommandContext::Global},
+    {"repeat_last", Button::Circle, "f3", CommandContext::Global},
     {"reset_speech", Button::L3, "f9", CommandContext::Global},
     // Battle review lists: right stick left/right between fighters, up/down through a fighter's lines.
     {"next_fighter", Button::RStickRight, "]", CommandContext::Battle},
@@ -161,6 +162,14 @@ std::string_view climb_guide_id(ClimbGuide g) {
     }
 }
 
+std::string_view awareness_id(Awareness a) {
+    switch (a) {
+        case Awareness::Reduced: return "reduced";
+        case Awareness::None: return "none";
+        default: return "normal";
+    }
+}
+
 std::string_view button_id(Button b) { return kButtonIds[static_cast<size_t>(b)]; }
 
 std::optional<Button> parse_button(std::string_view name) {
@@ -270,7 +279,6 @@ Config default_config() {
 
 Config parse_config(std::string_view text) {
     Config c = default_config();
-    bool settings_in_file = false;
     std::vector<Line> lines;
     std::string section;
     int number = 0;
@@ -393,6 +401,23 @@ Config parse_config(std::string_view text) {
             else if (key == "exploretraversal") set_flag(n.explore_traversal);
             else if (key == "explorebreakables") set_flag(n.explore_breakables);
             else bad(l, "unknown setting");
+        } else if (l.section == "assists") {
+            auto set_flag = [&](bool& out) {
+                if (auto v = parse_bool(l.value)) out = *v;
+                else bad(l, "use true or false");
+            };
+            auto& a = c.assists;
+            if (key == "widerwindows") set_flag(a.wider_windows);
+            else if (key == "strikereach") set_flag(a.strike_reach);
+            else if (key == "strikeping") set_flag(a.strike_ping);
+            else if (key == "enemyawareness") {
+                const std::string v = normalise(l.value);
+                if (v == "normal") a.awareness = Awareness::Normal;
+                else if (v == "reduced") a.awareness = Awareness::Reduced;
+                else if (v == "none") a.awareness = Awareness::None;
+                else bad(l, "use normal, reduced or none");
+            }
+            else bad(l, "unknown setting");
         } else if (l.section == "buttonnames") {
             auto b = parse_button(l.key);
             if (!b) bad(l, "unknown button");
@@ -405,7 +430,6 @@ Config parse_config(std::string_view text) {
                 continue;
             }
             const auto i = static_cast<size_t>(*cmd);
-            if (*cmd == Command::Settings && l.section == "controllercommands") settings_in_file = true;
             if (l.section == "controllercommands") {
                 if (normalise(l.value) == "none" || l.value.empty()) c.pad[i].reset();
                 else if (auto b = parse_button(l.value)) c.pad[i] = *b;
@@ -419,11 +443,6 @@ Config parse_config(std::string_view text) {
             bad(l, l.section.empty() ? "setting outside a section" : "unknown section");
         }
     }
-
-    // Files from before the settings menu had help on Options, where the menu now opens: help
-    // moves to its new chord, so the menu isn't left unbound.
-    const auto help = static_cast<size_t>(Command::Help);
-    if (!settings_in_file && c.pad[help] == Button::Options) c.pad[help] = default_config().pad[help];
 
     // A chord on the mod button itself can never be pressed; two commands on one input would
     // fight. Keep the first and unbind the rest.
@@ -519,6 +538,20 @@ std::string config_text(const Config& d) {
         "explore_traversal = " + flag(d.nav.explore_traversal) + "\n"
         "# Crates, barrels and lamps you can smash: a quieter knock (breakable.wav), after everything else.\n"
         "explore_breakables = " + flag(d.nav.explore_breakables) + "\n"
+        "\n"
+        "[assists]\n"
+        "# Help beyond what a sighted player gets. All off unless you turn them on.\n"
+        "# Dodge and parry windows as wide as on Story difficulty, whatever the difficulty.\n"
+        "wider_windows = " + flag(d.assists.wider_windows) + "\n"
+        "# Your strike in the world (to start a battle with the first turn) reaches twice as far and wide.\n"
+        "strike_reach = " + flag(d.assists.strike_reach) + "\n"
+        "# A ping (strike.wav) from the nearest enemy within strike reach, from its direction:\n"
+        "# push the stick that way and strike.\n"
+        "strike_ping = " + flag(d.assists.strike_ping) + "\n"
+        "# How readily enemies notice you. normal: as the game has it. reduced: they see half as far\n"
+        "# and take twice as long to notice you. none: they never notice you; walking into one, or\n"
+        "# striking it, still starts the battle.\n"
+        "enemy_awareness = " + std::string(awareness_id(d.assists.awareness)) + "\n"
         "\n"
         "[button_names]\n"
         "# Your own name for any button, for example:\n"

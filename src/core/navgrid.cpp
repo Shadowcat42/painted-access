@@ -106,6 +106,41 @@ bool on_next_leg(const P3& feet, const P3& wp, const P3& next) {
     return std::hypot(feet.x - (wp.x + lx * c), feet.y - (wp.y + ly * c)) < 75;
 }
 
+bool tight_corner(const std::vector<Waypoint>& w, size_t i) {
+    if (i == 0 || i + 1 >= w.size() || w[i].move != Move::Walk || w[i + 1].move != Move::Walk) return false;
+    const P3 &a = w[i - 1].pos, &b = w[i].pos, &c = w[i + 1].pos;
+    const double in = flat_distance(a, b), out = flat_distance(b, c);
+    if (in < 1 || out < 1 || std::min(in, out) >= 150) return false;
+    if (std::max(std::fabs(b.z - a.z), std::fabs(c.z - b.z)) < 10) return false;
+    const double cosang = ((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)) / (in * out);
+    return cosang < 0.94;  // turning more than 20 degrees
+}
+
+bool walk_reached(const P3& feet, const std::vector<Waypoint>& w, size_t i, double tight) {
+    const P3& t = w[i].pos;
+    if (std::fabs(feet.z - t.z) >= 150) return false;
+    const double d = flat_distance(feet, t);
+    if (!tight_corner(w, i)) return d < 75 || (i + 1 < w.size() && on_next_leg(feet, t, w[i + 1].pos));
+    if (d < tight) return true;
+    const P3& a = w[i - 1].pos;
+    const double lx = t.x - a.x, ly = t.y - a.y, len = std::hypot(lx, ly);
+    const double past = ((feet.x - t.x) * lx + (feet.y - t.y) * ly) / len;
+    const double side = std::fabs((feet.x - t.x) * ly - (feet.y - t.y) * lx) / len;
+    return past >= 0 && d < 100 && side < tight;
+}
+
+P3 walk_aim(const P3& feet, const std::vector<Waypoint>& w, size_t i) {
+    const P3& b = w[i].pos;
+    if (i == 0 || !(tight_corner(w, i) || tight_corner(w, i - 1))) return b;
+    const P3& a = w[i - 1].pos;
+    const double lx = b.x - a.x, ly = b.y - a.y, len = std::hypot(lx, ly);
+    if (len < 1) return b;
+    constexpr double kAhead = 20;
+    const double along = ((feet.x - a.x) * lx + (feet.y - a.y) * ly) / len;
+    const double t = std::clamp((along + kAhead) / len, 0.0, 1.0);
+    return {a.x + lx * t, a.y + ly * t, a.z + (b.z - a.z) * t};
+}
+
 void NavGrid::forget_near(const P3& p, double radius) {
     const int r = static_cast<int>(std::ceil(radius / s_.cell));
     const int cx = cell_of(p.x), cy = cell_of(p.y);
@@ -228,6 +263,19 @@ P3 Planner::pos(const Node& n) const { return {grid_->centre(n.ix), grid_->centr
 constexpr double kHeuristicWeight = 1.3;
 double Planner::h(const Node& n) const { return kHeuristicWeight * flat_distance(pos(n), req_.goal); }
 
+// How close a spot is to the goal, to pick where a partial route ends: across, plus each
+// centimetre of height beyond the goal's own height tolerance counted twice. By the flat
+// distance alone, a spot 20 m under a chest on a ledge beat one on the chest's own level beside
+// the ledge, and the route went back down a climbing wall to stand under it (Spring Meadows,
+// 2026-12-17).
+namespace {
+constexpr double kPartialHeightWeight = 2.0;
+}
+double Planner::closeness(const P3& p) const {
+    const double over = std::max(0.0, std::fabs(p.z - req_.goal.z) - req_.goal_height);
+    return flat_distance(p, req_.goal) + kPartialHeightWeight * over;
+}
+
 void Planner::start(NavGrid& grid, const PlanRequest& r) {
     grid_ = &grid;
     req_ = r;
@@ -301,8 +349,8 @@ bool Planner::find_start(WorldOracle& o) {
     const uint64_t k = node_key(ix, iy, best);
     nodes_[k] = n;
     best_ = k;
-    best_h_ = h(n);
-    open_.push_back({best_h_, 0, k});
+    best_h_ = closeness(pos(n));
+    open_.push_back({h(n), 0, k});
     return true;
 }
 
@@ -685,9 +733,8 @@ PlanStatus Planner::run(WorldOracle& o) {
         if (n.closed || top.g > n.g + 1e-6) continue;
         n.closed = true;
         const P3 p = pos(n);
-        const double hn = h(n);
-        if (hn < best_h_) {
-            best_h_ = hn;
+        if (const double c = closeness(p); c < best_h_) {
+            best_h_ = c;
             best_ = top.key;
         }
         // Across by the plain distance: the weighted estimate made the goal 1.3 times smaller.
