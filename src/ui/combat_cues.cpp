@@ -13,7 +13,9 @@
 //     CurrentHoveredCharacterFreeAim; world: BP_FreeAim's FreeAimTargetData.HitActor). The aiming
 //     tone towards a target stands in for seeing where the enemies are on screen; it points at the
 //     enemy's centre, never at weak points, which the game doesn't show.
-// There is still no cue for when to press parry or dodge: the game shows none.
+// When to press parry or dodge has no cue here: the game shows none. The opt-in assist does it
+// (press_cue.cpp). No extracted enemy script or sequence starts the parry-only or dodge-only effect
+// (2026-12-19), so those two cues may never play.
 #include <algorithm>
 #include <chrono>
 #include <cctype>
@@ -62,8 +64,9 @@ void check_attacks(Obj manager) {
         // A gradient attack also sets undodgeable: its own cue covers both.
         const char* what = nullptr;
         if (rose & kGradient) {
-            audio::play(audio::Cue::Gradient);
-            what = "gradient";
+            const bool later = press_cue::gradient_ahead(enemy);
+            if (!later) audio::play(audio::Cue::Gradient);
+            what = later ? "gradient (held for the dodge and parry cue)" : "gradient";
         } else if ((rose & kParryOnly) && !(bits & kGradient)) {
             audio::play(audio::Cue::ParryOnly);
             what = "parry only";
@@ -375,6 +378,10 @@ constexpr int kChannelWorldInteractive = 16;  // ECC_GameTraceChannel3 (DefaultE
 constexpr int kResponseBlock = 2;
 
 bool blocks_aim_ray(Obj shape) {
+    // Splines (a cage lock's flight path, a whale's swimming path) report blocking like any
+    // primitive but have nothing to hit, and their bounds are metres wide: the mod aimed at the
+    // middle of the path, well off the lock (2026-12-19). Only meshes and collision shapes count.
+    if (!engine::is_a(shape, "MeshComponent") && !engine::is_a(shape, "ShapeComponent")) return false;
     if (!collides(shape)) return false;
     engine::Call c(shape, "GetCollisionResponseToChannel");
     if (!c) return false;
@@ -459,6 +466,15 @@ std::vector<Candidate> reachable(engine::Tracer& tracer, const View& view, doubl
     return out;
 }
 
+// A target with the shapes of it that block the aim ray.
+Aim::WorldTarget world_target(Obj a) {
+    Aim::WorldTarget t{engine::ref(a)};
+    for (Obj sh : engine::components_of(a, "PrimitiveComponent")) {
+        if (sh && blocks_aim_ray(sh)) t.shapes.push_back(engine::ref(sh));
+    }
+    return t;
+}
+
 void world_aim() {
     Obj pawn = engine::player_pawn();
     Obj comp = engine::obj_prop(pawn, "BP_FreeAimControlComponent");
@@ -484,10 +500,7 @@ void world_aim() {
             if (disabled && disabled.invoke() && disabled.boolean("IsDisabled").value_or(false)) continue;
             const auto p = actor_location(a);
             if (!p || !me || std::hypot(p->x - me->x, p->y - me->y, p->z - me->z) > reach) continue;
-            Aim::WorldTarget t{engine::ref(a)};
-            for (Obj sh : engine::components_of(a, "PrimitiveComponent")) {
-                if (sh && blocks_aim_ray(sh)) t.shapes.push_back(engine::ref(sh));
-            }
+            Aim::WorldTarget t = world_target(a);
             const std::string cls = engine::class_name(a);
             if (std::find(g_aim.logged_classes.begin(), g_aim.logged_classes.end(), cls) == g_aim.logged_classes.end()) {
                 g_aim.logged_classes.push_back(cls);
@@ -632,6 +645,19 @@ namespace cues {
 bool battle_aiming() { return g_aim.aiming && !g_aim.world; }
 bool world_aiming() { return g_aim.aiming && g_aim.world; }
 
+// From the character's head rather than the camera: the aim camera sits at the shoulder, while the
+// walking camera can be metres off to any side.
+bool shot_clear(Obj target) {
+    Obj pawn = engine::player_pawn();
+    auto from = actor_location(pawn);
+    const auto sp = world_spot(world_target(target));
+    if (!from || !sp) return false;
+    from->z += 60;
+    const double reach = engine::number_prop(engine::obj_prop(pawn, "BP_FreeAimControlComponent"), "AimReach").value_or(5000);
+    engine::Tracer tracer(pawn);
+    return ray_reaches(tracer, View{.loc = *from}, reach, Candidate{target, {}, sp->at});
+}
+
 // Mod + R1 / L1 while aiming in the world: the next or previous target the shot can reach from
 // here, nearest first, said with its distance. The list is made afresh on each press.
 void select_world_target(int step) {
@@ -710,12 +736,17 @@ void on_construct(Obj widget) {
         track_qte(widget);
         return;
     }
+    if (engine::is_a(widget, "WBP_JRPG_Jumped_C")) {
+        press_cue::on_outcome(engine::obj_prop(widget, "Actor_Reference"), "jump");
+        return;
+    }
     const bool parried = engine::is_a(widget, "WBP_JRPG_Countered_C");
     if (!parried && !engine::is_a(widget, "WBP_JRPG_Missed_C")) return;
     std::string text = text_of(widget);
     if (text.empty()) text = parried ? "Parried" : "Dodge";  // the game's own words (ST_UI_BattleMenu), if the read fails
     // The popup sits over whoever avoided the hit. Over an enemy, it means your attack missed.
     Obj who = engine::obj_prop(widget, "Actor_Reference");
+    if (!parried) press_cue::on_outcome(who, "dodge");  // parries: press_cue reads them itself
     Obj manager = battle::manager();
     const auto enemies = engine::obj_array_prop(manager, "Enemies");
     const bool on_enemy = who && std::find(enemies.begin(), enemies.end(), who) != enemies.end();

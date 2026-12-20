@@ -190,7 +190,17 @@ P3 walk_aim(const P3& feet, const std::vector<Waypoint>& route, size_t i);
 enum class PlanStatus : uint8_t { Idle, Searching, Found, Partial, Failed };
 std::string_view status_id(PlanStatus s);
 
+// How far a target may be above or below the feet and still count as reached: what "arrived" uses.
+constexpr double kReachAbove = 200, kReachBelow = 100;
+
 struct PlanRequest {
+    // A target at `at`: the route has to end where the player counts as arrived, with 10 cm to spare.
+    // Looser than that, the floor 2.4 m under a chest's ledge was a "found" route that never
+    // arrived, and the real way round was never searched for (Spring Meadows, 2026-12-19).
+    void set_target(const P3& at) {
+        goal = {at.x, at.y, at.z - (kReachAbove - kReachBelow) / 2};
+        goal_height = (kReachAbove + kReachBelow) / 2 - 10;
+    }
     P3 start;                    // the player's feet
     bool grounded = true;        // standing (not in the air): the floor is right under the feet
     P3 goal;                     // where to get to
@@ -213,6 +223,8 @@ public:
     // Stop searching: the next run() returns the best route so far as Partial.
     void give_up();
     PlanStatus status() const { return status_; }
+    // While searching: the reached spot closest to the goal so far, where giving up would end the route.
+    P3 best_spot() const;
     const std::vector<Waypoint>& route() const { return route_; }
     size_t expansions() const { return expansions_; }
 

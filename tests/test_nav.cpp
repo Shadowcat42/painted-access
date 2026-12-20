@@ -493,6 +493,62 @@ TEST_CASE("giving up returns the best route so far") {
     CHECK(p.route().size() >= 2);
 }
 
+TEST_CASE("the floor under a ledge isn't a way to what's on it") {
+    TestWorld w;
+    // A ledge 215 cm up (Spring Meadows' Chest Regular8 over the tree root), reached by a ramp 10 m off
+    // to the side. The chest's origin is 24 cm above the ledge.
+    w.floors_at = [](double x, double y) -> std::vector<double> {
+        if (x < 500) return {0};
+        if (y < 1000) return {215};
+        return {std::min(215.0, (x - 500) * 0.5)};
+    };
+    w.solids.push_back({500, -10000, -100, 505, 1000, 210});
+    NavGrid g;
+    Planner p;
+    PlanRequest r;
+    r.start = {400, 10, 0};
+    r.set_target({560, 10, 239});
+    p.start(g, r);
+    PlanStatus s;
+    do {
+        w.used = 0;
+        s = p.run(w);
+    } while (s == PlanStatus::Searching);
+    CHECK(s == PlanStatus::Found);
+    const double rise = 239 - p.route().back().pos.z;
+    CHECK(rise < kReachAbove);
+    CHECK(rise > -kReachBelow);
+}
+
+TEST_CASE("a search that ran out of time can go on beside its partial route") {
+    TestWorld w;
+    w.solids.push_back({500, -10000, -100, 550, 1500, 1000});  // a wall, open at one far end
+    NavGrid g;
+    Planner p;
+    PlanRequest r;
+    r.start = {10, 10, 0};
+    r.goal = {1000, 10, 0};
+    p.start(g, r);
+    w.tick_budget = 200;
+    w.used = 0;
+    CHECK(p.run(w) == PlanStatus::Searching);
+    Planner more = p;
+    const P3 best = p.best_spot();
+    p.give_up();
+    auto finish = [&](Planner& q) {
+        PlanStatus s;
+        int n = 0;
+        do {
+            w.used = 0;
+            s = q.run(w);
+        } while (s == PlanStatus::Searching && ++n < 100000);
+        return s;
+    };
+    CHECK(finish(p) == PlanStatus::Partial);
+    CHECK(flat_distance(p.route().back().pos, best) < 1);
+    CHECK(finish(more) == PlanStatus::Found);
+}
+
 TEST_CASE("doesn't jump through a railing whose bars a line slips between") {
     TestWorld w;
     // A railing: no floor where it stands, bars 5 cm thick every 40 cm, 1 m tall. The route's line
@@ -859,4 +915,42 @@ TEST_CASE("corners on level ground and long legs are still cut") {
     CHECK_FALSE(walk_reached({60, 0, 10}, step, 1, 12));
     CHECK(walk_reached({115, 5, 20}, step, 1, 12));
     CHECK_FALSE(walk_reached({115, 60, 20}, step, 1, 12));
+}
+
+// The world map's character can't jump (JumpMaxCount 0): routes must not count on it.
+TEST_CASE("a character that can't jump gets no jumps or climbs, but still drops") {
+    NavSettings s;
+    s.limits.can_jump = false;
+    TestWorld gap;  // a 1.5 m gap all the way across
+    gap.floors_at = [](double x, double) { return x >= 500 && x < 650 ? std::vector<double>{} : std::vector<double>{0}; };
+    TestWorld ledge;  // a 1.6 m ledge all the way across
+    ledge.floors_at = [](double x, double) { return std::vector<double>{x >= 500 ? 160.0 : 0.0}; };
+    for (TestWorld* w : {&gap, &ledge}) {
+        const P3 goal{1010, 10, w == &ledge ? 160.0 : 0.0};
+        NavGrid can, cannot(s);
+        Planner p;
+        CHECK(plan(*w, can, p, {10, 10, 0}, goal) == PlanStatus::Found);
+        CHECK(plan(*w, cannot, p, {10, 10, 0}, goal) != PlanStatus::Found);
+    }
+    NavGrid down(s);
+    Planner p;
+    REQUIRE(plan(ledge, down, p, {1010, 10, 160}, {10, 10, 0}) == PlanStatus::Found);
+    CHECK(has_move(p.route(), Move::Drop));
+}
+
+// A bridge switched on: the remembered gap has to go before the way over it is found.
+TEST_CASE("ground that appears is found once the map is cleared") {
+    bool bridge = false;
+    TestWorld w;
+    w.floors_at = [&](double x, double y) {
+        const bool chasm = x >= 500 && x < 2000;
+        return chasm && !(bridge && y >= 0 && y < 200) ? std::vector<double>{} : std::vector<double>{0};
+    };
+    NavGrid g;
+    Planner p;
+    CHECK(plan(w, g, p, {10, 110, 0}, {2500, 110, 0}) != PlanStatus::Found);
+    bridge = true;
+    CHECK(plan(w, g, p, {10, 110, 0}, {2500, 110, 0}) != PlanStatus::Found);
+    g.clear();
+    CHECK(plan(w, g, p, {10, 110, 0}, {2500, 110, 0}) == PlanStatus::Found);
 }

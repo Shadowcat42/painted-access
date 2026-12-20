@@ -370,6 +370,29 @@ chest, 6 m across, and led the player back down the climbing wall. Closeness now
 beyond the goal's tolerance (2.5 m) twice: `Planner::closeness` in core/navgrid.cpp. The search's
 heuristic is unchanged (flat).
 
+### Floors under ledges, and searches that run out of time (2026-12-19)
+
+Spring Meadows' Chest Regular8 (-51894 13841 3020) is on a ledge at 2995, reached only by the second
+rope (-50199 16696) and a 45 m walk round the back of the tree. Routes ended on the tree root under it
+(2781): the planner took any floor within 2.5 m in height, "arrived" only within 2 m above the feet.
+
+- `PlanRequest::set_target` gives the planner the same limits as "arrived" (`kReachAbove`,
+  `kReachBelow`), less 10 cm.
+- A search stopped at 15 s goes on (`g_more`, 4 ms per 20 ms) while its partial route is followed. When it
+  finds the way, the route is planned again from where the player is. If the best spot so far is where
+  the player already stands, the first search runs on, up to 60 s.
+- At the end of a partial route the player waits for the next search. Pushing towards the target counted
+  as stuck after 4 s and began the search again each time.
+- A timed check that comes back after the player moved 3 m is dropped, not followed from its old start.
+- Stopping (command, stick, menu) ends both searches. The stick check comes before the wait for a
+  route, which used to clear the push.
+
+Tested outside the game with the real planner on the level's own collision
+(`assets/levels/springmeadows-chest8/sim`): it finds the same route as the game's log (4036 expansions
+against 3944). With the new limits the rope route takes 10,827 expansions from under the chest and
+25,939 from the second flag's side, about 9 s and 22 s at the logged speed. The collision mesh differs from the
+drawn one: the tree's root is 1.3-1.6 m lower. `sim/build.py` reads the cooked one. Untested in game.
+
 ### Tight corners on steps (2026-12-19)
 
 Before Spring Meadows' second flag, auto-walk slipped off a rock at (-49740 7990) every 4 s until
@@ -391,10 +414,51 @@ about as wide as the body, so the jump may still be needed. Untested in game.
 
 ### Beaten enemies (2026-12-19)
 
-The scanner leaves out hidden enemies. When a group is beaten, the game doesn't remove it:
+The scanner leaves out hidden actors (`bHidden`), except exits. When a group is beaten, the game doesn't remove it:
 `OnEnemyBattleStateLoaded(true)` in `BP_jRPG_Enemy_World_Base_Seamless` hides the actor and turns
 its collision off, also when a save loads with it beaten. Called with false (a group that comes
 back after a rest), it shows the actor again, so it's listed again. Untested in game.
+
+### Anything usable (2026-12-19)
+
+The scanner sorts actors by base class (`category_of`). Anything else with the interaction interface
+`BPI_Interaction_C` joins Objects on its first sighting (`learn_usable`), named from its class.
+`assetdump grep BPI_Interaction_C` over Gameplay, LevelTools, jRPGTemplate, Meshes, Levels and
+Narrative Blueprints finds 12 direct users: the classes already known, the world map's bridges and
+entrances, the smashable props (left out of the scanner) and `BP_GPE_InteractibleMovingPlatform`,
+which was the one missing. Things used without the interface, such as boulders to shoot, still need
+adding by hand.
+
+### Scanner clutter (2026-12-19)
+
+From a log of the first camp: 50 items, nearly all hidden characters (`Level_Camp_Main` places every
+companion and every later scene; condition checkers show them). Hidden actors are now left out and
+logged once as `hidden, left out`. Enemies sharing an `EnemyGroupReference` and the same names are one
+entry: the nearest, or the one already picked. Camp itself is a level of its own, reached from
+anywhere on the world map: nothing marks it there, in the world or on the map screen.
+
+"On the world map" is `route::on_world_map` (the controller's class). `bIsWorldMapPawn` is always
+false in play: `BP_jRPG_Character_World`'s BeginPlay clears it.
+
+### Paint cages (2026-12-19)
+
+Read from the scripts (assets/paintcage, k/*.txt decompiled); untested in game. `BP_PaintCage` (plain
+Actor) is a solid 2 m sphere round a chest until `ActivationCount` reaches
+`NumberOfRequiredActivations` (3). Its locks, `BP_FreeAimTarget_Button`, name the cage in
+`ActorToTrigger`; a free-aim shot or an exploration attack destroys one and calls the cage's
+`ButtonTrigger`. Each strips one of the three visible layers, so the count is fair to say. The last
+turns the collision off; the actor goes 10 s later.
+
+The calls between them don't pass the hook. The layer's fade timelines do
+(`Disappear__UpdateFunc`, `DissapearBubble__UpdateFunc`): `nav::on_cage_layer` reads the count there,
+and an open cage has the ground mapped afresh (`route::ground_changed`). Layers stripped within 5 s of
+the cage loading come from the save and aren't said.
+
+"In sight" (`cues::shot_clear`) is the game's aim ray from the character's head; the aim camera sits
+beside it, so at an edge the two can differ.
+
+The scanner learned `BP_MantaRay_Spline` because it names `BPI_Interaction`, but it doesn't answer
+`OnInteractionRequested`; `learn_usable` now asks for that.
 
 ### Painted boulders (2026-12-19)
 
@@ -539,6 +603,54 @@ as "jump over it" rather than "jump the gap".
 - **Heights** are said in metres past 3 m, from the feet: "20 metres, north, 18 metres up".
   The distance and the list order stay flat (the part you walk).
 
+## The world map on foot (2026-12-19)
+
+From the scripts and level data; **untested in game**.
+
+- **Entrances** are `BP_jRPG_MapTeleportPoint_Interactible_C`, nearly all in the persistent level,
+  so they exist at any distance. Their `TeleportBox` is offset from the actor: 50 cm up times the
+  actor's scale (8-15), so its middle is 4-7 m above its foot. Target point: the box's foot;
+  arrival: the body inside the box (`target_shape`), which also goes for level exits elsewhere.
+- **Names** follow the map screen (`WBP_LevelEntrancePOI.SetTitleTextVisibility`): the level is
+  the objective or visited (`HasVisitedLevel`), and the tag isn't one of four second exits; plus
+  the one whose box the player overlaps. Text: `GetLevelName`. Smoke: `GetLevelDifficulty`, 2 red
+  and 3 blue. The game sets the colour as the map loads, so it can lag behind a level gained since.
+- **Arriving**: the box's begin-overlap delegate is watched (`kEntrance`); logged as
+  `[nav] entrance: ...`. No such line on walking in means the event doesn't reach the hook.
+- **Objective**: `GetCurrentQuestLevelIdentifiers` gives map tags, matched to the entrances'
+  `MiniMapIdentifierTag`; logged as `objective's levels on the map: ...`. With none marked, the
+  nearest story trigger as elsewhere.
+- **Bridges** (`BP_GPE_InteractibleBridge_C`): `IsBridgeEnabled` read once a second. One found
+  newly on clears the remembered ground and restarts the route (`bridge ... is on`).
+- **No jumping**: the pawn's `JumpMaxCount` is 0 (`MoveLimits::can_jump`), so no jump or mantle
+  moves are planned. The climb hangs on the same check (`CanJump`).
+
+### Camping (`camp_tick` in `src/ui/world_map.cpp`)
+
+`BP_WorldMapUIManager.CanCamp` is what the HUD's camp prompt shows. The game sets it every tick
+(`BP_WorldMapControllerComponent.CanCamp`: not in the air or on water, no enemy within 10 m, an
+ordinary zone), through calls the hook doesn't see, so it's polled at 5 Hz. A change is said after it
+has held for a second (`core/settled_flag.h`), only while the prompt is on screen and the player is
+in control. On arriving, only "Can camp" is said. Logged: `[screen] camp prompt: ...`.
+
+### The map screen (`src/ui/world_map.cpp`)
+
+`WBP_MiniMap_Main`, opened over the paused game. Everything it shows, and where it goes:
+
+| Shown | Read |
+|---|---|
+| an icon per entrance (`LevelPOIWidgets`, map tag and level -> `WBP_LevelEntrancePOI`) | scanner items while the map is open, matched to the entrance actor by tag and level |
+| its name (`TitleTextContainer`), the objective mark (`bIsQuestObjective`) | with the item; a hidden name is "Unknown entrance" |
+| the icon's picture | not said: there's no text for it |
+| the player's arrow | "Facing ..." on opening, from the character's own yaw |
+| the reticle lighting an icon (`Is Hovered`) | said once it has rested there 200 ms |
+| the side prompts and Back | the last item |
+| the land, masked where undiscovered | not readable (a picture) |
+
+North is up (`BP_MiniMapCapture.ConvertLocationToMapLocation`: up is +X, right is +Y). The game
+leaves out entrances with no map tag, and those in undiscovered parts unless they're the objective.
+Logged on opening: `[screen] world map: N places`, then each.
+
 ## Known gaps
 
 - Everything above is unverified in play.
@@ -577,8 +689,7 @@ people (`BP_jRPG_NPC_Base_C`, camp Maelle; not the companions walking with you),
 (`BP_jRPG_InteractionObject_Base_C`, `BP_InteractionObjectBase_C`; not looted chests, not the
 traversal Blueprints), exits (`BP_jRPG_MapTeleportPoint_C`), expedition flags (`BP_jRPG_SavePointDialog_C`, a plain Actor:
 missed by the first version, Spring Meadows 2026-12-15), anything else with the game's interaction
-interface `BPI_Interaction_C` (a thing to use; its class is logged once as `uncategorised
-interactable` so the scanner can learn it), and the route map's traversal points
+interface `BPI_Interaction_C` (a thing to use; its class is logged once as `new usable thing`), and the route map's traversal points
 (each end of ladders and ropes, grapple ranges, jump spots, climbing walls' entry holds, forks
 included). Not hidden actors (`bHidden`), enemies or story triggers. Smashable props carry the interaction interface too (`BP_EnviroDestructible_*` crates and barrels,
 `BP_Parent_BreakableLamp`): the game clusters them round chests, and in the first test five crates

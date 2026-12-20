@@ -35,7 +35,7 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
                      {{Id::AutoMoves}, {Id::LedgeGuard}, {Id::Beacon}, {Id::CueVolume}, {Id::Directions}, {Id::ClimbGuide},
                       {Id::Explore}, {Id::ExploreWalls}, {Id::ExploreThings}, {Id::ExplorePeople}, {Id::ExploreExits},
                       {Id::ExploreTraversal}, {Id::ExploreBreakables}}});
-    cats_.push_back({std::string(strings::cat_assists), {{Id::WiderWindows}, {Id::StrikeReach}, {Id::StrikePing}, {Id::Awareness}}});
+    cats_.push_back({std::string(strings::cat_assists), {{Id::WiderWindows}, {Id::PressCue}, {Id::PressLead}, {Id::StrikeReach}, {Id::StrikePing}, {Id::EnemiesStay}, {Id::Awareness}}});
     // Commands, in groups by where they're used.
     struct Group {
         std::string_view name;
@@ -93,8 +93,11 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::ExploreTraversal: return std::string(strings::set_explore_traversal);
         case Id::ExploreBreakables: return std::string(strings::set_explore_breakables);
         case Id::WiderWindows: return std::string(strings::set_wider_windows);
+        case Id::PressCue: return std::string(strings::set_press_cue);
+        case Id::PressLead: return std::string(strings::set_press_lead);
         case Id::StrikeReach: return std::string(strings::set_strike_reach);
         case Id::StrikePing: return std::string(strings::set_strike_ping);
+        case Id::EnemiesStay: return std::string(strings::set_enemies_stay);
         case Id::Awareness: return std::string(strings::set_awareness);
         case Id::PadCommand:
         case Id::KeyCommand: return command_label(it.cmd);
@@ -135,7 +138,10 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::ExploreBreakables: return onoff(cfg_.nav.explore_breakables);
         case Id::WiderWindows: return onoff(cfg_.assists.wider_windows);
         case Id::StrikeReach: return onoff(cfg_.assists.strike_reach);
+        case Id::PressCue: return onoff(cfg_.assists.press_cue);
+        case Id::PressLead: return strings::milliseconds(cfg_.assists.press_lead);
         case Id::StrikePing: return onoff(cfg_.assists.strike_ping);
+        case Id::EnemiesStay: return onoff(cfg_.assists.enemies_stay);
         case Id::Awareness: return std::string(strings::awareness_values[static_cast<size_t>(cfg_.assists.awareness)]);
         case Id::PadCommand: {
             const auto& b = cfg_.pad[static_cast<size_t>(it.cmd)];
@@ -300,6 +306,14 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
         case Id::WiderWindows: cfg_.assists.wider_windows = !cfg_.assists.wider_windows; break;
         case Id::StrikeReach: cfg_.assists.strike_reach = !cfg_.assists.strike_reach; break;
         case Id::StrikePing: cfg_.assists.strike_ping = !cfg_.assists.strike_ping; break;
+        case Id::EnemiesStay: cfg_.assists.enemies_stay = !cfg_.assists.enemies_stay; break;
+        case Id::PressCue: cfg_.assists.press_cue = !cfg_.assists.press_cue; break;
+        case Id::PressLead: {
+            const int v = step(cfg_.assists.press_lead, 100, 800, 25);
+            if (v == cfg_.assists.press_lead) return {value(it)};
+            cfg_.assists.press_lead = v;
+            break;
+        }
         case Id::Awareness:
             cfg_.assists.awareness = static_cast<Awareness>((static_cast<int>(cfg_.assists.awareness) + dir + 3) % 3);
             break;

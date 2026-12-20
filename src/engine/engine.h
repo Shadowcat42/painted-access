@@ -77,6 +77,7 @@ struct StructRef {
 std::vector<StructRef> struct_array_prop(Obj o, std::string_view prop);
 StructRef struct_prop(Obj o, std::string_view prop);
 std::optional<double> number_field(StructRef s, std::string_view field);  // double or float
+std::optional<int32_t> int_field(StructRef s, std::string_view field);
 bool set_number_field(StructRef s, std::string_view field, double v);    // writes into the owner
 StructRef struct_field(StructRef s, std::string_view field);
 Obj obj_field(StructRef s, std::string_view field);
@@ -85,6 +86,11 @@ std::optional<std::string> name_field(StructRef s, std::string_view field);
 std::optional<std::string> text_field(StructRef s, std::string_view field);  // FText, as UTF-8
 // The values of a TMap field whose values are structs (any key type), in the map's slot order.
 std::vector<StructRef> struct_map_values(StructRef s, std::string_view field);
+// A soft reference's path inside its package ("PersistentLevel.BP_EnemyGroup_C_..."), whether or not
+// the actor it names is loaded. Empty if unset.
+std::string soft_path_prop(Obj o, std::string_view prop);
+// An object's TMap property from structs to objects: each key and its object, in slot order.
+std::vector<std::pair<StructRef, Obj>> struct_object_map_prop(Obj o, std::string_view prop);
 // The row an FDataTableRowHandle (DataTable, RowName) names, typed by the table's RowStruct;
 // empty if the table or the row isn't there. Reads the table's RowMap directly.
 StructRef data_table_row(StructRef handle);
@@ -134,7 +140,7 @@ struct ArrayBuffer {
 
 // Calls a UFunction with arguments. Supported parameter types are values that are valid when all
 // zero: numbers, bools, bytes and enums, object and class pointers, FNames (None), TArrays (empty),
-// FText outputs, and the structs FVector, FRotator, FLinearColor and FHitResult; a function with any other parameter
+// FText outputs, and the structs FVector, FRotator, FLinearColor, FQualifiedFrameTime and FHitResult; a function with any other parameter
 // makes the Call invalid (false). Arguments not set stay zero (null). Static (library) functions are
 // called through on_class. A Call can be invoked again with new arguments.
 class Call {
@@ -162,6 +168,7 @@ public:
     std::optional<Vec3> vec(std::string_view name = "ReturnValue") const;
     StructRef struct_out(std::string_view name) const;     // valid while this Call lives
     std::vector<Obj> obj_array(std::string_view name) const;
+    std::vector<StructRef> struct_array(std::string_view name) const;  // valid until the array's next use
     ArrayBuffer array(std::string_view name) const;
 
 private:

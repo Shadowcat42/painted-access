@@ -196,16 +196,20 @@ WBP_HUD_AimTarget, ST_UI_BattleMenu.
 (`StartDefensiveMove` sets DefensiveMoveImmunityStartTime/EndTime); a hit landing inside it is
 parried or dodged (`TryParryHitFromCharacter`, `TryDodgeHitFromCharacter`). The enemy-turn HUD
 (WBP_BattleInput_EnemyTurn) shows only the four defense buttons and a locked state after a press.
-Timing tells are in the enemy's animation, effects and sound. So the mod gives no timing cue.
+Timing tells are in the enemy's animation, effects and sound. So the mod gives no timing cue by
+default; the opt-in dodge and parry cue does (docs/assists.md).
 
 **Attack kind: shown as effects on the enemy.** `StartUndodgeableAttack` spawns FX_Parry (parry
 only), `StartUnblockableAttack` FX_Dodge (dodge only), `StartGradientAttack` an explosion plus a
 screen post-process (it also sets undodgeable). Jumpable is a flag set at the hit, with no cue.
 After a successful jump, the HUD's WBP_Battle_JumpCounterHint shows the button (with slow motion)
-while CanDoJumpCounterAttack is set. Mod: a sound on each flag's rising edge. **[to check in game:
-whether the flags rise early enough to react; whether the effects have sounds of their own]**
+while CanDoJumpCounterAttack is set. Mod: a sound on each flag's rising edge. No extracted enemy script
+or sequence calls the first two (2026-12-19), so the parry-only and dodge-only sounds may never play.
+`StartGradientAttack` is in 27 sequences, mostly 0.4 to 0.9 s before the hit. **[to check in game:
+whether the effects have sounds of their own]**
 
-**Defense results: popups.** WBP_JRPG_Countered "Parried" (no grades). WBP_JRPG_Missed "Dodge", or
+**Defense results: popups.** WBP_JRPG_Countered "Parried" (no grades), only for a parry the attack
+doesn't let you counter (`CanBeCountered` false); one you can counter shows the counter instead. WBP_JRPG_Missed "Dodge", or
 "Perfect" when IsPerfectDodge: the hit landed within the parry window's length of the dodge press.
 The same "Dodge" popup shows over an enemy that dodged by stats (your attack missed). Mod: speaks
 the popup's text, with the enemy's name first when it's over an enemy. ST_BATTLE_FEEDBACK_JUMP
@@ -279,9 +283,11 @@ profiles or a component's own responses; the FreeAimTarget profile doesn't block
 - Breakable props (BP_EnviroDestructible_Props: barrels, crates, pots, books, crystal, mirror, toy
   blocks, toy box; Destructible profile): hit on the mesh. Probably most of the 63 at the Jar.
 - Breakable lamps (BP_Parent_BreakableLamp): an 86 cm sphere.
-- Paint-cage targets (BP_FreeAimTarget_Parent / _Button / _Trigger): hit on a sphere or half-sphere
-  mesh. Used in Flying Waters cutscenes' levels and Verso's drafts. Shape name only; what it looks
-  like in game is unconfirmed.
+- Paint-cage locks (BP_FreeAimTarget_Parent / _Button / _Trigger): hit on an invisible half sphere,
+  94 cm in radius. They also carry a FollowSpline (the light's flight to the cage), which reports
+  blocking the ray though nothing can hit it; with the widest bounds (625 cm) it was taken as the aim
+  point until 2026-12-19, so locks were never reachable. Whales and rays had the same fault. Only
+  MeshComponents and ShapeComponents count now.
 - Quest characters: the Jar who needs light (55 cm sphere on the hammer), the Spirit Portier
   (25 cm sphere: the smallest found).
 - BP_GPE_AttackTrigger (50 cm sphere) and children: a line-trace variant, the door-maze trigger,

@@ -408,7 +408,20 @@ Config parse_config(std::string_view text) {
             };
             auto& a = c.assists;
             if (key == "widerwindows") set_flag(a.wider_windows);
+            else if (key == "presscue") set_flag(a.press_cue);
+            else if (key == "presslead") {
+                int v = 0;
+                try {
+                    v = std::stoi(l.value);
+                } catch (...) {
+                    bad(l, "not a number");
+                    continue;
+                }
+                a.press_lead = std::clamp(v, 100, 800);
+                if (v != a.press_lead) bad(l, "kept between 100 and 800");
+            }
             else if (key == "strikereach") set_flag(a.strike_reach);
+            else if (key == "enemiesstay") set_flag(a.enemies_stay);
             else if (key == "strikeping") set_flag(a.strike_ping);
             else if (key == "enemyawareness") {
                 const std::string v = normalise(l.value);
@@ -543,11 +556,21 @@ std::string config_text(const Config& d) {
         "# Help beyond what a sighted player gets. All off unless you turn them on.\n"
         "# Dodge and parry windows as wide as on Story difficulty, whatever the difficulty.\n"
         "wider_windows = " + flag(d.assists.wider_windows) + "\n"
+        "# A sound just before an enemy's hit lands, in time to dodge or parry (defend.wav), jump\n"
+        "# (defend_jump.wav) or gradient parry (gradient.wav). Only some attacks so far: silence doesn't\n"
+        "# mean you're safe.\n"
+        "press_cue = " + flag(d.assists.press_cue) + "\n"
+        "# How long before the hit, in milliseconds (100 to 800). More if you press late, less if early.\n"
+        "press_lead = " + std::to_string(d.assists.press_lead) + "\n"
         "# Your strike in the world (to start a battle with the first turn) reaches twice as far and wide.\n"
         "strike_reach = " + flag(d.assists.strike_reach) + "\n"
         "# A ping (strike.wav) from the nearest enemy within strike reach, from its direction:\n"
-        "# push the stick that way and strike.\n"
+        "# centre it with the camera, or push the stick that way, and strike. The strike turns you to\n"
+        "# the enemy if you're within 45 degrees of it.\n"
         "strike_ping = " + flag(d.assists.strike_ping) + "\n"
+        "# Enemies in the world stay where they are instead of wandering. One that notices you still\n"
+        "# chases you: see enemy_awareness.\n"
+        "enemies_stay = " + flag(d.assists.enemies_stay) + "\n"
         "# How readily enemies notice you. normal: as the game has it. reduced: they see half as far\n"
         "# and take twice as long to notice you. none: they never notice you; walking into one, or\n"
         "# striking it, still starts the battle.\n"

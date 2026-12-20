@@ -86,7 +86,11 @@ enum class Awareness : uint8_t { Normal, Reduced, None };
 // (the user's call, 2026-12-17): unlike the rest of the mod, these change the game, not just read it.
 struct AssistConfig {
     bool wider_windows = false;  // dodge and parry windows as wide as on Story difficulty
+    // A sound just before each enemy hit, press_lead ms ahead of it (real time, slow motion included).
+    bool press_cue = false;
+    int press_lead = 300;
     bool strike_reach = false;   // the world strike reaches further and wider
+    bool enemies_stay = false;   // world enemies don't wander; they still chase if they notice you
     bool strike_ping = false;    // a ping from an enemy within strike reach
     Awareness awareness = Awareness::Normal;
 };

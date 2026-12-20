@@ -144,6 +144,8 @@ core::MoveLimits read_limits(const Me& m) {
     l.step_height = engine::number_prop(cm, "MaxStepHeight").value_or(l.step_height);
     l.walkable_floor_z = engine::number_prop(cm, "WalkableFloorZ").value_or(l.walkable_floor_z);
     l.jump_z_velocity = engine::number_prop(cm, "JumpZVelocity").value_or(l.jump_z_velocity);
+    // On the world map on foot it's 0: the game's jump, and the climb that goes with it, do nothing.
+    l.can_jump = engine::int_prop(m.pawn, "JumpMaxCount").value_or(1) > 0;
     l.jump_hold_time = engine::number_prop(m.pawn, "JumpMaxHoldTime").value_or(l.jump_hold_time);
     l.gravity_while_jumping = engine::bool_prop(cm, "bApplyGravityWhileJumping").value_or(l.gravity_while_jumping);
     if (auto g = engine::call_number(cm, "GetGravityZ", "ReturnValue"); g && *g < 0) l.gravity = -*g;
@@ -545,6 +547,12 @@ unsigned jump_press_ms() {
 engine::Ref g_map_world;
 core::Planner g_plan;
 bool g_planning = false;
+// The search behind a route that stopped at the time limit, carried on while the player follows that
+// route. Ends with the route (stop), and with any new search.
+core::Planner g_more;
+bool g_plan_timer = false;  // this search is the regular check on a route being followed
+P3 g_plan_target;           // where the target was when it began
+bool g_looking_on = false;
 uint64_t g_plan_started = 0;
 Vec3 g_plan_feet;     // where the feet were when the search began
 int g_stale_restarts = 0;
@@ -591,6 +599,9 @@ constexpr int kMapBudgetMs = 2;
 constexpr int kWaitBudgetMs = 6;  // with no route yet
 // How long one route search may run (wall time) before it settles for the best partial route.
 constexpr uint64_t kSearchLimitMs = 15000;
+// ...and at most this long when the best route so far goes nowhere: the player is already at its end.
+constexpr uint64_t kSearchMaxMs = 60000;
+constexpr int kMoreBudgetMs = 4;  // for a search carried on while walking
 
 // ---- Route state ----
 
@@ -607,8 +618,11 @@ struct Route {
     size_t next = 1;
     bool straight = false;  // no route: pointing straight at the target
     bool partial = false;
-    bool said_none = false, said_partial = false, said_no_further = false, said_searching = false;
+    bool said_none = false, said_partial = false, said_no_further = false;
+    bool announce_found = false;  // a carried-on search found the full way: say so with the new route
+    uint64_t said_searching = 0;  // when "still looking" was last said
     uint64_t last_plan = 0;
+    P3 route_target;  // where the target was when the current route was planned
     // Where a search last found no way further (the player's feet), and where the target was then.
     // No search again from there until one of them moves: each found the same dead end, and guide
     // searched every 0.6 s for as long as the player stood there (Spring Meadows, 2026-12-15).
@@ -751,7 +765,7 @@ void start_plan(const Me& m, const Vec3& target) {
     core::PlanRequest r;
     r.start = p3(m.feet);
     r.grounded = !m.falling && !m.custom;
-    r.goal = p3(target);
+    r.set_target(p3(target));
     // Far enough to reach the target, with room to go round: a grapple point 96 m off was beyond the
     // fixed 80 m, and the route stopped at that edge with "no full route" (Lumière, 2026-12-12).
     r.max_range = std::clamp(flat(m.feet, r.goal) + 3000, r.max_range, 20000.0);
@@ -779,6 +793,9 @@ void start_plan(const Me& m, const Vec3& target) {
     g_grid.set_people(feet, 75);
     g_plan.start(g_grid, r);
     g_planning = true;
+    g_looking_on = false;
+    g_plan_timer = false;
+    g_plan_target = p3(target);
     g_plan_feet = m.feet;
     g_plan_started = now_ms();
     g_plan_queries = 0;
@@ -895,9 +912,11 @@ void adopt_route(const Me& m, const Vec3& target, core::PlanStatus st) {
         g_r.wps = g_plan.route();
         if (g_r.partial && !g_r.said_partial) {
             g_r.said_partial = true;
-            speech::speak(strings::route_partial, speech::Kind::Event);
+            speech::speak(g_looking_on ? strings::route_partial_looking : strings::route_partial, speech::Kind::Event);
         }
+        if (g_r.announce_found && st == core::PlanStatus::Found) speech::speak(strings::route_full_found, speech::Kind::Event);
     }
+    g_r.announce_found = false;
     g_r.next = 1;
     reset_act();
     // A partial route that ends where the player already is: nowhere further to go.
@@ -940,9 +959,18 @@ void plan_frame(const Me& m, const Vec3& target) {
     // A long search (a far target, or one the map can't reach) stops after kSearchLimitMs with the best
     // route so far. With no route yet, the player hears that it's still looking rather than silence.
     const uint64_t searching = now_ms() - g_plan_started;
-    if (searching > kSearchLimitMs) g_plan.give_up();
-    if (searching > 2000 && g_r.wps.empty() && !g_r.said_searching) {
-        g_r.said_searching = true;
+    // But not while the player is already at the end of that route: then it goes on up to kSearchMaxMs.
+    if (g_plan.status() == core::PlanStatus::Searching && !g_looking_on &&
+        (searching > kSearchMaxMs || (searching > kSearchLimitMs && flat(m.feet, g_plan.best_spot()) >= 150))) {
+        if (searching <= kSearchMaxMs) {
+            g_more = g_plan;
+            g_looking_on = true;
+            log::write("nav", "search out of time; going on with it along the way");
+        }
+        g_plan.give_up();
+    }
+    if (searching > 2000 && g_r.wps.empty() && (g_r.said_searching == 0 || now_ms() - g_r.said_searching > 15000)) {
+        g_r.said_searching = now_ms();
         speech::speak(strings::route_searching, speech::Kind::Event);
     }
     // While there's no route yet the player is waiting on it, so the search gets more of each frame.
@@ -957,6 +985,14 @@ void plan_frame(const Me& m, const Vec3& target) {
     // "drop down, about 1 metre" (Lumière 2026-12-10). Search again from here (the map is kept, so
     // it's quicker), at most twice in a row so a player who keeps moving still gets a route.
     const double moved = std::hypot(m.feet.x - g_plan_feet.x, m.feet.y - g_plan_feet.y), rose = m.feet.z - g_plan_feet.z;
+    // A check on the timer whose answer comes too late: the route being followed still goes to the same
+    // place, so keep it. Taking the late one would lead back to where the search began.
+    if (g_plan_timer && moved > 300 && !g_r.wps.empty() && flat(g_plan_target, g_r.route_target) < 100) {
+        log::write("nav", std::format("timed search took {} ms and the player moved {:.0f} cm: route kept", now_ms() - g_plan_started, moved));
+        g_stale_restarts = 0;
+        g_r.last_plan = now_ms();
+        return;
+    }
     if (st != core::PlanStatus::Failed && g_stale_restarts < 2 && !m.falling && !m.custom &&
         (moved > 300 || std::fabs(rose) > g_grid.settings().limits.step_height + 15)) {
         ++g_stale_restarts;
@@ -965,7 +1001,33 @@ void plan_frame(const Me& m, const Vec3& target) {
         return;
     }
     g_stale_restarts = 0;
+    if (st != core::PlanStatus::Partial) g_looking_on = false;  // it finished just as its time ran out
+    g_r.route_target = g_plan_target;
     adopt_route(m, target, st);
+}
+
+// The search that ran out of time, carried on while the player follows its partial route. Once it
+// finds the way, the route is planned again from where the player is now: the ground is mapped by
+// then, so that's quick.
+void look_on_frame(const Me& m, const Vec3& target, bool in_move) {
+    if (!g_looking_on || g_planning) return;
+    if (g_more.status() == core::PlanStatus::Searching) {
+        engine::Tracer t = tracer(m);
+        if (!t) return;
+        Probe probe(t, g_grid.settings().limits, Clock::now() + std::chrono::milliseconds(kMoreBudgetMs));
+        g_more.run(probe);
+        return;
+    }
+    if (g_more.status() == core::PlanStatus::Found) {
+        if (in_move) return;  // after the jump, climb or rope
+        log::write("nav", std::format("the search found the full way, {} expansions; planning from here", g_more.expansions()));
+        g_r.announce_found = true;
+        g_r.wps.clear();  // autowalk waits for it, and the search gets the bigger share of each frame
+        start_plan(m, target);
+    } else {
+        log::write("nav", std::format("the search ended without a full way, {} expansions", g_more.expansions()));
+    }
+    g_looking_on = false;
 }
 
 // Distance along the route from the player to waypoint `to` (to >= next).
@@ -1087,7 +1149,7 @@ bool floor_ahead(const Me& m, double dx, double dy, double ahead) {
 // within 1 m ahead and no higher than a jump. Nothing if there's none.
 std::optional<double> step_ahead(const Me& m, const P3& to) {
     const double d = flat(m.feet, to);
-    if (d < 1) return std::nullopt;
+    if (d < 1 || !g_grid.settings().limits.can_jump) return std::nullopt;
     engine::Tracer t = tracer(m);
     if (!t) return std::nullopt;
     const auto& l = g_grid.settings().limits;
@@ -1491,7 +1553,7 @@ void route_frame(const Me& m) {
         in_shape = flat(m.feet, p3(s->centre)) <= std::max(75.0, s->radius) && top >= s->centre.z - s->half_height &&
                    m.feet.z <= s->centre.z + s->half_height;
     }
-    const bool near = has_shape ? in_shape : flat(m.feet, p3(*target)) < 200 && rise > -100 && rise < 200;
+    const bool near = has_shape ? in_shape : flat(m.feet, p3(*target)) < 200 && rise > -core::kReachBelow && rise < core::kReachAbove;
     // ...and on the ground: a jump passing over the target counted as arriving in mid-air.
     if (near && !m.falling && !m.custom) {
         const std::string name = g_r.name;
@@ -1505,31 +1567,51 @@ void route_frame(const Me& m) {
         cue(audio::Cue::Arrived);
         return;
     }
-    if (g_planning) {
-        plan_frame(m, *target);
-        if (g_r.wps.empty()) {
-            if (g_r.walking) input::set_walk_stick(true, 0, 0);  // wait for the first route
-            return;
-        }
-    }
+    // Before anything else: while autowalk waited for a route, holding the stick below cleared the
+    // player's push, so it wasn't cancelled and set off once the search was done.
     if (g_r.walking && input::take_stick_override()) {
         log::write("nav", "auto-walk cancelled: the player moved the stick");
         stop(strings::stopped, speech::Kind::Answer);
         return;
     }
+    if (g_planning) {
+        plan_frame(m, *target);
+        if (!g_r.active) return;  // it ended the route
+        if (g_r.wps.empty()) {
+            if (g_r.walking) input::set_walk_stick(true, 0, 0);  // wait for the route
+            g_r.progress_at = p3(m.feet);  // waiting isn't being stuck
+            g_r.last_progress = now;
+            return;
+        }
+    }
     advance(m);
     const bool in_move = g_r.act != Act::None || m.custom || m.falling;
+
+    look_on_frame(m, *target, in_move);
+    if (g_planning && g_r.wps.empty()) {
+        if (g_r.walking) input::set_walk_stick(true, 0, 0);
+        return;
+    }
 
     // Replan: now and then, when off the route, and at the end of a route that stopped short.
     if (!g_planning && !in_move) {
         // A partial route isn't replanned on the timer: the search behind it went through everything
         // in range (1-2 s each time in Lumière) and finds the same thing until the player reaches
         // its end or leaves it.
-        bool replan = !g_r.partial && now - g_r.last_plan > 4000;
+        const bool timer = !g_r.partial && now - g_r.last_plan > 4000;
+        bool replan = timer, needed = false;
         if (g_r.next >= g_r.wps.size()) {
             const bool still = flat(m.feet, g_r.dead_end) < 200 && std::fabs(m.feet.z - g_r.dead_end.z) < 150 &&
                                flat(g_r.dead_end_target, p3(*target)) < 200;
             replan = replan || ((g_r.partial || g_r.straight) && !still);
+            // At the end of a partial route: wait there for the next one. Pushing on towards the target
+            // meanwhile counted as stuck after 4 s, and each time the search began again.
+            if (replan && g_r.partial) {
+                g_r.wps.clear();
+                start_plan(m, *target);
+                if (g_r.walking) input::set_walk_stick(true, 0, 0);
+                return;
+            }
         } else if (g_r.next > 0) {
             // Distance from the current leg.
             const auto& a = g_r.wps[g_r.next - 1].pos;
@@ -1537,9 +1619,12 @@ void route_frame(const Me& m) {
             const double lx = b.x - a.x, ly = b.y - a.y, l2 = std::max(1.0, lx * lx + ly * ly);
             const double t = std::clamp(((m.feet.x - a.x) * lx + (m.feet.y - a.y) * ly) / l2, 0.0, 1.0);
             const double off = std::hypot(m.feet.x - (a.x + lx * t), m.feet.y - (a.y + ly * t));
-            if (off > 250 || std::fabs(m.feet.z - (a.z + (b.z - a.z) * t)) > 300) replan = true;
+            if (off > 250 || std::fabs(m.feet.z - (a.z + (b.z - a.z) * t)) > 300) replan = needed = true;
         }
-        if (replan) start_plan(m, *target);
+        if (replan) {
+            start_plan(m, *target);
+            g_plan_timer = timer && !needed && g_r.next < g_r.wps.size();
+        }
     }
 
     // Held up: hasn't got 2 m from where it was in 4 s. (Not "closer to the target": routes change
@@ -1717,7 +1802,9 @@ void play_glossary_cue_inner(size_t index) {
         case 21: audio::play(audio::Cue::Person); break;
         case 22: audio::play(audio::Cue::Exit); break;
         case 23: audio::play(audio::Cue::Breakable); break;
-        default: audio::play(audio::Cue::Strike); break;
+        case 24: audio::play(audio::Cue::Strike); break;
+        case 25: audio::play(audio::Cue::Defend); break;
+        default: audio::play(audio::Cue::DefendJump); break;
     }
 }
 
@@ -2011,6 +2098,12 @@ void set_config(const core::Config& config) {
 }
 
 bool active() { return g_r.active; }
+
+bool rename_target(engine::Ref target, std::string_view name) {
+    if (!g_r.active || g_r.point || !(g_r.target == target)) return false;
+    g_r.name = name;
+    return true;
+}
 bool walking() { return g_r.active && g_r.walking; }
 
 namespace {
@@ -2047,11 +2140,50 @@ void stop() {
     if (g_r.active) release_controls();
     g_r = Route{};
     g_planning = false;
+    g_looking_on = false;
 }
 
 void stop(std::string_view say, speech::Kind kind) {
     stop();
     speech::speak(say, kind);
+}
+
+namespace {
+void map_afresh(const Me& m) {
+    g_grid.clear();
+    if (!g_r.active) return;
+    g_r.dead_end = {1e18, 0, 0};
+    if (g_r.act != Act::None || m.custom || m.falling) return;  // the next regular check looks again
+    if (const auto t = target_pos(m)) start_plan(m, *t);
+}
+
+// The world map's bridges: switching one on makes its floor solid and its invisible walls passable,
+// and the remembered map holds the gap. One found switched on is new ground too: its cell may have
+// streamed in after the map was sampled there. Looked at once a second, on the world map only.
+void bridges_frame(const Me& m) {
+    static uint64_t last = 0;
+    static engine::Ref world;
+    static std::set<std::string> on;
+    if (now_ms() - last < 1000) return;
+    last = now_ms();
+    if (!on_world_map(m.controller)) return;
+    if (const auto w = engine::ref(engine::world()); !(w == world)) {
+        world = w;
+        on.clear();
+    }
+    bool changed = false;
+    for (Obj b : engine::actors_of_class(m.pawn, "BP_GPE_InteractibleBridge_C")) {
+        if (!engine::bool_prop(b, "IsBridgeEnabled").value_or(false) || !on.insert(engine::name(b)).second) continue;
+        changed = true;
+        log::write("nav", std::format("bridge {} is on: the ground is mapped afresh", engine::name(b)));
+    }
+    if (changed) map_afresh(m);
+}
+}  // namespace
+
+void ground_changed() {
+    if (const auto m = me()) map_afresh(*m);
+    else g_grid.clear();
 }
 
 void frame() {
@@ -2069,6 +2201,8 @@ void frame() {
     }
     engine::set_stage("nav: level probe");
     if (slow_tick) probe_frame(*m);
+    engine::set_stage("nav: bridges");
+    if (slow_tick) bridges_frame(*m);
     if (g_r.active) {
         engine::set_stage("nav: route");
         if (slow_tick) route_frame(*m);
@@ -2084,6 +2218,8 @@ void frame() {
     if (slow_tick) climb_guide_frame(*m);
     engine::set_stage("nav frame");
 }
+
+bool on_world_map(Obj controller) { return controller && engine::is_a(controller, "BP_PlayerController_WorldMap_C"); }
 
 void camera_turned_by_mod() { g_cam_watch.reset(); }
 

@@ -35,7 +35,7 @@ the game belongs there and gets a doctest.
 - **Parity with sighted players.** Speak only what the game shows on screen (or plays as sound).
   Hidden engine data stays hidden: internal flags, invisible actors and trigger zones, numbers the
   HUD doesn't display. Directions to things a sighted player can see are fine; they stand in for eyesight.
-  Kept exception for now (the user's call): the scanner lists trigger zones and hidden actors, because
+  Kept exception for now (the user's call): the scanner lists trigger zones (their own category), because
   some triggers start dialogue a sighted player walks through naturally and a guided player could miss.
   The objective command is the intended replacement: like TLOU Part II's navigation assistance, it
   points only at the nearest live story point, standing in for what level design shows a sighted player.

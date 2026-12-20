@@ -412,6 +412,7 @@ namespace screens {
 void on_activated(Obj screen) {
     review::on_activated(screen);
     rest_point::on_activated(screen);
+    world_map::on_activated(screen);
     if (engine::is_a(screen, "WBP_GameMenu_v3_C")) g_sheet_said.clear();
     const Spec* spec = spec_for(screen);
     if (!spec) {
@@ -464,6 +465,7 @@ void on_subtitle(Obj widget) {
 void tick() {
     subtitle_frame();
     rest_point::tick();
+    world_map::tick();
     for (size_t i = 0; i < g_watches.size();) {
         Obj o = engine::resolve(g_watches[i].ref);
         if (!o) {

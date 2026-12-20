@@ -33,6 +33,8 @@ enum Event : int {
     kConstruct = 8,      // UserWidget::Construct of any Blueprint widget: the parry and dodge popups
     kQteWindow = 9,      // OnAppearAnimationFinished: a QTE's ring reached its target (WBP_HUD_QTE_C), a tutorial hint is up (WBP_TutorialHint_C)
     kSubtitle = 11,      // SF_SubtitlesWidget.OnSubtitleWidgetCreated_BP: a subtitle line appeared
+    kEntrance = 12,      // a level entrance's TeleportBox: something walked in
+    kCageLayer = 13,     // a paint cage layer's fade timeline, each frame it runs
     kPreConstruct = 10,  // UserWidget::PreConstruct: chapter title cards, which no screen event announces
 };
 
@@ -88,6 +90,12 @@ void on_event(Obj self, int event_id) {
             break;
         case kFallKill:
             route::on_fall_kill();
+            break;
+        case kEntrance:
+            nav::on_entrance(self);
+            break;
+        case kCageLayer:
+            nav::on_cage_layer(self);
             break;
         case kActionBanner:
             battle::on_action_banner_hidden(self);
@@ -158,6 +166,7 @@ void apply_settings(const core::Config& c) {
     route::set_config(c);
     explore::set_config(c);
     assists::set_config(c);
+    press_cue::set_config(c);
     audio::set_volume(c.nav.cue_volume / 100.0);
     std::ofstream out{g_ini_path, std::ios::binary | std::ios::trunc};
     out << core::config_text(c);
@@ -386,6 +395,7 @@ void on_tick() {
     timed("nav frame", strings::feature_nav, [] { nav::frame(); });
     timed("explore", strings::feature_explore, [] { explore::frame(); });
     timed("combat cues", strings::feature_combat_cues, [] { cues::frame(); });
+    timed("press cue", strings::feature_press_cue, [] { press_cue::frame(); });
     timed("assists", strings::feature_assists, [] { assists::frame(); });
     static auto last = std::chrono::steady_clock::time_point{};
     const auto now = std::chrono::steady_clock::now();
@@ -428,6 +438,7 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     route::set_config(config);
     explore::set_config(config);
     assists::set_config(config);
+    press_cue::set_config(config);
     nav::set_marks_path(ini_path.parent_path() / "paintedaccess_marks.txt");
     engine::watch_function("BP_OnFocusReceived", kFocusReceived);
     engine::watch_function("BP_OnActivated", kActivated);
@@ -439,6 +450,10 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     }
     engine::watch_function("Disappear", kActionBanner);
     engine::watch_function("OnInputMethodChanged", kModalInput);
+    // A broken lock tells its cage Blueprint to Blueprint, unseen by the hook; the cage's layer then
+    // fades on one of two timelines (BP_PaintCageLayer_Master), whose updates pass through it.
+    engine::watch_function("Disappear__UpdateFunc", kCageLayer);
+    engine::watch_function("DissapearBubble__UpdateFunc", kCageLayer);  // the game's spelling
     // Popups are created and added to the viewport, so their Construct event passes through the
     // hook (every Blueprint widget's does; on_construct checks the class). The QTE ring's appear
     // animation ends through an animation delegate, which also passes through it.
@@ -451,6 +466,7 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     // Called by the game's native subtitle code for each line (seen in the log, 2026-12-10).
     engine::watch_function("OnSubtitleWidgetCreated_BP", kSubtitle);
     engine::watch_function("BndEvt__BP_jRPG_Character_World_BP_FallDetectorComponent_K2Node_ComponentBoundEvent_2_OnKillByFallDetected__DelegateSignature", kFallKill);
+    engine::watch_function("BndEvt__BP_jRPG_MapTeleportPoint_TeleportBox_K2Node_ComponentBoundEvent_0_ComponentBeginOverlapSignature__DelegateSignature", kEntrance);
     // Not BP_OnHovered: it fires for whatever the mouse pointer rests on, which doubled every line.
     engine::set_event_handler(on_event);
     engine::set_tick_handler(on_tick, 5);  // ~every frame (the hook fires many times per frame); see on_tick

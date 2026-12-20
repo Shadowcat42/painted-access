@@ -276,6 +276,11 @@ double Planner::closeness(const P3& p) const {
     return flat_distance(p, req_.goal) + kPartialHeightWeight * over;
 }
 
+P3 Planner::best_spot() const {
+    const auto it = nodes_.find(best_);
+    return it == nodes_.end() ? req_.start : pos(it->second);
+}
+
 void Planner::start(NavGrid& grid, const PlanRequest& r) {
     grid_ = &grid;
     req_ = r;
@@ -474,6 +479,7 @@ bool Planner::runup_ok(WorldOracle& o, const Node& n, int dx, int dy, int cells)
 void Planner::try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int dy) {
     const auto& s = grid_->settings();
     const auto& L = s.limits;
+    if (!L.can_jump) return;
     const double apex = jump_apex(L);
     const double unit = s.cell * ((dx && dy) ? kSqrt2 : 1.0);
     const auto far = jump_reach(L, L.sprint_speed, 0);
@@ -578,7 +584,7 @@ void Planner::expand(WorldOracle& o, uint64_t key) {
         double uz = 0;
         for (double f : fl) {
             const double dz = f - n.z;
-            if (dz > L.step_height && dz <= climb_max(L) && (!up || f < uz)) {
+            if (L.can_jump && dz > L.step_height && dz <= climb_max(L) && (!up || f < uz)) {
                 uz = f;
                 up = true;
             }

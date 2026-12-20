@@ -108,6 +108,20 @@ std::optional<TargetPoint> find_target_point(Obj a, const Vec3& from) {
     if (Obj box = engine::obj_prop(a, "TriggerBox")) {
         if (auto v = component_location(box)) return TargetPoint{*v, 0};
     }
+    // A level exit or entrance: the middle of the box that's walked into, at the box's foot. On the
+    // world map the box is up to 4 m to one side of the actor and stands on its height (the
+    // Blueprint's TeleportBox offset, times the actor's scale of about 8-15).
+    if (Obj box = engine::obj_prop(a, "TeleportBox")) {
+        engine::Call e(box, "GetScaledBoxExtent");
+        const auto v = component_location(box);
+        if (v && e && e.invoke()) {
+            if (const auto half = e.vec()) return TargetPoint{{v->x, v->y, v->z - half->z}, 0};
+        }
+    }
+    // A world map bridge: where it's switched on, not its model's origin.
+    if (engine::is_a(a, "BP_GPE_InteractibleBridge_C")) {
+        if (auto v = component_location(engine::obj_prop(a, "InteractionTriggerSphere"))) return TargetPoint{*v, 0};
+    }
     if (auto v = location_of(a)) return TargetPoint{*v, 0};
     return std::nullopt;
 }
@@ -128,17 +142,33 @@ std::optional<TargetShape> target_shape(Obj a) {
         if (auto t = sphere(s, 0.7)) return t;
     }
     // BP_GameActionTriggerZone: TriggerBox (extent 200 by default, sized per zone). Across, the
-    // smaller extent, so a turned box still holds the cylinder.
-    if (Obj b = engine::obj_prop(a, "TriggerBox")) {
+    // smaller extent, so a turned box still holds the cylinder. Level exits and entrances: their
+    // TeleportBox, the same way.
+    for (const char* box : {"TriggerBox", "TeleportBox"}) {
+        Obj b = engine::obj_prop(a, box);
+        if (!b) continue;
         engine::Call c(b, "GetScaledBoxExtent");
         const auto loc = component_location(b);
         if (c && c.invoke() && loc) {
             if (const auto e = c.vec(); e && e->x > 25 && e->y > 25) return TargetShape{*loc, std::min(e->x, e->y), e->z};
         }
     }
+    // A world map bridge: used from anywhere in its sphere.
+    if (engine::is_a(a, "BP_GPE_InteractibleBridge_C")) {
+        if (auto t = sphere(engine::obj_prop(a, "InteractionTriggerSphere"), 0.7)) return t;
+    }
     // A grapple point: usable anywhere in its interaction range (its link uses 0.8 of the radius).
     if (engine::is_a(a, "BP_GrapplePoint_C")) {
         if (auto t = sphere(engine::obj_prop(a, "InteractionRange"), 0.8)) return t;
+    }
+    // A paint cage is a solid sphere round its chest: arriving is standing at its edge.
+    if (engine::is_a(a, "BP_PaintCage_C")) {
+        engine::Call b = engine::Call::on_class("KismetSystemLibrary", "GetComponentBounds");
+        Obj ball = engine::obj_prop(a, "SM_HalfSphere");
+        if (b && ball && b.obj_arg("Component", ball).invoke()) {
+            const auto at = b.vec("Origin"), e = b.vec("BoxExtent");
+            if (at && e && e->x > 25) return TargetShape{*at, e->x + 100, e->z};
+        }
     }
     // A boulder in a passage is solid and over 6 m wide, so its middle can't be reached: arriving
     // is standing at its edge (its collision's half width, plus the player's own and a step).
@@ -187,7 +217,7 @@ std::string offset_words(const Player& p, const Vec3& to) {
     double dz = to.z - p.pos.z;
     if (const auto b = route::body()) dz = to.z - b->feet.z;
     return core::describe_offset(to.x - p.pos.x, to.y - p.pos.y, dz, p.yaw,
-                                 route::compass_mode() ? std::optional<double>(route::north_yaw()) : std::nullopt);
+                                 route::compass_mode() || world_map::open() ? std::optional<double>(route::north_yaw()) : std::nullopt);
 }
 
 // ---- Categories ----
@@ -208,6 +238,8 @@ int category_of(Obj o) {
     // Lumière's mime is a dialogue NPC (BP_JrpgNPCDialog_Mime_LumiereAct1, parent BP_jRPG_NPC_Dialog)
     // that starts a fight when spoken to. Mimes elsewhere are BP_EnemyWorld_Mime, an enemy already.
     else if (cls.find("Mime") != std::string::npos && engine::is_a(o, "BP_jRPG_NPC_Base_C")) cat = kEnemies;
+    // Things that use the talking characters' class: the camp's fire and gramophone.
+    else if (engine::is_a(o, "BP_jRPG_NPC_CampFire_C") || engine::is_a(o, "BP_GPE_Manor_Gramophone_C")) cat = kObjects;
     // Story trigger zones: invisible, so not objects; their own category, left out of Everything.
     else if (engine::is_a(o, "BP_GameActionTriggerZone_C")) cat = kTriggers;
     else if (engine::is_a(o, "BP_jRPG_NPC_Base_C") || engine::is_a(o, "BP_Pawn_AICompanion_C") ||
@@ -219,6 +251,10 @@ int category_of(Obj o) {
     // Boulders that plug a passage until Paint Break shoots them (a plain Actor, so nothing above
     // catches it). Unlisted, the chest behind one sounded like a route failure (2026-12-19).
     else if (engine::is_a(o, "BP_DamageableLevelElement_Parent_C")) cat = kObjects;
+    // The world map's bridges: a plain Actor with the interaction interface.
+    else if (engine::is_a(o, "BP_GPE_InteractibleBridge_C")) cat = kObjects;
+    // Paint cages: a plain Actor, so nothing above catches it. Their locks are interaction objects.
+    else if (engine::is_a(o, "BP_PaintCage_C")) cat = kObjects;
     else if (engine::is_a(o, "BP_Holds_C")) cat = kObjects;  // climbing walls: only their entry holds are listed (scan)
     else if (engine::is_a(o, "BP_jRPG_InteractionObject_Base_C") || engine::is_a(o, "BP_InteractionObjectBase_C")) cat = kObjects;
     if (cat < 0 && engine::is_a(o, "Actor")) {
@@ -233,6 +269,32 @@ int category_of(Obj o) {
     }
     g_class_category.emplace(cls, cat);
     return cat;
+}
+
+// Smashable props (BP_EnviroDestructible_*, BP_Parent_BreakableLamp) carry the interaction interface
+// too; they stand in clusters round chests and would drown the rest.
+bool breakable(Obj a) {
+    const std::string cls = engine::class_name(a);
+    return cls.find("Destructible") != std::string::npos || cls.find("Breakable") != std::string::npos;
+}
+
+// ---- Paint cages ----
+// BP_PaintCage: solid round its chest until NumberOfRequiredActivations of its locks
+// (BP_FreeAimTarget_Button) are shot. Each one strips a layer, so how many are left can be seen.
+int cage_locks_left(Obj cage) {
+    return static_cast<int>(engine::number_prop(cage, "NumberOfRequiredActivations").value_or(0) -
+                            engine::number_prop(cage, "ActivationCount").value_or(0));
+}
+
+// An actor the game lets the player interact with (it has the interaction interface), of a class
+// nothing above knows: an object from now on, for the scanner and the explore sounds alike. Logged
+// once per class, so it can be given a proper name.
+void learn_usable(Obj a) {
+    if (category_of(a) >= 0 || engine::is_a(a, "Pawn") || breakable(a)) return;
+    // The swimming manta rays name the interface but have no answer to being used: scenery.
+    if (!engine::Call(a, "OnInteractionRequested")) return;
+    log::write("nav", std::format("new usable thing: {} [{}]", engine::name(a), engine::class_name(a)));
+    g_class_category[engine::class_name(a)] = kObjects;
 }
 
 // Placed actors are usually auto-named after their base class ("BP_NPC_Dialogue_Empty_C_UAID_..."),
@@ -320,10 +382,115 @@ std::string encounter_names(Obj a) {
     return label;
 }
 
+// ---- The world map's level entrances ----
+// BP_jRPG_MapTeleportPoint_Interactible: smoke over a box that's walked into, then "Enter".
+
+bool world_entrance(Obj a) { return engine::is_a(a, "BP_jRPG_MapTeleportPoint_Interactible_C"); }
+
+std::string entrance_tag(Obj a) { return engine::name_field(engine::struct_prop(a, "MiniMapIdentifierTag"), "TagName").value_or("None"); }
+
+// The map tags of the levels the game marks as the current objective: what the map screen marks its
+// entrances by (WBP_LevelEntrancePOI, "Check Is Quest Objective"). Asked at most once a second.
+const std::vector<std::string>& quest_tags(Obj pawn) {
+    static std::vector<std::string> tags;
+    static Clock::time_point at{};
+    static engine::ArrayBuffer buffer;
+    if (at != Clock::time_point{} && Clock::now() - at < std::chrono::seconds(1)) return tags;
+    at = Clock::now();
+    tags.clear();
+    engine::Call c = engine::Call::on_class("BP_FL_MainQuestHelper_C", "GetCurrentQuestLevelIdentifiers");
+    if (!c) return tags;
+    c.obj_arg("__WorldContext", pawn).array_arg("LevelIdentifiers", buffer);
+    if (!c.invoke()) return tags;
+    buffer = c.array("LevelIdentifiers");
+    for (const auto& t : c.struct_array("LevelIdentifiers")) {
+        if (auto n = engine::name_field(t, "TagName"); n && *n != "None") tags.push_back(*n);
+    }
+    static std::string logged;
+    std::string line;
+    for (const auto& t : tags) line += " " + t;
+    if (line != logged) {
+        logged = line;
+        log::write("nav", "objective's levels on the map:" + (line.empty() ? std::string(" none") : line));
+    }
+    return tags;
+}
+
+bool entrance_objective(Obj a, Obj pawn) {
+    const auto& tags = quest_tags(pawn);
+    return std::find(tags.begin(), tags.end(), entrance_tag(a)) != tags.end();
+}
+
+// Is the player in the box? (The game's own overlap, which its name display goes by.)
+bool in_entrance(Obj a, Obj pawn) {
+    engine::Call c(engine::obj_prop(a, "TeleportBox"), "IsOverlappingActor");
+    return c && c.obj_arg("Other", pawn).invoke() && c.boolean().value_or(false);
+}
+
+// The level's name as the game shows it on arrival (GetLevelName: the level table's DisplayName).
+// Once per level: each call leaks its text.
+std::string entrance_level(Obj a) {
+    static std::map<std::string, std::string> cache;
+    const std::string row = engine::name_field(engine::struct_prop(a, "LevelDestination"), "RowName").value_or("None");
+    if (auto it = cache.find(row); it != cache.end()) return it->second;
+    std::string name;
+    engine::Call c(a, "GetLevelName");
+    if (c && c.invoke()) name = c.text("Name").value_or("");
+    if (name.starts_with("<")) name.clear();  // "<Level Name>": not in the table
+    log_name(row, name, "level entrance");
+    return cache[row] = name;
+}
+
+// Would the game name this entrance to the player now? Its map does once the level has been
+// visited or is the objective, except for four second exits (WBP_LevelEntrancePOI
+// .SetTitleTextVisibility); and it names the one the player stands in.
+bool entrance_named(Obj a, Obj pawn) {
+    if (in_entrance(a, pawn)) return true;
+    const std::string tag = entrance_tag(a);
+    if (tag == "None") return false;  // not on the map at all (GenerateLevelPOI)
+    for (const char* t : {"OldLumiereExit", "MonocoStation2", "MonocoStation3", "ForgottenBattlefieldExit"}) {
+        if (tag == std::string("UI.MinimapPOI.") + t) return false;
+    }
+    if (entrance_objective(a, pawn)) return true;
+    engine::Call c(engine::obj_prop(current_world(), "OwningGameInstance"), "HasVisitedLevel");
+    if (!c) return false;
+    c.name_arg("LevelName", engine::struct_prop(a, "LevelDestination"), "RowName");
+    return c.invoke() && c.boolean().value_or(false);
+}
+
+// 1 about the party's level, 2 well above it, 3 well below, 0 unknown (GetLevelDifficulty).
+int entrance_difficulty(Obj a) {
+    engine::Call c(a, "GetLevelDifficulty");
+    return c && c.invoke() ? static_cast<int>(c.number("Difficulty").value_or(0)) : 0;
+}
+
+std::string entrance_label(Obj a, Obj pawn) {
+    const std::string level = entrance_named(a, pawn) ? entrance_level(a) : std::string();
+    return level.empty() ? std::string(strings::entrance_unknown) : strings::entrance_to(level);
+}
+
+// What a sighted player sees of it besides the name: the map's objective mark and, near enough to
+// see, the smoke's colour. (The game colours the smoke as the map loads; a party that has levelled
+// up since may see the old colour until the next time.)
+std::string entrance_notes(Obj a, Obj pawn, bool near) {
+    core::MessageBuilder mb;
+    mb.add_if(entrance_objective(a, pawn), strings::entrance_objective);
+    if (near) {
+        const int d = entrance_difficulty(a);
+        mb.add_if(d == 2, strings::smoke_red);
+        mb.add_if(d == 3, strings::smoke_blue);
+    }
+    return mb.build();
+}
+
 std::string label_for(Obj a, int cat) {
     core::MessageBuilder mb;
     switch (cat) {
         case kExits: {
+            if (world_entrance(a)) {
+                mb.add(entrance_label(a, engine::player_pawn()));
+                break;
+            }
             const std::string area = engine::text_prop(a, "DestinationAreaName").value_or("");
             mb.add(area.empty() ? std::string(strings::exit_unnamed) : strings::exit_to(area));
             break;
@@ -340,15 +507,34 @@ std::string label_for(Obj a, int cat) {
                 mb.add(strings::climbing_wall);
                 break;
             }
+            if (engine::is_a(a, "BP_GPE_InteractibleBridge_C")) {
+                mb.add(strings::bridge);
+                mb.add(engine::bool_prop(a, "IsBridgeEnabled").value_or(false) ? strings::bridge_on : strings::bridge_off);
+                break;
+            }
             if (engine::is_a(a, "BP_jRPG_SavePointDialog_C")) {
                 mb.add(strings::expedition_flag);
+                break;
+            }
+            if (engine::is_a(a, "BP_GPE_InteractibleMovingPlatform_C")) {
+                mb.add(strings::moving_platform);
+                break;
+            }
+            if (engine::is_a(a, "BP_PaintCage_C")) {
+                mb.add(strings::paint_cage);
+                break;
+            }
+            if (engine::is_a(a, "BP_FreeAimTarget_Button_C")) {
+                mb.add(engine::class_name(a).find("VersosDraft") != std::string::npos ? strings::cage_balloon : strings::cage_lock);
                 break;
             }
             if (engine::is_a(a, "BP_DamageableLevelElement_Parent_C")) {
                 mb.add(engine::class_name(a).find("VersosDraft") != std::string::npos ? strings::candy_jar : strings::painted_boulder);
                 break;
             }
-            mb.add(actor_name(a));
+            // Every chest class is a "regular" one, some "worldmap": words for the designers.
+            const bool chest = engine::class_name(a).starts_with("BP_Chest");
+            mb.add(chest ? std::string(strings::chest) : engine::is_a(a, "BP_GPE_Manor_Gramophone_C") ? std::string(strings::gramophone) : actor_name(a));
             const std::string prompt = engine::text_prop(a, "PromptText").value_or("");
             mb.add(prompt);
             mb.add_if(!engine::bool_prop(a, "InteractionEnabled").value_or(true), strings::unavailable);
@@ -443,6 +629,8 @@ struct Item {
     std::string name;
     double distance = 0;
     int mark = -1;  // a mark: its index in g_marks
+    std::string note;  // said after the name in the list, not in "Walking to ..."
+    std::string group;  // enemies: the group they fight in
 };
 
 int g_category = kEverything;
@@ -478,6 +666,44 @@ int g_selected_category = -1;
 constexpr double kScanRange = 15000;  // 150 m
 constexpr size_t kMaxItems = 50;
 
+// ---- The map screen ----
+// Its icons as scanner items, nearest first: the same entrances, so one picked here stays the target
+// when the map closes. The prompts come last, as an item of their own. Directions are the compass's
+// while it's open: the map has north at the top whichever way the camera looks.
+
+std::string place_label(const world_map::Place& m) {
+    return m.title.empty() ? std::string(strings::entrance_unknown) : strings::entrance_to(m.title);
+}
+
+Obj place_actor(const Player& p, const world_map::Place& m) {
+    for (Obj a : engine::actors_of_class(p.pawn, "BP_jRPG_MapTeleportPoint_C")) {
+        if (entrance_tag(a) == m.tag &&
+            engine::name_field(engine::struct_prop(a, "LevelDestination"), "RowName").value_or("None") == m.level) {
+            return a;
+        }
+    }
+    return {};
+}
+
+std::optional<Item> place_item(const Player& p, const world_map::Place& m) {
+    Obj a = place_actor(p, m);
+    const auto tp = a ? find_target_point(a, p.pos) : std::nullopt;
+    if (!tp) {
+        log::write("nav", std::format("map place {} ({}) has no entrance", m.tag, m.level));
+        return std::nullopt;
+    }
+    return Item{engine::ref(a), kExits, place_label(m), flat_distance(p.pos, tp->pos), -1,
+                m.objective ? std::string(strings::entrance_objective) : std::string()};
+}
+
+void scan_map(const Player& p) {
+    g_items.clear();
+    for (const auto& m : world_map::places()) {
+        if (auto it = place_item(p, m)) g_items.push_back(std::move(*it));
+    }
+    std::sort(g_items.begin(), g_items.end(), [](const Item& a, const Item& b) { return a.distance < b.distance; });
+}
+
 void scan(const Player& p) {
     if (g_category == kMarks) {
         g_items.clear();
@@ -495,7 +721,13 @@ void scan(const Player& p) {
         g_census_pos = p.pos;
         census(p, world, world_actors(p, world, true));
     }
+    for (Obj a : engine::actors_with_interface(p.pawn, "BPI_Interaction_C")) learn_usable(a);
     const std::vector<Obj> actors = world_actors(p, world, false);
+    std::vector<nav::TargetShape> shut_cages;
+    for (Obj a : actors) {
+        if (category_of(a) != kObjects || !engine::is_a(a, "BP_PaintCage_C") || cage_locks_left(a) <= 0) continue;
+        if (const auto s = nav::target_shape(a)) shut_cages.push_back(*s);
+    }
     g_items.clear();
     for (Obj a : actors) {
         const int cat = category_of(a);
@@ -504,25 +736,54 @@ void scan(const Player& p) {
         const auto tp = find_target_point(a, p.pos);
         if (!tp) continue;
         const double d = flat_distance(p.pos, tp->pos);
-        if (d > kScanRange) continue;
-        if (cat == kObjects && looted_chest(a)) continue;
+        // Entrances the player knows of are on the game's map at any distance: listed under Exits.
+        const bool entrance = cat == kExits && world_entrance(a);
+        if (d > kScanRange && !(entrance && g_category == kExits && entrance_named(a, p.pawn))) continue;
+        if (cat == kObjects && (breakable(a) || looted_chest(a))) continue;
         // Shot and crumbling: the game removes it some seconds later.
         if (cat == kObjects && engine::bool_prop(a, "IsDestroyed").value_or(false)) continue;
         if (cat == kObjects && engine::is_a(a, "BP_Holds_C") && !entry_hold(a)) continue;
-        // A beaten group: the game keeps the actor where it stood, hidden and without collision
-        // (OnEnemyBattleStateLoaded), and shows it again if it respawns at a rest.
-        if (cat == kEnemies && engine::bool_prop(a, "bHidden").value_or(false)) continue;
-        // Other hidden actors are kept: the intro's Maelle is flagged hidden yet is the one to walk to.
-        // Logged once each, to learn which hidden ones are clutter.
-        static std::set<std::string> logged_hidden;
-        if (engine::bool_prop(a, "bHidden").value_or(false) && logged_hidden.insert(engine::name(a)).second) {
-            log::write("nav", std::format("hidden but listed: {} [{}] at {:.0f} m", engine::name(a), engine::class_name(a), d / 100));
+        // An open cage fades, and the game removes it ten seconds later.
+        const bool cage = cat == kObjects && engine::is_a(a, "BP_PaintCage_C");
+        if (cage && cage_locks_left(a) <= 0) continue;
+        // Hidden: nobody sees it. A beaten group stays where it stood, hidden, until it respawns
+        // (OnEnemyBattleStateLoaded); the camp holds every character and every later scene of theirs,
+        // each hidden until its condition is met. (The hidden Maelles of the intro, once the reason to
+        // list these, weren't the one that walks ahead: that's a companion.) Exits are areas rather
+        // than things, so a hidden one is kept. Logged once each.
+        if (engine::bool_prop(a, "bHidden").value_or(false)) {
+            static std::set<std::string> logged_hidden;
+            if (logged_hidden.insert(engine::name(a)).second) {
+                log::write("nav", std::format("hidden, {}: {} [{}] at {:.0f} m", cat == kExits ? "listed" : "left out", engine::name(a), engine::class_name(a), d / 100));
+            }
+            if (cat != kExits) continue;
         }
         std::string label = label_for(a, cat);
         if (tp->end) label = core::MessageBuilder().add(label).add(tp->end == 1 ? strings::top_end : strings::bottom_end).build();
-        g_items.push_back({engine::ref(a), cat, std::move(label), d});
+        std::string note;
+        if (entrance) note = entrance_notes(a, p.pawn, d <= kScanRange);
+        else if (cage) note = strings::locks_left(cage_locks_left(a));
+        else if (cat == kObjects) {
+            for (const auto& s : shut_cages) {
+                if (flat_distance(s.centre, tp->pos) < s.radius && std::fabs(tp->pos.z - s.centre.z) < s.half_height) note = strings::in_paint_cage;
+            }
+        }
+        g_items.push_back({engine::ref(a), cat, std::move(label), d, -1, std::move(note),
+                           cat == kEnemies ? engine::soft_path_prop(a, "EnemyGroupReference") : std::string()});
     }
     std::sort(g_items.begin(), g_items.end(), [](const Item& a, const Item& b) { return a.distance < b.distance; });
+    // Enemies that stand together and fight together each carry the whole group's names: one entry,
+    // the nearest of them, or the one already picked.
+    for (size_t i = 0; i < g_items.size(); ++i) {
+        if (g_items[i].group.empty()) continue;
+        auto same = [&](const Item& o) { return o.group == g_items[i].group && o.name == g_items[i].name; };
+        const auto picked = std::find_if(g_items.begin(), g_items.end(), [&](const Item& o) { return same(o) && o.ref == g_selected; });
+        const engine::Ref keep = picked != g_items.end() ? picked->ref : g_items[i].ref;
+        const std::string group = g_items[i].group, name = g_items[i].name;
+        const bool here = g_items[i].ref == keep;
+        std::erase_if(g_items, [&](const Item& o) { return o.group == group && o.name == name && !(o.ref == keep); });
+        if (!here) --i;  // the next item has moved into this place
+    }
     if (g_items.size() > kMaxItems) g_items.resize(kMaxItems);
 }
 
@@ -545,12 +806,24 @@ std::optional<Vec3> item_pos(const Player& p, const Item& it) {
     return tp ? std::optional<Vec3>(tp->pos) : std::nullopt;
 }
 
+// A cage's lock is shot, not walked up to: whether it can be from here.
+bool lock_in_sight(Obj a) { return a && engine::is_a(a, "BP_FreeAimTarget_Button_C") && cues::shot_clear(a); }
+
 std::string describe_item(const Player& p, const Item& it) {
     const auto pos = item_pos(p, it);
     core::MessageBuilder mb;
     mb.add(it.name);
+    mb.add(it.note);
     if (pos) mb.add(offset_words(p, *pos));
+    if (it.category == kObjects) mb.add_if(lock_in_sight(engine::resolve(it.ref)), strings::in_sight);
     return mb.build();
+}
+
+void pick(const Item& it) {
+    g_selected = it.ref;
+    g_selected_mark = it.mark;
+    g_selected_name = it.name;
+    g_selected_category = it.category;
 }
 
 void select(const Player& p, int index, bool with_category) {
@@ -558,10 +831,7 @@ void select(const Player& p, int index, bool with_category) {
     if (with_category) text = strings::category(strings::categories[static_cast<size_t>(g_category)], g_items.size());
     if (index >= 0 && index < static_cast<int>(g_items.size())) {
         const Item& it = g_items[static_cast<size_t>(index)];
-        g_selected = it.ref;
-        g_selected_mark = it.mark;
-        g_selected_name = it.name;
-        g_selected_category = it.category;
+        pick(it);
         core::MessageBuilder mb;
         mb.add(text);
         mb.add(describe_item(p, it));
@@ -721,8 +991,80 @@ void delete_mark() {
     if (save_marks()) speech::speak(strings::mark_deleted(name), speech::Kind::Answer);
 }
 
+// On the world map: the nearest entrance the game's map marks as the objective, selected as the
+// target. False if none is marked (or this isn't the world map).
+bool objective_entrance(const Player& p, const std::optional<std::string>& text) {
+    Obj best;
+    Vec3 best_pos;
+    double best_d = 1e18;
+    for (Obj a : engine::actors_of_class(p.pawn, "BP_jRPG_MapTeleportPoint_Interactible_C")) {
+        if (!entrance_objective(a, p.pawn)) continue;
+        const auto tp = find_target_point(a, p.pos);
+        if (!tp) continue;
+        const double d = flat_distance(p.pos, tp->pos);
+        log::write("nav", std::format("objective entrance: {} at {:.0f} {:.0f} {:.0f}, {:.0f} m", entrance_tag(a), tp->pos.x, tp->pos.y, tp->pos.z, d / 100));
+        if (d < best_d) {
+            best_d = d;
+            best = a;
+            best_pos = tp->pos;
+        }
+    }
+    if (!best) return false;
+    g_selected = engine::ref(best);
+    g_selected_mark = -1;
+    g_selected_name = entrance_label(best, p.pawn);
+    g_selected_category = kExits;
+    core::MessageBuilder mb;
+    mb.add(text ? *text : std::string(strings::objective_unknown));
+    mb.add(g_selected_name);
+    mb.add(offset_words(p, best_pos));
+    speech::speak(mb.build(), speech::Kind::Answer);
+    return true;
+}
+
+// Next and previous item on the map screen: its places, then its prompts.
+void map_step(const Player& p, int step) {
+    static bool on_controls = false;
+    scan_map(p);
+    const int n = static_cast<int>(g_items.size()) + 1;
+    int i = on_controls ? n - 1 : selected_index();
+    if (i < 0) i = step > 0 ? 0 : n - 1;
+    else i = (i + step + n) % n;
+    on_controls = i == n - 1;
+    core::MessageBuilder mb;
+    if (on_controls) {
+        mb.add(world_map::controls());
+    } else {
+        const Item& it = g_items[static_cast<size_t>(i)];
+        pick(it);
+        mb.add(describe_item(p, it));
+    }
+    mb.add(strings::position(i, n));
+    speech::speak(mb.build(), speech::Kind::Answer);
+}
+
+// The map is paused over the world: what would move the player or the camera waits until it's closed.
+// False if the command works there as anywhere.
+bool map_command(const Player& p, Command c) {
+    switch (c) {
+        case Command::NextItem: map_step(p, 1); return true;
+        case Command::PreviousItem: map_step(p, -1); return true;
+        case Command::NextCategory:
+        case Command::PreviousCategory: nav::on_map_opened(); return true;  // one list only: what's on it
+        case Command::Guide:
+        case Command::AutoWalk:
+            if (route::active()) return false;  // it can still be stopped
+            [[fallthrough]];
+        case Command::SnapCamera:
+        case Command::SnapCameraLeft:
+        case Command::SnapCameraRight: speech::speak(strings::map_close_first, speech::Kind::Answer); return true;
+        default: return false;
+    }
+}
+
 void objective(const Player& p) {
     const auto text = objective_text(p);
+    if (route::on_world_map(p.controller) && objective_entrance(p, text)) return;
     Obj best;
     Vec3 best_pos;
     double best_d = 1e18;
@@ -768,6 +1110,7 @@ void on_command(Command c) {
         speech::speak(strings::not_in_world, speech::Kind::Answer);
         return;
     }
+    if (world_map::open() && map_command(*p, c)) return;
     switch (c) {
         case Command::NextItem:
         case Command::PreviousItem: {
@@ -807,6 +1150,7 @@ void on_command(Command c) {
             core::MessageBuilder mb;
             mb.add(g_selected_name);
             mb.add(offset_words(*p, *pos));
+            mb.add_if(lock_in_sight(a), strings::in_sight);
             speech::speak(mb.build(), speech::Kind::Answer);
             break;
         }
@@ -867,7 +1211,97 @@ void on_screen_activated(Obj screen) {
     route::on_screen_activated(screen, true);
 }
 
-void frame() { route::frame(); }
+namespace {
+engine::Ref g_entered;  // an entrance something just walked into
+
+// The name the game puts up as the player walks into a level entrance, with "Danger!" under it for
+// a level well above the party's. On the route's way in, "Arrived at" says the name instead.
+void entrance_frame() {
+    Obj a = engine::resolve(g_entered);
+    g_entered = {};
+    Obj pawn = engine::player_pawn();
+    if (!a || !pawn || !world_entrance(a) || !in_entrance(a, pawn)) return;  // an enemy, or an exit that's used at once
+    const std::string level = entrance_level(a);
+    const int difficulty = entrance_difficulty(a);
+    core::MessageBuilder mb;
+    const std::string label = entrance_label(a, pawn);
+    if (g_selected == engine::ref(a)) g_selected_name = label;
+    if (!route::rename_target(engine::ref(a), label)) mb.add(level);
+    if (difficulty == 2) {
+        Obj hud = engine::obj_prop(engine::player_controller(), "ExplorationHUDWidget");
+        Obj shown = engine::obj_prop(engine::obj_prop(hud, "WBP_WorldMapLevelNameContainer"), "WBP_LevelNameWidget");
+        const std::string danger = engine::text_prop(engine::obj_prop(shown, "Text_Danger"), "Text").value_or("");
+        if (danger.empty()) log::warn("nav: the entrance's danger text couldn't be read");
+        mb.add(danger);
+    }
+    const std::string said = mb.build();
+    const auto shape = target_shape(a);
+    log::write("nav", std::format("entrance: {} ({}), difficulty {}, box foot {:.0f}, half height {:.0f}", level, entrance_tag(a), difficulty,
+                                  shape ? shape->centre.z - shape->half_height : 0, shape ? shape->half_height : 0));
+    if (!said.empty() && !speech::said_recently(said, 10000)) speech::speak(said, speech::Kind::Event);
+}
+}  // namespace
+
+// "Map, 5 places, Facing northeast", then the objective's place. The player's place is the map's
+// middle as it opens.
+void on_map_opened() {
+    const auto p = player();
+    if (!p) return;
+    scan_map(*p);
+    core::MessageBuilder mb;
+    mb.add(strings::map_opened(g_items.size()));
+    engine::Call rot(p->pawn, "K2_GetActorRotation");
+    if (rot && rot.invoke()) {
+        if (const auto yaw = engine::number_field(rot.struct_out("ReturnValue"), "Yaw")) {
+            mb.add(strings::facing(strings::compass_points[static_cast<size_t>(core::compass_sector(*yaw - route::north_yaw()))]));
+        }
+    }
+    for (const Item& it : g_items) {
+        if (!it.note.empty()) mb.add(describe_item(*p, it));
+    }
+    speak_context(mb.build(), speech::Kind::Answer);
+}
+
+// Read like focus; moved there by the player, it's also the target, as if picked from the list.
+void on_map_hover(const world_map::Place& place, bool opening) {
+    const auto p = player();
+    const auto it = p ? place_item(*p, place) : std::nullopt;
+    if (!it) return;
+    if (!opening) pick(*it);
+    speech::speak(describe_item(*p, *it), opening ? speech::Kind::Event : speech::Kind::Answer);
+}
+
+// A cage layer's fade runs for a few seconds; the first frame of it tells what the cage has left.
+void on_cage_layer(Obj layer) {
+    static std::map<std::string, int> known;  // cage -> locks left, as last said
+    static engine::Ref world;
+    if (!engine::is_a(layer, "BP_PaintCageLayer_Master_C")) return;
+    if (const auto w = engine::ref(engine::world()); !(w == world)) {
+        world = w;
+        known.clear();
+    }
+    Obj cage = engine::call_obj(layer, "GetParentActor");
+    if (!cage || !engine::is_a(cage, "BP_PaintCage_C")) return;
+    const int left = std::max(0, cage_locks_left(cage));
+    const auto [it, fresh] = known.try_emplace(engine::name(cage), left);
+    if (!fresh && it->second == left) return;
+    it->second = left;
+    // Locks broken before the level loaded strip their layers as it loads: nothing to say.
+    const double age = engine::call_number(cage, "GetGameTimeSinceCreation", "ReturnValue").value_or(1e9);
+    log::write("nav", std::format("paint cage {}: {} locks left, {:.1f} s after it loaded", engine::name(cage), left, age));
+    if (left == 0) route::ground_changed();
+    if (age < 5) return;
+    speech::speak(left == 0 ? std::string(strings::cage_open)
+                            : core::MessageBuilder().add(strings::paint_cage).add(strings::locks_left(left)).build(),
+                  speech::Kind::Event);
+}
+
+void on_entrance(Obj entrance) { g_entered = engine::ref(entrance); }
+
+void frame() {
+    if (g_entered.p) entrance_frame();
+    route::frame();
+}
 
 void set_marks_path(const std::filesystem::path& path) {
     g_marks_path = path;
@@ -893,16 +1327,9 @@ const std::vector<const char*>& pingable_classes() {
 }
 
 std::optional<Pingable> pingable(Obj a, const engine::Vec3& from, bool interactable) {
+    if (interactable) learn_usable(a);
     int cat = category_of(a);
-    // Usable through the game's interaction interface, but of a class the scanner doesn't know: a
-    // thing to use. Logged once per class, so the scanner can learn it.
-    if (cat < 0 && interactable && !engine::is_a(a, "Pawn")) {
-        static std::set<std::string> logged;
-        if (logged.insert(engine::class_name(a)).second) {
-            log::write("explore", std::format("uncategorised interactable: {} [{}]", engine::name(a), engine::class_name(a)));
-        }
-        cat = kObjects;
-    }
+    if (cat < 0 && interactable && breakable(a)) cat = kObjects;  // its own quiet sound
     if (cat != kPeople && cat != kObjects && cat != kExits) return std::nullopt;
     if (engine::bool_prop(a, "bHidden").value_or(false)) return std::nullopt;  // parity: not seen
     const std::string cls = engine::class_name(a);
@@ -913,14 +1340,14 @@ std::optional<Pingable> pingable(Obj a, const engine::Vec3& from, bool interacta
         }
         if (looted_chest(a)) return std::nullopt;
     }
+    if (cat == kObjects && engine::bool_prop(a, "IsBridgeEnabled").value_or(false)) return std::nullopt;  // nothing left to use
     const auto tp = find_target_point(a, from);
     if (!tp) return std::nullopt;
+    // The world map keeps all its 71 entrances loaded: far past any ping, so not looked into.
+    if (cat == kExits && flat_distance(from, tp->pos) > 10000) return std::nullopt;
     // Loot: chests. The level dumps (Lumière, Spring Meadows, Goblu) place no other pickup class;
     // the glowing items on the ground are chests too (BP_Chest_Regular). To revisit if a census shows more.
-    // Smashable props (BP_EnviroDestructible_*, BP_Parent_BreakableLamp) carry the interaction
-    // interface too; they stand in clusters round chests and drowned them out (2026-12-15).
-    const bool breakable = cls.find("Destructible") != std::string::npos || cls.find("Breakable") != std::string::npos;
-    const PingKind kind = breakable ? PingKind::Breakable
+    const PingKind kind = breakable(a) ? PingKind::Breakable
                           : cat == kPeople ? PingKind::Person
                           : cat == kExits ? PingKind::Exit
                           : cls.find("Chest") != std::string::npos ? PingKind::Loot
@@ -937,7 +1364,7 @@ std::optional<engine::Vec3> target_point(Obj actor, const engine::Vec3& from) {
 // by the game's own name (the Jar, the Portier), anything else by what it is ("barrel", "lamp").
 std::string aim_target_name(Obj a) {
     const int cat = category_of(a);
-    if (cat == kEnemies) return label_for(a, kEnemies);
+    if (cat == kEnemies || engine::is_a(a, "BP_FreeAimTarget_Button_C")) return label_for(a, cat);
     if (std::string shown = dialogue_name(a); !shown.empty()) return shown;
     return core::world_target_word(engine::class_name(a));
 }

@@ -34,6 +34,7 @@ add_library(e33core STATIC
     src/core/climb.cpp
     src/core/ledge_guard.cpp
     src/core/aim.cpp
+    src/core/attack_cue.cpp
     src/core/settings_menu.cpp
     src/core/explore.cpp
     src/core/marks.cpp
@@ -45,11 +46,13 @@ target_include_directories(e33core PUBLIC src)
 add_executable(e33core_tests
     tests/test_main.cpp
     tests/test_text.cpp
+    tests/test_settled_flag.cpp
     tests/test_announce_gate.cpp
     tests/test_input.cpp
     tests/test_nav.cpp
     tests/test_climb.cpp
     tests/test_aim.cpp
+    tests/test_attack_cue.cpp
     tests/test_settings_menu.cpp
     tests/test_explore.cpp
 )
@@ -85,12 +88,14 @@ add_library(paintedaccess SHARED
     src/ui/sheet.cpp
     src/ui/review.cpp
     src/ui/rest_point.cpp
+    src/ui/world_map.cpp
     src/ui/lumina.cpp
     src/ui/combat_cues.cpp
     src/ui/nav.cpp
     src/ui/nav_route.cpp
     src/ui/explore.cpp
     src/ui/assists.cpp
+    src/ui/press_cue.cpp
     src/audio/audio.cpp
     src/ui/bindings.cpp
     src/input/input.cpp

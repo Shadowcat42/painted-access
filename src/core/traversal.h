@@ -10,6 +10,7 @@
 namespace e33::core {
 
 struct MoveLimits {
+    bool can_jump = true;              // Character.JumpMaxCount above 0; without it, no jumps and no climbing onto ledges
     double step_height = 45;          // CharacterMovement.MaxStepHeight
     double walkable_floor_z = 0.71;   // CharacterMovement.WalkableFloorZ: the lowest normal Z still walkable
     double jump_z_velocity = 420;     // CharacterMovement.JumpZVelocity

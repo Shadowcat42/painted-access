@@ -987,6 +987,7 @@ void reset_battle() {
     g_banner_gone.clear();
     g_tooltip_name.clear();
     cues::reset();
+    press_cue::reset();
 }
 
 }  // namespace
@@ -1024,6 +1025,7 @@ void on_damage_popup(Obj widget) {
     Obj who = engine::obj_prop(widget, "Actor_Reference");
     Obj stats = stats_of(who);
     if (!stats) return;
+    if (engine::byte_prop(damages, "DamageReason").value_or(0) == 1) press_cue::on_outcome(who, "damage");
     std::string word;
     if (affinity >= 2 && affinity < static_cast<int>(strings::affinities.size())) {
         Obj block = engine::obj_prop(widget, affinity == 2 ? "TextBlock_SecondFeedback_Weak" : "TextBlock_SecondFeedback_Resistant");

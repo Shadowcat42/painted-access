@@ -6,7 +6,9 @@ single-player game, so players choose). Everything outside this section still fo
 rule in AGENTS.md. Code: `src/ui/assists.cpp`. Each assist changes one of the game's own values,
 read from its scripts; the game's value is remembered and put back when the assist is turned off.
 
-Status: built 2026-12-17, **untested in play**.
+Status: built 2026-12-17. The first play log (2026-12-19) shows no errors, and strike reach, the
+ping and awareness `none` applied. Wider windows and awareness `reduced` are **untested in play**,
+as is the strike height fix below.
 
 ## Wider dodge and parry windows (`wider_windows`)
 
@@ -31,6 +33,65 @@ from the `_Easy` archetype tables) are not applied. Gradient parry and jump wind
 To check in game: the `[assists] windows:` log line at a battle's first turn; that dodges and
 parries feel wider; that the perfect dodge still shows.
 
+## Dodge and parry cue (`press_cue`, `press_lead`)
+
+Status: built 2026-12-19. Two play logs that day: all 10 known attacks had one cue, and the real hits
+came 0 to 21 ms from the predicted time. In the second, at 350 ms, all 4 were avoided; three of the
+presses came 35 to 70 ms before the hit. **Untested in play**: jump and gradient cues, script-timed
+attacks, and every attack timed by battle keyframes (below).
+
+The game has no "parry now" signal. A press starts a short window on the party member, and the hit
+(`ReceiveDamage` on the target) checks whether it's still open when it lands. The cue plays
+`press_lead` ms (default 300, a guess) before the hit, in real time, for each hit of a combo:
+`defend.wav` (dodge or parry), `defend_jump.wav` (jump) or the existing `gradient.wav`.
+
+- **Hit times.** Most attacks are level sequences (`SEQ_...`). `tools/assetdump/hit_times.py`
+  follows its event keys through the director and the enemy's script to the damage call, with
+  Delays added and the hit's kind read from PerformStandardHit's arguments. `attack_table.py`
+  writes them, with the sequence's slow-motion curve, to `src/core/attack_table.inc`, along with the
+  two kinds below: 573 entries, 1933 hits.
+- **Battle keyframes.** Most sequences mark their hits with `BattleKeyframes` tracks (value 2, "action
+  effect"). The game counts them as it reaches them, on the sequence's own clock, and calls the
+  handler the enemy bound with `BindActionEffectEvent`, passing the count; the handler decides what
+  each does. `tools/assetdump/effect_hits.py` runs each handler once per keyframe and follows it to
+  the damage call: 429 of the 586 sequences with keyframes hit. The rest are buffs, or hit through a
+  projectile or trail. Conditions that follow from the number, the enemy's defaults or the flag that
+  chose the sequence are decided. A hit that depends on the battle's state (Simon's following swords)
+  is left out when within 0.6 s of a sure one. Renoir's versions share sequences but hit
+  differently, so some entries are named "sequence class" and are looked up first.
+- **Rebuilding the table** (each script takes up to a minute; `B` is the two parent classes,
+  `BP_jRPG_Character_Battle_Base.json` and `BP_jRPG_Enemy_Battle_Base.json` in `assets/mechanics`):
+  `python tools/assetdump/hit_times.py assets/enemies assets/enemies/hit_times.json B`,
+  `python tools/assetdump/script_hits.py assets/enemies assets/enemies/script_hits.json B`,
+  `python tools/assetdump/effect_hits.py assets/enemies assets/enemies/hit_times.json assets/enemies/effect_hits.json B`,
+  `python tools/assetdump/attack_table.py assets/enemies/hit_times.json assets/enemies/script_hits.json assets/enemies/effect_hits.json src/core/attack_table.inc`.
+- **Script-timed attacks.** Some enemies count down to the hit with Delay nodes in their own script,
+  from an animation montage (Volester, Gestral Dragoon) or from the sequence's start (Luster, two
+  Gestral bullies). `tools/assetdump/script_hits.py` (same arguments as hit_times.py, output
+  `assets/enemies/script_hits.json`) finds them: 8 attacks. A montage's attack runs on the game's
+  clock (`GetTimeSeconds`, what Delay uses) from the montage's start. Volester turns to its target
+  first, so the same shot lands 2.72 s or 2.92 s into its sequence; from the montage it is always
+  2.72 s.
+- **Not covered yet.** Attacks that land through a projectile or a trail, and
+  those with no marker. These stay silent.
+- **Where the attack is now.** `BP_EpicBattleSequenceActor_C` -> `LevelSequenceActor` ->
+  `GetSequencePlayer` -> `GetCurrentTime`, each frame, so pauses and slow motion are followed. The
+  curve only matters for the last stretch. Checked offline against event times in the log of
+  2026-12-19: mostly within 35 ms over whole attacks; the drift in one long attack (270 ms over 15 s)
+  doesn't build up in the cue, which starts from the live time.
+- **Branches are all followed,** so a listed hit is one that can happen. Some cues may come with no
+  hit. Hits under 40 ms apart count as one; a hit under 120 ms after the last cued one has no cue.
+- **Gradient once.** The game's gradient effect starts 0.3 to 1.7 s before the hit, and its cue used
+  to play then. With this assist on and the hit known, it plays at the moment to press instead.
+- **Jump counter cue** still means the window after a successful jump. Jumpable attacks have no
+  marking we found in the game, so they have a sound of their own.
+
+Log (`[presscue]`): each attack's start and whether it's in the table, each cue, each damage, dodge,
+parry or jump with the nearest expected hit and how long after the cue, and expected hits where
+nothing was seen (normal for a target that died or a branch not taken). Parries are read from the
+battle manager's `SuccessfulParryFeedback`, since a parry you can counter has no popup. Code: `src/ui/press_cue.cpp`,
+`src/core/attack_cue.*`.
+
 ## Longer strike reach (`strike_reach`)
 
 From BP_jRPG_Character_World: `GenerateExplorationAttack` sweeps a box (`DashAttackHitBoxHalf Size`,
@@ -39,9 +100,18 @@ the stick's direction (`ComputeActorRotationDuringAttack`), or the way the chara
 the stick at rest. The first actor hit with BPI_ExplorationAttack gets `ExplorationAttacked`,
 which starts the battle.
 
-Mod: both are doubled (500 cm, 120 cm) on the current world character; a new character (level
-change) is seen and changed too. Which trace channel the sweep uses (4) and so whether walls stop
-it is not checked.
+Mod: the length and the box's width are doubled (500 cm, 120 cm each way) on the current world
+character; a new character (level change) is seen and changed too. The height stays the game's
+60 cm each way. It was doubled at first, and four strikes soon after a ping started no battle
+(2026-12-19). The sweep is a BoxTraceMulti on channel 4, WorldInteractive, starting 20 cm above the
+character's centre (about 90 cm up), so a box reaching 120 cm down dips about 10 cm into flat
+ground. The BlockAll profile blocks that channel, so such ground would end the sweep at its start;
+BlockAll walls stop it too. That this caused the misses is a guess;
+the aim (below, strike ping) is the better-supported cause.
+
+With strike reach or the ping on, each strike is logged as `[assists] strike hit:` or
+`strike missed:` with the nearest enemy's distance, height and angle off the character's facing
+when the strike began. A hit can also be a breakable.
 
 ## Strike range ping (`strike_ping`)
 
@@ -54,7 +124,24 @@ when explore and guide are (battle, menus, conversations, cutscenes, the text pr
 `[assists] strike ping:` when an enemy comes into reach and when none is left.
 
 The 50 cm and 100 cm are guesses at an enemy's size, to tune in play: if the ping sounds and the
-strike misses, they're too large.
+strike misses, they're too large. The ping doesn't check for walls in between.
+
+**Aim.** The ping is panned as the camera sees it, but the strike ignores the camera: with the stick
+at rest it goes the way the character faces. In the log of 2026-12-19 the camera was 1 to
+32 degrees off the enemy at four position checks around the strikes, while on six misses the
+character faced 37 to 166 degrees away; the one hit
+was at 18. So with the ping on, a strike aimed within 45 degrees of the enemy in reach (by the stick,
+or by the camera with the stick at rest) turns the character to it, and keeps it turned until the
+sweep hits (it runs 0.22 to 0.61 s after the start). The strike log adds how far off the aim was and
+`turned to it`. **Untested in play.**
+
+## Enemies don't wander (`enemies_stay`)
+
+Roaming enemies (E_AiStates 0 and 1) walk at `RoamingSpeed`, which `SetAiState` copies to the movement
+component's MaxWalkSpeed. While on, both are 0 in those states. Noticing and chasing are unchanged
+(a chase sets `MovementSpeed`); for those, see enemy awareness. An enemy that has chased you stays
+where it gave up. Off puts the game's speeds back. Log: `[assists] stays put:` per enemy, and once if
+one moves over 1.5 m from its place anyway. **Untested in play.**
 
 ## Enemy awareness (`enemy_awareness`)
 

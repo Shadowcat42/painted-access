@@ -4,6 +4,38 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- Paint cages: the scanner lists the cage with how many locks it has left, marks the chest inside
+  "in paint cage", and lists the locks as "Cage lock", with "in sight" when you could hit it from
+  where you stand. Breaking one says how many are left, then "Paint cage open".
+- Free aim in the world finds cage locks. Before, it aimed several metres beside them.
+- Swimming manta rays are no longer in the scanner.
+- The scanner lists anything the game lets you interact with, even kinds it hasn't met before. Moving
+  platforms are new in it. Smashable crates and lamps are left out.
+- The scanner leaves out people and things the game has hidden, such as companions who aren't at your
+  camp. One entry per group of enemies that fight together, instead of one for each of them. "Chest"
+  instead of "Chest Regular", and the camp's fire and gramophone are objects, not people.
+- The wider world map (partly tried in play):
+  - Level entrances have names: "Spring Meadows entrance". As on the game's map, only the ones
+    you've visited, the current objective, and the one you're standing at; others say "Unknown
+    entrance". Red smoke means the level is well above yours, blue smoke well below.
+  - Under Exits, entrances you know of are listed however far away they are.
+  - Walking into an entrance says the level's name, and "Danger!" when the game shows it.
+  - The objective command points to the entrance the game marks as your objective, and guide and
+    autowalk go to it.
+  - Bridges you can activate are in the scanner, with whether they're activated. Once one is,
+    routes look again and can cross it.
+  - The map screen reads (also untested): opening it says how many places it shows, which way you
+    face, and where the objective is. Next and previous item go through the places, nearest first,
+    then the map's button prompts. Panning onto a place says it. The place you pick stays selected
+    when you close the map, for guide and autowalk. Directions there are compass points.
+  - Once camping is unlocked, the mod says "Can camp" and "Can't camp" when that changes, as the
+    game's prompt shows it. The button is said the first time.
+  - Guide and autowalk no longer count on jumping or climbing there, since you can't.
+- Autowalk and guide no longer stop on the floor under a ledge as if they'd got there: they look for
+  the way up to it. A search that takes too long goes on while you walk, and says "Full route found"
+  if it finds the way.
+- Moving the stick cancels autowalk while it's still looking for a way, too. Before, it set off
+  anyway once it had found one.
 - Autowalk and guide follow tight corners on steps instead of cutting them, which could lead you to
   a part too high to walk up. If autowalk gets held up at a step it tries a jump, and it now notices
   when it keeps slipping back in the same place. Guide tells you when to jump up a step.
@@ -39,11 +71,17 @@ Player-facing changes, newest first.
   Jar's hammer, not the Jar), and only to targets you can actually shoot from where you stand,
   not ones behind walls or far off.
 - New Assists section in the settings menu, for help beyond what a sighted player gets. Every
-  assist is off until you turn it on (all untested in play so far):
+  assist is off until you turn it on (wider windows, reduced awareness, staying put and the strike's turn are untested in play):
   - Wider dodge and parry windows: as wide as on Story difficulty, whatever difficulty you play.
+  - Dodge and parry cue (test version): a sound just before an enemy's hit lands, with its own sound
+    for hits you have to jump and the usual gradient sound for gradient attacks. Set how long before
+    the hit it comes; 300 milliseconds to start with. It knows 573 attacks; projectiles and some
+    others have no cue yet, so silence doesn't mean you're safe.
   - Longer strike reach: your strike in the world reaches twice as far and wide.
   - Strike range ping: a ping (strike.wav) from the nearest enemy you could strike, from its
-    direction. Push the stick that way and strike to start the battle with the first turn.
+    direction. Centre it with the camera, or push the stick that way, and strike to start the
+    battle with the first turn: your character turns to the enemy.
+  - Enemies don't wander: they stay where they are. One that notices you still chases you.
   - Enemy awareness: normal, reduced (enemies see half as far and take twice as long to notice
     you) or none (they never notice you; walking into one or striking it still starts the battle).
 - The scanner names people and enemies as the game does: "Jar" and "Lune" rather than "Jar Need

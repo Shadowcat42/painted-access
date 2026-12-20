@@ -73,6 +73,8 @@ const std::vector<const char*>& pingable_classes();
 // Where the marks file lives (next to the DLL); read at once.
 void set_marks_path(const std::filesystem::path& path);
 void frame();                          // every engine tick (~5 ms): routes, auto-moves, ledge guard
+void on_entrance(Obj entrance);        // something walked into a level entrance's box
+void on_cage_layer(Obj layer);         // a paint cage's layer is fading: one of its locks was broken
 void on_screen_activated(Obj screen);  // a menu, dialogue or battle: auto-walk stops
 // Where to go to use an actor: its interaction point (the nearer end of a rope), else its origin.
 std::optional<engine::Vec3> target_point(Obj actor, const engine::Vec3& from);
@@ -91,6 +93,27 @@ std::optional<TargetShape> target_shape(Obj actor);
 std::string aim_target_name(Obj actor);
 }  // namespace nav
 
+// The world map screen: its icons, reticle and prompts. (world_map.cpp)
+namespace world_map {
+struct Place {
+    std::string tag;    // the map's tag for the entrance
+    std::string level;  // the level's row name
+    std::string title;  // as shown; empty while the game hides it
+    bool objective = false;
+    bool hovered = false;  // under the reticle
+};
+void on_activated(Obj screen);
+bool open();
+std::vector<Place> places();
+std::string controls();  // the prompts down the side
+void tick();
+}  // namespace world_map
+
+namespace nav {
+void on_map_opened();                                           // says what's on it
+void on_map_hover(const world_map::Place& place, bool opening);  // the reticle rests on an icon
+}  // namespace nav
+
 // Routes on the mod's own map, auto-moves, sound cues, ledge guard, and the
 // [navprobe] measurements. (nav_route.cpp)
 namespace route {
@@ -99,6 +122,10 @@ bool active();
 bool walking();
 void start(engine::Ref target, std::string name, bool walk);
 void stop();                                         // silently
+void ground_changed();  // something solid came or went: map the ground afresh, and replan
+// The target turned out to have another name: the route's later lines use it. False if it isn't the
+// current route's target.
+bool rename_target(engine::Ref target, std::string_view name);
 void stop(std::string_view say, speech::Kind kind);  // and say why
 void frame();
 void on_screen_activated(Obj screen, bool stops_walking);
@@ -114,6 +141,9 @@ double movement_yaw(Obj pawn, Obj controller);
 bool compass_mode();
 // The current level's north as a world yaw (degrees), as the game's compass shows it.
 double north_yaw();
+// The wider world map, by its own player controller. Not the pawn's bIsWorldMapPawn: the base
+// character's start-up script sets that to false on the world map too.
+bool on_world_map(Obj controller);
 // The mod turned the camera itself (snap command) and said so: no "facing" announcement for it.
 void camera_turned_by_mod();
 
@@ -173,6 +203,19 @@ namespace assists {
 void set_config(const core::Config& config);
 void frame();  // every engine tick; runs at about 10 Hz
 }  // namespace assists
+
+// The dodge and parry cue, an assist of its own file and fault guard. (press_cue.cpp)
+namespace press_cue {
+void set_config(const core::Config& config);
+void frame();  // every engine tick
+void reset();  // a battle starts
+// This enemy's attack has a gradient hit whose cue this assist will play at the moment to press:
+// the general gradient cue, at the game's effect, then stays quiet so the sound comes only once.
+bool gradient_ahead(Obj enemy);
+// A hit on `who` just landed or was avoided ("damage", "dodge", "parry", "jump"): logged against
+// what was expected.
+void on_outcome(Obj who, std::string_view what);
+}  // namespace press_cue
 
 namespace battle {
 void on_activated(Obj screen);
@@ -248,6 +291,7 @@ bool battle_aiming();            // free aim is open in battle
 // first ("Lamp, 12 metres"); the tone and the on-target tick then follow that one.
 bool world_aiming();
 void select_world_target(int step);
+bool shot_clear(Obj target);  // could a free-aim shot from where the player stands hit this target?
 // While aiming in battle: a line per aim point after the enemy's centre ("head, upper"), in the
 // order the review lines use; empty when not aiming.
 std::vector<std::string> aim_point_names(Obj enemy);

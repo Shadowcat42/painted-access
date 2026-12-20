@@ -1,0 +1,80 @@
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <ostream>
+
+#include "core/attack_cue.h"
+
+using namespace e33::core;
+
+TEST_CASE("attack table: sorted, ordered, sane") {
+    const auto all = all_attacks();
+    REQUIRE(all.size() > 100);
+    for (size_t i = 1; i < all.size(); ++i) CHECK(all[i - 1].name < all[i].name);
+    for (const auto& a : all) {
+        REQUIRE_FALSE(a.hits.empty());
+        CHECK(std::is_sorted(a.hits.begin(), a.hits.end(), [](auto& x, auto& y) { return x.time < y.time; }));
+        CHECK(std::is_sorted(a.speeds.begin(), a.speeds.end(), [](auto& x, auto& y) { return x.time < y.time; }));
+        for (const auto& s : a.speeds) CHECK(s.speed > 0);
+    }
+    const Attack* fast = find_attack("SEQ_Lancelier_AttackFast");
+    REQUIRE(fast);
+    REQUIRE(fast->hits.size() == 1);
+    CHECK(fast->hits[0].time == doctest::Approx(2.3333));
+    CHECK(find_attack("SEQ_Nothing") == nullptr);
+}
+
+TEST_CASE("attack table: hits from battle keyframes") {
+    // The enemy's handler answers keyframes 0, 1 and 2 of three (BP_EnemyBattle_YellowForest_Sapling).
+    const Attack* three = find_attack("SEQ_SaplingSkill2");
+    REQUIRE(three);
+    CHECK(three->hits.size() == 3);
+    // The Monolith's Renoir hits more often with the sequence his copies share.
+    const Attack* shared = find_attack("SEQ_MirrorRenoir_Skill_6");
+    REQUIRE(shared);
+    const Attack* copy = find_attack("SEQ_MirrorRenoir_Skill_6 BP_EnemyBattle_MM_MirrorRenoir_C");
+    const Attack* monolith = find_attack("SEQ_MirrorRenoir_Skill_6 BP_EnemyBattle_MM_MirrorRenoir_Monolith_C");
+    CHECK((copy ? copy : shared)->hits.size() == 4);
+    CHECK((monolith ? monolith : shared)->hits.size() == 7);
+}
+
+TEST_CASE("real seconds: slow motion stretches the wait") {
+    const SpeedPoint half[] = {{1.0f, 0.5f}};
+    CHECK(real_seconds({}, 1, 1.5) == doctest::Approx(0.5));
+    CHECK(real_seconds(half, 1, 1.5) == doctest::Approx(1.0));
+    CHECK(real_seconds(half, 2, 1) == 0);
+    // SEQ_Lancelier_AttackFast in play (log of 2026-12-19): 0.300 s from 2.10 to its hit at 2.33.
+    const Attack* fast = find_attack("SEQ_Lancelier_AttackFast");
+    REQUIRE(fast);
+    CHECK(real_seconds(fast->speeds, 2.10, 2.3333) == doctest::Approx(0.300).epsilon(0.12));
+}
+
+TEST_CASE("script-timed attack: Volester's slow shot") {
+    const Attack* slow = find_attack("ENM_Volester_AttackSlow_Montage");
+    REQUIRE(slow);
+    REQUIRE(slow->hits.size() == 1);
+    CHECK(slow->hits[0].time == doctest::Approx(2.72));
+    // The script drops the game to a tenth of its speed for 0.02 s just before the hit. In play
+    // (log of 2026-12-19) the hit came 2.935 s after the start.
+    CHECK(real_seconds(slow->speeds, 0, 2.72) == doctest::Approx(2.90).epsilon(0.02));
+}
+
+TEST_CASE("hit cues: one each, at the lead time") {
+    const TimedHit hits[] = {{1.0f, HitKind::Normal}, {2.0f, HitKind::Jump}, {2.05f, HitKind::Normal}, {3.0f, HitKind::Gradient}};
+    const Attack a{"test", hits, {}};
+    HitCues c(a);
+    CHECK(c.gradient_ahead());
+    CHECK_FALSE(c.due(0.5, 0.3));
+    CHECK(c.due(0.71, 0.3) == 0u);
+    CHECK_FALSE(c.due(0.72, 0.3));
+    CHECK(c.due(1.71, 0.3) == 1u);
+    CHECK_FALSE(c.due(1.80, 0.3));  // 50 ms after the last one's hit: no cue of its own
+    CHECK(c.gradient_ahead());
+    CHECK(c.due(2.75, 0.3) == 3u);
+    CHECK_FALSE(c.gradient_ahead());
+    CHECK_FALSE(c.due(2.99, 0.3));
+
+    HitCues late(a);
+    CHECK_FALSE(late.due(0.9, 0.3));  // first seen 100 ms before the hit: too late
+    CHECK(late.due(1.7001, 0.3) == 1u);
+}

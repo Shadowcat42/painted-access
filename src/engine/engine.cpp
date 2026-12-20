@@ -657,6 +657,18 @@ bool set_bool_prop(Obj o, std::string_view prop, bool v) {
     return true;
 }
 
+std::string soft_path_prop(Obj o, std::string_view prop) {
+    const Prop* p = typed_prop(o, prop, {"SoftObjectProperty"});
+    if (!p || p->element_size != 0x28) return {};
+    // TSoftObjectPtr (Basic.hpp in the SDK): a weak pointer (8), then FSoftObjectPath: the asset's
+    // package and name (16), then SubPathString.
+    const auto& s = *reinterpret_cast<const FString*>(at(o, p) + 0x18);
+    const int len = fstring_len(s);
+    std::string out;
+    for (int i = 0; i < len; ++i) out += s.data[i] < 0x80 ? static_cast<char>(s.data[i]) : '?';
+    return out;
+}
+
 std::optional<uint8_t> byte_prop(Obj o, std::string_view prop) {
     const Prop* p = typed_prop(o, prop, {"ByteProperty", "EnumProperty"});
     if (!p || p->element_size != 1) return std::nullopt;
@@ -845,6 +857,12 @@ std::optional<double> number_field(StructRef s, std::string_view field) {
     return std::nullopt;
 }
 
+std::optional<int32_t> int_field(StructRef s, std::string_view field) {
+    const Prop* p = struct_member(s, field, "IntProperty");
+    if (!p) return std::nullopt;
+    return rd<int32_t>(static_cast<const char*>(s.data) + p->offset, 0);
+}
+
 bool set_number_field(StructRef s, std::string_view field, double v) {
     char* base = static_cast<char*>(const_cast<void*>(s.data));
     if (const Prop* p = struct_member(s, field, "DoubleProperty")) {
@@ -950,6 +968,34 @@ std::vector<StructRef> struct_map_values(StructRef s, std::string_view field) {
     void* type = rd<void*>(value, kStructPropStruct);
     for_each_map_slot(static_cast<const char*>(s.data) + p->offset, stride, [&](const uint8_t* e) {
         out.push_back({e + value_off, type});
+        return true;
+    });
+    return out;
+}
+
+std::vector<std::pair<StructRef, Obj>> struct_object_map_prop(Obj o, std::string_view prop) {
+    std::vector<std::pair<StructRef, Obj>> out;
+    const Prop* p = typed_prop(o, prop, {"MapProperty"});
+    if (!p) return out;
+    void* key = rd<void*>(p->field, kMapKeyProp);
+    void* value = rd<void*>(p->field, kMapValueProp);
+    if (!key || !value) return out;
+    const Prop k = describe(key), v = describe(value);
+    if (k.type != "StructProperty" || v.type != "ObjectProperty" || k.element_size <= 0) return out;
+    // Checked against the sizes, as in struct_map_values.
+    const auto value_off = static_cast<size_t>(rd<int32_t>(p->field, kMapValueOffset));
+    const auto stride = static_cast<size_t>(rd<int32_t>(p->field, kMapElementSize));
+    if (value_off < static_cast<size_t>(k.element_size) || stride < value_off + sizeof(void*) + 8 || stride > 1024 || stride % 4) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            log::warn("engine: {} map layout looks wrong (value at {}, element {}, key {} bytes); not read", prop, value_off, stride, k.element_size);
+        }
+        return out;
+    }
+    void* type = rd<void*>(key, kStructPropStruct);
+    for_each_map_slot(at(o, p), stride, [&](const uint8_t* e) {
+        out.emplace_back(StructRef{e, type}, Obj{rd<void*>(e, value_off)});
         return true;
     });
     return out;
@@ -1111,7 +1157,7 @@ bool supported_param(void* field) {
     }
     if (p.type == "StructProperty") {
         const std::string n = struct_name_of(field);
-        return n == "Vector" || n == "Rotator" || n == "LinearColor" || n == "HitResult";
+        return n == "Vector" || n == "Rotator" || n == "LinearColor" || n == "HitResult" || n == "QualifiedFrameTime";
     }
     return false;
 }
@@ -1293,6 +1339,22 @@ std::vector<Obj> Call::obj_array(std::string_view name) const {
     if (!arr.data || arr.num <= 0 || arr.num > 100000) return out;
     out.reserve(static_cast<size_t>(arr.num));
     for (int32_t i = 0; i < arr.num; ++i) out.push_back(Obj{arr.data[i]});
+    return out;
+}
+
+std::vector<StructRef> Call::struct_array(std::string_view name) const {
+    std::vector<StructRef> out;
+    void* field = nullptr;
+    const void* at = param(name, {"ArrayProperty"}, &field);
+    if (!at) return out;
+    void* inner = rd<void*>(field, L::farray_inner);
+    if (!inner) return out;
+    const Prop in = describe(inner);
+    if (in.type != "StructProperty" || in.element_size <= 0) return out;
+    void* type = rd<void*>(inner, kStructPropStructOff);
+    const auto arr = rd<TArray<uint8_t>>(at, 0);
+    if (!arr.data || arr.num <= 0 || arr.num > 8192) return out;
+    for (int32_t i = 0; i < arr.num; ++i) out.push_back({arr.data + static_cast<size_t>(i) * in.element_size, type});
     return out;
 }
 

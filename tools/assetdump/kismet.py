@@ -52,7 +52,7 @@ def e(x):
         v = x.get("Value", {})
         return "text" + json.dumps(v.get("SourceString") or v.get("LocalizedSource") or v.get("TableIdString") or str(v)[:80])
     if i == "EX_ObjectConst":
-        return short(x.get("Value", {}).get("ObjectName", "?"))
+        return short((x.get("Value") or {}).get("ObjectName", "null"))
     if i in ("EX_Let", "EX_LetObj", "EX_LetBool", "EX_LetWeakObjPtr", "EX_LetDelegate", "EX_LetMulticastDelegate", "EX_LetValueOnPersistentFrame"):
         dst = e(x.get("Variable")) if "Variable" in x else prop(x.get("DestinationProperty"))
         return f"{dst} = {e(x.get('Expression') or x.get('Assignment') or x.get('AssignmentExpression'))}"
@@ -92,7 +92,8 @@ def e(x):
     if i == "EX_StructConst":
         return "{" + e(x.get("Properties") or x.get("Value") or []) + "}"
     if i in ("EX_ArrayConst", "EX_SetArray"):
-        return "[" + e(x.get("Elements") or x.get("Values") or []) + "]"
+        to = f"{e(x['AssigningProperty'])} = " if x.get("AssigningProperty") else ""
+        return to + "[" + e(x.get("Elements") or x.get("Values") or []) + "]"
     if i in ("EX_BindDelegate", "EX_AddMulticastDelegate", "EX_RemoveMulticastDelegate", "EX_ClearMulticastDelegate"):
         return f"{i[3:]}({e(x.get('Delegate'))}, {x.get('FunctionName', '')}{e(x.get('ObjectTerm'))}{e(x.get('DelegateToAdd'))})"
     if i == "EX_InstanceDelegate":
