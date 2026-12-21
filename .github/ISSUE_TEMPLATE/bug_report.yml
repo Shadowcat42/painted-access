@@ -1,0 +1,49 @@
+name: Report a problem
+description: Something isn't read, is read wrongly, or doesn't work.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting this. The log is the most useful part: it shows what the mod said and did.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened or was said instead?
+    validations:
+      required: true
+  - type: input
+    id: place
+    attributes:
+      label: Where in the game were you?
+      description: The menu, the area or the battle. If it could spoil the story, please keep it out of the issue's title.
+  - type: input
+    id: version
+    attributes:
+      label: Painted Access version
+      description: It's in the first lines of paintedaccess.log, "Painted Access version".
+    validations:
+      required: true
+  - type: input
+    id: screen-reader
+    attributes:
+      label: Screen reader
+      placeholder: NVDA 2026.1
+    validations:
+      required: true
+  - type: dropdown
+    id: input
+    attributes:
+      label: Controller or keyboard?
+      options:
+        - Controller
+        - Keyboard
+        - Both
+  - type: textarea
+    id: log
+    attributes:
+      label: The log
+      description: |
+        Attach paintedaccess.log from Sandfall\Binaries\Win64 in the game folder. In Steam: the game's Properties, Installed Files, Browse. It starts over each time the game starts, so copy it before you play again. It holds what the mod said, the buttons you pressed and the folder the game is in.
+        If installing or updating failed, paintedaccess-install.log from the same folder helps too. That one contains your Windows user name, so remove it first if you don't want it public.

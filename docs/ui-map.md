@@ -1,7 +1,7 @@
 # UI map: how the game's menus are built
 
 Sources: UE4SS header dump (game build 2025-12-01) and the E33Explore test run of 2026-12-07.
-The raw dump is in `sdk\2025-12-01\ue4ss\CXXHeaderDump\` (gitignored), from the repack build.
+The raw dump is in `sdk\2025-12-01\ue4ss\CXXHeaderDump\` (gitignored).
 
 ## Focus: two layers, and Slate focus works
 

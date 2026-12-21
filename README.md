@@ -1,24 +1,48 @@
 # Painted Access: For Those Who Come After
 
-Painted Access for short.
+A mod that makes **Clair Obscur: Expedition 33** playable with a screen reader, for blind players.
+It reads the game's menus, conversations and battles through your screen reader, and helps you find
+your way through its world by speech and sound.
 
-A screen reader accessibility mod for **Clair Obscur: Expedition 33**, aimed at blind players.
+**Status: in development, no release yet.** Most of the game's screens are read, and exploring and
+fighting work. So far it has only been played in the earlier parts of the game, so expect rough
+edges, more of them the further you get. See [What to expect](#what-to-expect).
 
-Status: early development. Nothing playable yet.
+## What it does
 
-## Goal of the first milestone
+- **Menus:** the title screen, settings, saves and the game's own menus (characters, skills,
+  weapons, Pictos, Lumina, attributes, shops, the expedition flag) are read as you move, with
+  each item's value and position. Details can be reviewed a line at a time.
+- **Conversations:** dialogue, choices, subtitles, the party's talk while exploring, tutorials and
+  notifications. Conversations and subtitles can be turned off, if you'd rather hear only the voices.
+- **Battles:** whose turn it is, targets, skills and their costs, damage, critical hits, weaknesses
+  and status effects. Review every fighter, the turn order and a log of the hits. Sounds mark
+  quick time events, aiming, and attacks that can only be dodged or only be parried.
+- **Finding your way:** a scanner lists people, things to pick up, exits, enemies and more. Pick one
+  and ask where it is, have the mod guide you there by speech, or let it walk you there. Routes
+  include jumps, ladders, ropes, grapples and climbing walls.
+- **Exploring on your own:** optional sounds for the walls and things around you, a ledge guard that
+  stops you at drops, a compass, and your own named marks.
+- **Assists:** optional help beyond what a sighted player gets, such as wider dodge and parry
+  windows, a sound shortly before a hit lands, or enemies that don't notice you. All of them are off
+  until you turn them on.
 
-Menus speak through your screen reader (NVDA, JAWS, and others, via the Prism speech library):
-the title screen, main menu, settings and the in-game pause menu. Whenever focus moves, you hear
-the item's name, its value (on or off, slider percentage, selected option) and its position, such
-as "2 of 7". It should work with keyboard and controller.
+Apart from the assists, the mod aims to tell you what a sighted player can see, and not to give away
+what the game hides.
 
-## How it loads
+## What you need
 
-The mod is a single DLL named `version.dll`, placed next to the game exe in
-`Sandfall\Binaries\Win64\`. Windows loads it with the game, and it passes every real
-`version.dll` call through to the system copy. It does not need UE4SS, and it does not
-conflict with UE4SS mods.
+- Clair Obscur: Expedition 33 on Windows. Development and testing are on the Steam version; other
+  versions haven't been tried.
+- A game build the mod knows. After a game patch it may say that it doesn't know the build and stay
+  off until an update is out. The builds it knows are in
+  [game_versions.h](src/core/game_versions.h).
+- A screen reader. It's tested with NVDA. Speech goes through
+  [Prism](https://github.com/ethindp/prism), which supports others too, such as JAWS.
+- A controller is recommended. Keyboard works for most things, but the ledge guard can only hold
+  back a controller's stick.
+
+The game's text is read in the language you play in. What the mod says itself is in English only.
 
 ## Installing
 
@@ -34,6 +58,61 @@ otherwise type it, or choose Browse. It's the folder that holds the `Sandfall` f
 To install by hand instead, unzip `PaintedAccess-<version>.zip` into
 `Sandfall\Binaries\Win64\` in the game folder.
 
+When you start the game, you should hear "Painted Access loaded."
+
+## Controls
+
+On a controller, hold Select (Create or Share on newer PlayStation controllers, View on Xbox) and
+press another button. A quick tap of Select still does what it does in the game. On the keyboard,
+the mod's keys work by themselves.
+
+The mod uses PlayStation button names. To hear Xbox names, open the mod's settings, Speech.
+
+**Anywhere**
+
+| Command | Hold Select and press | Keyboard |
+|---|---|---|
+| Mod settings; every command can be changed there | Start | F2 |
+| Say the last line again | Circle | F3 |
+| Buttons the game shows on this screen | D-pad down | F7 |
+| Reset speech | L3 | F9 |
+
+**Exploring**
+
+| Command | Hold Select and press | Keyboard |
+|---|---|---|
+| Next or previous item | R1 or L1 | `]` or `[` |
+| Next or previous category | R2 or L2 | Page Down or Page Up |
+| Where is the selected item | X | `\` |
+| Guide me to it (again to stop) | Square | Home |
+| Walk me to it (again to stop) | Triangle | End |
+| Current objective, and select the way to it | D-pad right | F8 |
+| Which way am I facing | R3 | Insert |
+| Turn the camera to a compass point | right stick up, left or right | none |
+| Ledge guard on or off | D-pad up | F6 |
+| Explore sounds on or off | right stick down | L |
+| Make, rename or delete a mark | none | K, H or J |
+| Help: every command | none | F1 |
+
+**In battle, and for reviewing menu pages**
+
+| Command | Hold Select and press | Keyboard |
+|---|---|---|
+| Next or previous fighter, or section | right stick right or left | `]` or `[` |
+| Next or previous line | right stick down or up | Page Down or Page Up |
+| The character's own gauge, in battle | X | `\` |
+
+The settings menu also has a sound glossary, which plays each of the mod's sounds by name.
+
+## What to expect
+
+- Some screens and features were built from the game's data and haven't been met in play yet.
+- Routes sometimes fail or stop short, above all where there's a lot of climbing. If one does, a
+  [bug report](https://github.com/Shadowcat42/painted-access/issues) with the log helps a lot.
+- The sound shortly before a hit (an assist) doesn't know every attack, so silence doesn't mean
+  you're safe.
+- Many of the mod's sounds are placeholders.
+
 ## Updating
 
 When the game starts, Painted Access asks GitHub whether a newer version is out. If one is, a
@@ -43,8 +122,8 @@ installer, checks it against the release's checksums, closes the game, installs 
 (Windows asks for administrator rights), and starts the game again.
 
 The check sends an ordinary request for the list of releases, and nothing about you or your game.
-To turn it off, set `check = false` under `[updates]` in `paintedaccess.ini`, or use the Updates
-category of the mod's settings menu. Check for updates now, in the same category, looks while you
+To turn it off, use the Updates category of the mod's settings menu, or set `check = false` under
+`[updates]` in `paintedaccess.ini`. Check for updates now, in the same category, looks while you
 play; if there's a newer version, the window opens the next time you start the game, even if you
 skipped that version or turned the check off.
 
@@ -57,15 +136,21 @@ log too. By hand: delete `version.dll`, `version.pdb`, `prism.dll`, the `painted
 and the `paintedaccess*` files from `Sandfall\Binaries\Win64\`. A `version.dll` that isn't
 Painted Access (another mod's) is never replaced without asking, nor removed.
 
-## Log
+## Reporting a problem
 
-Everything the mod speaks is written to `paintedaccess.log` next to the DLL, in
-`Sandfall\Binaries\Win64\`. If something sounds wrong, that file is what to send.
+[Open an issue](https://github.com/Shadowcat42/painted-access/issues/new/choose) and attach
+`paintedaccess.log` from `Sandfall\Binaries\Win64\` in the game folder. The log starts over each
+time the game starts, so copy it before you play again. It holds everything the mod said, the
+buttons you pressed and the folder the game is in, and nothing is sent anywhere unless you send it.
 
-## Supported game builds
+## For developers
 
-The mod checks the game exe on startup. On a build it doesn't know, it says so once and stays off.
-See `src/loader/game_versions.h`.
+The mod is a single DLL named `version.dll` next to the game exe. Windows loads it with the game,
+and it passes every real `version.dll` call through to the system copy. It doesn't need UE4SS.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to build it and where things are.
+
+**Spoilers:** the source, `docs/` and the older entries in [CHANGES.md](CHANGES.md) name characters,
+places and enemies from the whole game.
 
 ## License
 

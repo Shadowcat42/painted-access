@@ -1,5 +1,7 @@
 # AGENTS.md: rules for anyone (human or agent) working on Painted Access
 
+"The user" or "the player" here and in `docs/` is the project's owner.
+
 ## Project shape
 
 - **Target:** Clair Obscur: Expedition 33, UE 5.4, Win64 shipping exe
@@ -110,8 +112,7 @@ the game belongs there and gets a doctest.
 ## Files and paths
 
 - The game is the Steam install. `tools/game-dir.ps1` finds it (from Steam's library list, or
-  `E33_GAME_DIR` if set); every tool that touches the game asks it. The repo itself still sits in
-  the old repack folder, which holds nothing else.
+  `E33_GAME_DIR` if set); every tool that touches the game asks it. The repo can be anywhere.
 - Logs and settings live **next to the DLL** in the game folder, never in AppData.
   `tools/deploy.ps1` also copies the last log into `logs/`, which is gitignored.
 
@@ -123,6 +124,8 @@ the game belongs there and gets a doctest.
   `tools/deploy.ps1` copies the DLL and `prism.dll` into the game folder.
 - Releases come from GitHub Actions when a `v*` tag is pushed: see docs/releasing.md. Never tag a
   version without the user's word.
+- Player-facing changes go in `CHANGES.md`. Until the first release, add them at the top of `## Before
+  the first release`, not under `## Unreleased`: that one is the first release's summary.
 
 ## Evidence
 

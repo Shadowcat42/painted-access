@@ -1,16 +1,14 @@
-# Builds and runs the unit tests on every push to main and every pull request.
+# Builds and runs the unit tests on pull requests. Pushes to main are not built here.
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build and test
         shell: pwsh
         run: tools/build.ps1

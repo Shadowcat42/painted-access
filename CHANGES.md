@@ -4,6 +4,31 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+The first release of Painted Access, a mod that makes Clair Obscur: Expedition 33 playable with a
+screen reader. It has only been played in the earlier parts of the game so far, so expect rough
+edges.
+
+- Menus are read as you move: settings, saves, characters, skills, weapons, Pictos, Lumina,
+  attributes, shops and the expedition flag. Details can be reviewed a line at a time.
+- Conversations, subtitles, tutorials and notifications are read.
+- Battles: turns, targets, skills, damage, weaknesses and status effects, with every fighter, the
+  turn order and a log of the hits to review. Sounds for quick time events, aiming, and attacks that
+  can only be dodged or only be parried.
+- Finding your way: a scanner of what's around you, spoken directions to anything in it, and
+  autowalk, which walks you there. Routes include jumps, ladders, ropes, grapples and climbing walls.
+- Exploring on your own: sounds for walls and things nearby, a ledge guard, a compass, and marks you
+  can name.
+- Assists, all off until you turn them on: wider dodge and parry windows, a sound shortly before a hit
+  lands, longer strike reach, and enemies that stay put or don't notice you.
+- Hold Select and press Start, or press F2, for the mod's settings, where every command can be
+  changed. F1 while exploring says every command.
+- An installer that finds the game through Steam, and updates offered when the game starts.
+
+## Before the first release
+
+What changed during development, newest first. **Spoilers:** it names characters, places and enemies.
+Some of it was changed again later, so older entries may no longer be true.
+
 - Releases come with an installer: one window that finds the game through Steam (or lets you type
   or browse to it), with Install and Uninstall. Uninstall asks whether to keep your settings and marks.
 - Updates: when the game starts, Painted Access checks for a newer version. If there is one, a window

@@ -6,6 +6,9 @@ Releases are built by GitHub Actions from a version tag. Nothing is tagged witho
 
 1. In `CHANGES.md`, rename `## Unreleased` to the new version and date, for example
    `## 0.2.0 (2027-01-15)`, and put a fresh, empty `## Unreleased` above it.
+   For the first release, `## Unreleased` holds a short summary of what the mod does, and the
+   changes made on the way are under `## Before the first release`, which stays out of the release
+   notes. Bring the summary up to date first. After that release, changes go under `## Unreleased`.
 2. If a game patch came out, make sure its build is in `src/core/game_versions.h`.
 3. Commit, then tag and push the tag:
 
@@ -28,7 +31,8 @@ Releases are built by GitHub Actions from a version tag. Nothing is tagged witho
 A tag with a suffix, such as `v0.2.0-beta.1`, makes a pre-release. The updater never offers
 pre-releases, so they're for testers who install by hand.
 
-`.github/workflows/ci.yml` builds and tests every push to `main` and every pull request.
+`.github/workflows/ci.yml` builds and tests pull requests. A push to `main` isn't built on GitHub (the
+user's call, 2026-12-21), so run `tools/build.ps1` before tagging.
 
 ## Versions
 
