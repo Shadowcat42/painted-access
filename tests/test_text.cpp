@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "core/message.h"
+#include "core/strings.h"
 #include "core/text.h"
 
 using namespace e33::core;
@@ -150,4 +151,42 @@ TEST_CASE("damage numbers carry what their popups said") {
     CHECK(hit_list({"35", "17"}, {"Weakness!", ""}) == "35 Weakness!, 17");
     CHECK(hit_list({"35", "17"}, {}) == "35, 17");
     CHECK(hit_list({}, {}) == "");
+}
+
+TEST_CASE("a skill card's mechanic icon becomes words") {
+    CHECK(skill_icon("T_UI_Offensive") == "switches to Offensive Stance");
+    CHECK(skill_icon("T_UI_Defensive") == "switches to Defensive Stance");
+    CHECK(skill_icon("T_UI_Virtuose") == "switches to Virtuose Stance");
+    CHECK(skill_icon("T_UI_VersoRank_S") == "Rank S");
+    CHECK(skill_icon("T_UI_ScielCard_Moon") == "Moon");
+    CHECK(skill_icon("T_UI_Other") == "");
+    CHECK(e33::strings::mask_steps(3) == "mask wheel 3");
+    CHECK(e33::strings::mask_steps(-2) == "mask wheel back 2");
+}
+
+TEST_CASE("a skill's weapon element icon goes with its brackets") {
+    const std::string raw = "Low <keyword id=\"Element_Physical\">Physical</>[<img id=\"FromWeapon\"></>] damage. 1 hit.\nMore.";
+    CHECK(description_lines(raw) == std::vector<std::string>{"Low Physical damage.", "1 hit.", "More."});
+    CHECK(clean_game_text("a [b] c") == "a [b] c");
+}
+
+TEST_CASE("numbers as the game writes them") {
+    CHECK(shown_number("15,885") == 15885);
+    CHECK(shown_number("1\xC2\xA0" "000 Chroma") == 1000);
+    CHECK(shown_number("x5") == 5);
+    CHECK(shown_number("x0") == 0);
+    CHECK_FALSE(shown_number("?"));
+    CHECK_FALSE(shown_number("\xE2\x88\x9E"));
+    CHECK_FALSE(shown_number(""));
+}
+
+TEST_CASE("prompts drawn as an icon alone are named by what holds them") {
+    const auto icon_prompt = [](const char* holder, const char* icon) { return std::string(e33::strings::icon_prompt(holder, icon)); };
+    CHECK(icon_prompt("WBP_Top_MenuHorizontal_C", "PreviousBinding") == "previous tab");
+    CHECK(icon_prompt("WBP_Top_MenuHorizontal_C", "NextBinding") == "next tab");
+    CHECK(icon_prompt("WBP_CharacterSelector_C", "LeftSelection") == "previous character");
+    CHECK(icon_prompt("WBP_CharacterSelector_C", "RightSelection") == "next character");
+    CHECK(icon_prompt("WBP_SortDropdown_C", "DirectionInputActionBinding") == "reverse the order");
+    CHECK(icon_prompt("WBP_SortDropdown_C", "ToggleInputActionBinding") == "sort");
+    CHECK(icon_prompt("WBP_BattleWheel_Button_C", "Binding").empty());
 }

@@ -62,8 +62,8 @@ struct TestWorld : WorldOracle {
         for (double f : floors_at(x, y)) {
             if (f > top || f < bottom) continue;
             const double ch = crouch_half_height({x, y, f});
-            const double half = (ch > 0 ? ch : L.capsule_half_height) - L.step_height / 2;
-            const double cz = f + L.step_height + half + 5;
+            const auto [lift, half] = body_check(L, ch, r);
+            const double cz = f + lift;
             for (const auto& [dx, dy] : {std::pair{0.0, 0.0}, {20.0, 0.0}, {-20.0, 0.0}, {0.0, 20.0}, {0.0, -20.0}}) {
                 const P3 c{x + dx, y + dy, cz};
                 if (fits(c, r, half)) {
@@ -356,6 +356,29 @@ TEST_CASE("takes the game's own traversal link to an island") {
     auto it = std::find_if(r.begin(), r.end(), [](const Waypoint& x) { return x.move == Move::Grapple; });
     REQUIRE(it != r.end());
     CHECK(it->link == 7);
+}
+
+TEST_CASE("finds a way that goes out past the goal and comes back") {
+    // A platform at x 3000-3400, 10 m up; the only way in is a link from 6000, beyond the 4 km
+    // range round the start but within it of the goal.
+    TestWorld w;
+    w.floors_at = [](double x, double y) {
+        if (y < 0 || y >= 600) return std::vector<double>{};
+        if (x >= 3000 && x < 3400) return std::vector<double>{1000};
+        if (x >= 0 && x < 7000) return std::vector<double>{0};
+        return std::vector<double>{};
+    };
+    NavGrid g;
+    Link l;
+    l.from = {6100, 300, 0};
+    l.to = {3200, 300, 1000};
+    l.move = Move::Grapple;
+    l.id = 0;
+    l.radius = 150;
+    g.set_links({l});
+    Planner p;
+    REQUIRE(plan(w, g, p, {100, 300, 0}, {3200, 300, 1000}) == PlanStatus::Found);
+    CHECK(has_move(p.route(), Move::Grapple));
 }
 
 TEST_CASE("stays on its own floor under a bridge") {
@@ -953,4 +976,327 @@ TEST_CASE("ground that appears is found once the map is cleared") {
     CHECK(plan(w, g, p, {10, 110, 0}, {2500, 110, 0}) != PlanStatus::Found);
     g.clear();
     CHECK(plan(w, g, p, {10, 110, 0}, {2500, 110, 0}) == PlanStatus::Found);
+}
+
+namespace {
+PlanStatus survey(TestWorld& w, NavGrid& g, Planner& p, P3 start, double range = 4000) {
+    PlanRequest r;
+    r.start = start;
+    r.survey = true;
+    r.max_range = range;
+    p.start(g, r);
+    PlanStatus s;
+    do {
+        w.used = 0;
+        s = p.run(w);
+    } while (s == PlanStatus::Searching);
+    return s;
+}
+
+// Two rooms, x 0-1000 and 1000-2000, with a wall between them.
+TestWorld two_rooms() {
+    TestWorld w;
+    w.floors_at = [](double x, double y) {
+        return x >= 0 && x < 2000 && y >= 0 && y < 1000 ? std::vector<double>{0} : std::vector<double>{};
+    };
+    w.solids = {{990, -10, -10, 1010, 1010, 400}};
+    return w;
+}
+}  // namespace
+
+TEST_CASE("a survey knows what can be walked to, how far, and when it has seen it all") {
+    TestWorld w = two_rooms();
+    NavGrid g;
+    Planner p;
+    REQUIRE(survey(w, g, p, {100, 500, 0}) == PlanStatus::Found);
+    CHECK(p.exhausted());
+    const auto near = p.reached({300, 500, 0}, 100, 140), far = p.reached({900, 500, 0}, 100, 140);
+    REQUIRE(near);
+    REQUIRE(far);
+    CHECK(near->cost < far->cost);
+    CHECK_FALSE(p.reached({1500, 500, 0}, 150, 140));
+    CHECK_FALSE(p.reached({300, 500, 900}, 150, 140));
+}
+
+TEST_CASE("a survey that stops at its range doesn't claim to have seen everything") {
+    TestWorld w;
+    NavGrid g;
+    Planner p;
+    survey(w, g, p, {0, 0, 0}, 1000);
+    CHECK_FALSE(p.exhausted());
+    CHECK(p.reached({500, 0, 0}, 100, 140));
+}
+
+TEST_CASE("a shut door: the survey sees past it, a route doesn't go through it") {
+    TestWorld w = two_rooms();
+    NavGrid g;
+    Link shut;
+    shut.from = {880, 500, 0};
+    shut.to = {1120, 500, 0};
+    shut.move = Move::Door;
+    shut.id = 7;
+    shut.shut = true;
+    g.set_links({shut});
+    Planner p;
+    REQUIRE(survey(w, g, p, {100, 500, 0}) == PlanStatus::Found);
+    const auto behind = p.reached({1500, 500, 0}, 150, 140), here = p.reached({700, 500, 0}, 150, 140);
+    REQUIRE(behind);
+    REQUIRE(here);
+    CHECK(behind->shut == 7);
+    CHECK(here->shut == -1);
+    CHECK(plan(w, g, p, {100, 500, 0}, {1500, 500, 0}) == PlanStatus::Partial);
+}
+
+TEST_CASE("a door that opens from one side only is used from that side") {
+    TestWorld w = two_rooms();
+    NavGrid g;
+    Link open;
+    open.from = {880, 500, 0};
+    open.to = {1120, 500, 0};
+    open.move = Move::Door;
+    open.id = 3;
+    Link back = open;
+    std::swap(back.from, back.to);
+    back.id = 4;
+    back.shut = true;
+    g.set_links({open, back});
+    Planner p;
+    REQUIRE(plan(w, g, p, {100, 500, 0}, {1500, 500, 0}) == PlanStatus::Found);
+    CHECK(has_move(p.route(), Move::Door));
+    CHECK(plan(w, g, p, {1500, 500, 0}, {100, 500, 0}) == PlanStatus::Partial);
+}
+
+TEST_CASE("where the player has walked can be walked again, both ways, whatever the traces say") {
+    TestWorld w = two_rooms();
+    NavGrid g;
+    Planner p;
+    CHECK(plan(w, g, p, {100, 500, 0}, {1500, 500, 0}) == PlanStatus::Partial);
+    for (double x = 825; x < 1200; x += 15) g.add_trail({x, 510, 0}, {x + 15, 510, 0});
+    CHECK(plan(w, g, p, {100, 500, 0}, {1500, 500, 0}) == PlanStatus::Found);
+    CHECK(plan(w, g, p, {1500, 500, 0}, {100, 500, 0}) == PlanStatus::Found);
+    g.clear();  // the map is sampled afresh; the proof stays
+    CHECK(plan(w, g, p, {100, 500, 0}, {1500, 500, 0}) == PlanStatus::Found);
+    g.forget_trail_near({1000, 500, 0}, 100);  // a gate fell shut there
+    CHECK(plan(w, g, p, {100, 500, 0}, {1500, 500, 0}) == PlanStatus::Partial);
+}
+
+// The manor's crawl passage: 106 cm of crouched body under a lintel that left the old check 3 cm.
+TEST_CASE("a crouched body needs its own height, not a standing margin") {
+    TestWorld w;
+    w.floors_at = [](double, double y) { return y >= 0 && y < 300 ? std::vector<double>{0} : std::vector<double>{}; };
+    w.crouched_half = 53;
+    w.crouch = {{{600, 150, 80}, 0, {200, 300, 120}}};
+    NavGrid g;
+    Planner p;
+    w.solids = {{500, -10, 107, 700, 310, 400}};
+    CHECK(plan(w, g, p, {100, 150, 0}, {1200, 150, 0}) == PlanStatus::Found);
+    w.solids = {{500, -10, 90, 700, 310, 400}};
+    g.clear();
+    CHECK(plan(w, g, p, {100, 150, 0}, {1200, 150, 0}) != PlanStatus::Found);
+}
+
+TEST_CASE("only the ground near a change is mapped again, and the way through is found") {
+    TestWorld w = two_rooms();
+    NavGrid g;
+    Planner p;
+    survey(w, g, p, {100, 500, 0});
+    CHECK_FALSE(p.reached({1500, 500, 0}, 100, 140));
+    const int whole = w.total;
+    w.solids.clear();
+    w.solids = {{990, -10, -10, 1010, 400, 400}, {990, 600, -10, 1010, 1010, 400}};  // a wall between them went
+    w.total = 0;
+    std::vector<uint64_t> cols;
+    for (double y = 400; y <= 600; y += 50) {
+        for (double x : {925.0, 975.0, 1025.0, 1075.0}) cols.push_back(g.column_at({x, y, 0}));
+    }
+    g.forget_columns(cols);
+    survey(w, g, p, {100, 500, 0});
+    CHECK(p.reached({1500, 500, 0}, 100, 140));
+    g.clear();
+    w.total = 0;
+    survey(w, g, p, {100, 500, 0});
+    const int again = w.total;
+    // The same, mapped bit by bit: the second room is new ground, the first one isn't.
+    CHECK(whole < again);
+    w.total = 0;
+    g.forget_near({1000, 500, 0}, 200);
+    survey(w, g, p, {100, 500, 0});
+    CHECK(w.total < again / 2);
+    CHECK(p.reached({1500, 500, 0}, 100, 140));
+}
+
+TEST_CASE("a survey says when everything open is seen, before it's done behind the doors") {
+    TestWorld w = two_rooms();
+    NavGrid g;
+    Link shut;
+    shut.from = {880, 500, 0};
+    shut.to = {1120, 500, 0};
+    shut.move = Move::Door;
+    shut.id = 7;
+    shut.shut = true;
+    g.set_links({shut});
+    Planner p;
+    PlanRequest r;
+    r.start = {100, 500, 0};
+    r.survey = true;
+    p.start(g, r);
+    w.tick_budget = 50;
+    bool early = false;
+    PlanStatus s;
+    do {
+        w.used = 0;
+        s = p.run(w);
+        if (s == PlanStatus::Searching && p.open_seen()) {
+            early = true;
+            CHECK(p.reached({700, 500, 0}, 100, 140));
+        }
+    } while (s == PlanStatus::Searching);
+    CHECK(early);
+    CHECK(p.exhausted());
+}
+
+namespace {
+NavSettings this_game() {
+    // Flying Waters' values from the log (2026-12-20).
+    NavSettings s;
+    auto& l = s.limits;
+    l.jump_z_velocity = 400;
+    l.gravity = 2450;
+    l.jump_hold_time = 0.2;
+    l.gravity_while_jumping = false;
+    l.run_speed = 350;
+    l.sprint_speed = 720;
+    l.air_accel = 600;
+    l.ground_accel = {{0, 2500}, {350, 2500}, {387, 1969}, {424, 1541}, {461, 1206}, {498, 952}, {535, 767},
+                      {572, 641}, {609, 563}, {646, 520}, {683, 503}, {720, 500}};
+    l.ground_brake = {{0,2000}, {175,3750}, {350,5500}, {387,5562}, {424,5547}, {461,5454}, {498,5290}, {535,5073}, {572,4828}, {609,4591}, {646,4404}, {683,4320}, {720,4400}};
+    l.mantle_max = 250;
+    l.air_mantle_min = 50;
+    l.air_mantle_max = 150;
+    return s;
+}
+}  // namespace
+
+TEST_CASE("jumps across a gap onto a ledge higher than a jump rises, if the game climbs it") {
+    // Flying Waters' second climbing wall: a pillar 1.4 m up across a 1.5 m pit, whose bottom is 1.5 m
+    // below the take-off: too high to climb from there, and above what a jump lands on.
+    auto world = [](bool climbable) {
+        TestWorld w;
+        w.floors_at = [](double x, double) {
+            if (x < 300) return std::vector<double>{0};
+            if (x < 450) return std::vector<double>{-150};
+            return std::vector<double>{140};
+        };
+        w.solids.push_back({450, -10000, -200, 10000, 10000, 140});
+        w.climbable_at = [climbable](const P3&) { return climbable; };
+        return w;
+    };
+    {
+        TestWorld w = world(true);
+        NavGrid g(this_game());
+        Planner p;
+        REQUIRE(plan(w, g, p, {10, 10, 0}, {700, 10, 140}) == PlanStatus::Found);
+        const auto& r = p.route();
+        CHECK(std::any_of(r.begin(), r.end(), [](const Waypoint& x) { return x.climb && (x.move == Move::Jump || x.move == Move::SprintJump); }));
+    }
+    {
+        TestWorld w = world(false);
+        NavGrid g(this_game());
+        Planner p;
+        CHECK(plan(w, g, p, {10, 10, 0}, {700, 10, 140}) != PlanStatus::Found);
+    }
+}
+
+TEST_CASE("with fall resets off, a drop of any height is taken") {
+    TestWorld w;
+    w.floors_at = [](double x, double) { return std::vector<double>{x < 500 ? 0.0 : -1500.0}; };
+    {
+        NavSettings s;
+        s.limits.kill_fall = 0;  // not known: drops stay short
+        NavGrid g(s);
+        Planner p;
+        CHECK(plan(w, g, p, {10, 10, 0}, {1010, 10, -1500}) == PlanStatus::Partial);
+    }
+    {
+        NavSettings s;
+        s.limits.kill_fall = 1000;
+        s.limits.falls_reset = false;  // EnableKillDetection off
+        NavGrid g(s);
+        Planner p;
+        REQUIRE(plan(w, g, p, {10, 10, 0}, {1010, 10, -1500}) == PlanStatus::Found);
+        CHECK(has_move(p.route(), Move::Drop));
+    }
+}
+
+TEST_CASE("a survey stopped by its range rules out only what's well inside it") {
+    TestWorld w;  // open ground everywhere: the survey stops at its range
+    NavGrid g;
+    Planner p;
+    survey(w, g, p, {0, 0, 0}, 4000);
+    CHECK_FALSE(p.exhausted());
+    CHECK(p.rules_out({500, 0, 600}));    // 6 m up, 5 m off: nothing reaches it
+    CHECK_FALSE(p.rules_out({3500, 0, 600}));  // near the range: a way round may leave it and come back
+}
+
+TEST_CASE("a sprint jump down onto a ledge 4.2 m off, edge to edge, is found") {
+    // Flying Waters' columns to the rocks by the Intact Mine: about 1 m down, 4.2 m across; 5 m by the
+    // cells' centres, and past what was looked at (the reach on level ground).
+    TestWorld w;
+    w.floors_at = [](double x, double) {
+        if (x < 290) return std::vector<double>{0};
+        if (x < 710) return std::vector<double>{-700};
+        return std::vector<double>{-90};
+    };
+    NavGrid g(this_game());
+    Planner p;
+    REQUIRE(plan(w, g, p, {10, 10, 0}, {900, 10, -90}) == PlanStatus::Found);
+    CHECK(has_move(p.route(), Move::SprintJump));
+}
+
+TEST_CASE("speeding up on the ground follows the game's curve") {
+    const auto l = this_game().limits;
+    CHECK(runup_for(l, 0) == doctest::Approx(0));
+    CHECK(runup_for(l, 350) == doctest::Approx(350.0 * 350 / (2 * 2500)).epsilon(0.02));  // 24.5 cm at 2500
+    const double full = runup_for(l, 720);
+    CHECK(full > 250);
+    CHECK(full < 320);
+    CHECK(speed_after(l, full + 100) == doctest::Approx(720));
+    CHECK(speed_after(l, runup_for(l, 530)) == doctest::Approx(530).epsilon(0.02));
+    const auto v = jump_speed_for(l, 300, 0);
+    REQUIRE(v);
+    CHECK(*jump_reach(l, *v, 0) == doctest::Approx(300));
+}
+
+TEST_CASE("sprint-jumps from a column's top with the run-up there is, and says to back up for it") {
+    // Flying Waters' columns by the Intact Mine: tops 2.7 m across, a 3.5 m gap, the next 1 m lower. A
+    // fixed 2 m of run-up behind the take-off ruled every hop out; the top gives enough to reach about
+    // 600 cm/s from standing, and the jump needs about 520.
+    auto columns = [](double width) {
+        TestWorld w;
+        w.floors_at = [=](double x, double y) {
+            if (std::fabs(y) > 200) return std::vector<double>{};
+            if (x >= 0 && x < width) return std::vector<double>{0};
+            if (x >= width + 350 && x < width + 350 + 270) return std::vector<double>{-100};
+            return std::vector<double>{};
+        };
+        return w;
+    };
+    {
+        TestWorld w = columns(270);
+        NavGrid g(this_game());
+        Planner p;
+        REQUIRE(plan(w, g, p, {30, 10, 0}, {270 + 350 + 135, 10, -100}) == PlanStatus::Found);
+        const auto& r = p.route();
+        const auto j = std::find_if(r.begin(), r.end(), [](const Waypoint& x) { return x.move == Move::SprintJump; });
+        REQUIRE(j != r.end());
+        CHECK(j->runup > 50);  // back up, though not necessarily to the far edge
+        CHECK(j->runup < 300);
+    }
+    {
+        // A top 1 m across leaves too little room.
+        TestWorld w = columns(100);
+        NavGrid g(this_game());
+        Planner p;
+        CHECK(plan(w, g, p, {30, 10, 0}, {100 + 350 + 135, 10, -100}) != PlanStatus::Found);
+    }
 }

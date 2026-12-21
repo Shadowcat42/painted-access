@@ -302,6 +302,15 @@ Description describe(Obj button) {
         return d;
     }
 
+    if (owner && engine::is_a(owner, "WBP_Merchant_Item_Row_C")) {
+        d.text = merchant::describe_row(owner);
+        return d;
+    }
+    if (owner && engine::is_a(owner, "WBP_CharacterCardButton_C")) {
+        d.text = merchant::describe_character(owner);
+        return d;
+    }
+
     // Expedition journal (WBP_JournalEntry): an entry not found yet still holds its real title,
     // drawn at 10% opacity (WBP_JournalEntry: SelectFloat(1.0, 0.1, IsOwned)), a faint ghost on
     // screen. Its name would be a spoiler the screen doesn't give, so it's just "locked".
@@ -571,6 +580,8 @@ void speak_context(std::string_view text, speech::Kind kind) {
 
 namespace focus {
 
+std::string modal_prompts(Obj modal) { return modal_buttons(modal); }
+
 // The player switched between keyboard and controller with a dialog open: the game swaps its
 // buttons for prompts (or back), so say the prompts. On keyboard, focus reads the buttons itself.
 void on_modal_input_changed(Obj modal) {
@@ -608,7 +619,9 @@ void on_focus_received(Obj self) {
     const Obj owner = owning_user_widget(self);
     if (is_selector_part(self, owner)) return;
     review::on_focus(self, owner);
+    prompts::on_focus(self);
     rest_point::before_focus();
+    merchant::before_focus();
     const Description d = describe(self);
     log::write("focus", std::format("{} [{}] owner {} panel {} page \"{}\" -> \"{}\"", engine::name(self),
                                     engine::class_name(self), engine::class_name(owner),

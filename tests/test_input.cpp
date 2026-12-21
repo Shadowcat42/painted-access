@@ -15,7 +15,7 @@ using namespace e33::core;
 
 // ---- Settings ----
 
-TEST_CASE("defaults: Share is the mod button, PlayStation names, D-pad left and down free") {
+TEST_CASE("defaults: Share is the mod button, PlayStation names, D-pad left free") {
     const Config c = default_config();
     CHECK(c.mod_button == Button::Share);
     CHECK(c.hold_ms == 100);
@@ -24,7 +24,7 @@ TEST_CASE("defaults: Share is the mod button, PlayStation names, D-pad left and 
     CHECK(c.commands_for_button(Button::DpadUp) == std::vector{Command::LedgeGuard});
     CHECK(c.commands_for_button(Button::DpadLeft).empty());
     CHECK(c.commands_for_button(Button::DpadRight) == std::vector{Command::Objective});
-    CHECK(c.commands_for_button(Button::DpadDown).empty());
+    CHECK(c.commands_for_button(Button::DpadDown) == std::vector{Command::ScreenButtons});
     CHECK(c.commands_for_button(Button::Circle) == std::vector{Command::RepeatLast});
     CHECK(c.commands_for_button(Button::Share).empty());
     CHECK(c.commands_for_key(0xDD) == std::vector{Command::NextItem, Command::NextFighter});  // ], world and battle

@@ -258,9 +258,10 @@ std::string describe_skill_button(Obj button, int index) {
     mb.add(title);
     const std::string ap = text_of_prop(button, "WBP_HUD_AP_ICO");
     if (!ap.empty()) mb.add(strings::ap_cost(ap));
-    // Lune's skills show the stains they generate as a row of icons (BP_SkillDataComponent_StainsMechanic.ModifySkillButton).
+    // Icons for the character's mechanic: the stains Lune's skill generates, the stance Maelle's
+    // switches to... (BP_SkillDataComponent_*.ModifySkillButton). The description doesn't say these.
     for (Obj e : dynamic_entries(engine::obj_prop(button, "DynamicEntryBox_AdditionalEffects")))
-        if (std::string st = review::produced_stains(e); !st.empty()) mb.add(strings::generates(st));
+        if (std::string icon = review::skill_extra(e); !icon.empty()) mb.add(icon);
     // The count sits in Overlay_ItemCountContainer; when that's hidden the number isn't on screen
     // even though the text block itself is "visible" (skills were reading a stray "2 left").
     Obj stock = engine::obj_prop(button, "TextBlock_ItemStock_Value");
@@ -289,9 +290,12 @@ void describe_skill_wheel(Obj wheel, WheelWatch& w) {
     }
     text += buttons;
     if (two) {
-        const std::string l = bindings::for_action("IA_Battle_SkillToggleColumnLeft");
-        const std::string r = bindings::for_action("IA_Battle_SkillToggleColumnRight");
-        if (!l.empty() && !r.empty()) text += ". " + strings::switch_columns(l, r);
+        // The game shows one button, for the other column: R2 in the left one, L2 in the right one.
+        const std::string shown = bindings::shown_by(engine::obj_prop(wheel, "WBP_ButtonBinding_ToggleColumn"));
+        const std::string b = !shown.empty() ? shown
+                                             : bindings::for_action(w.left ? "IA_Battle_SkillToggleColumnRight" : "IA_Battle_SkillToggleColumnLeft");
+        log::write("battle", std::format("column prompt \"{}\"", shown));
+        if (!b.empty()) text += ". " + strings::switch_column(b);
     }
     log::write("battle", std::format("{}: {}", w.widget, text));
     // Opened by a press, but shown only after the game's animation (130-280 ms, log 2026-12-16),

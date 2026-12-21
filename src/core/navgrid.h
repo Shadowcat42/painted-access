@@ -14,6 +14,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -35,7 +36,7 @@ double flat_distance(const P3& a, const P3& b);
 // within 2 m, and that skipped the whole detour, straight back into the gap (Lumière, 2026-12-14).
 bool on_next_leg(const P3& feet, const P3& wp, const P3& next);
 
-enum class Move : uint8_t { Walk, Drop, Mantle, Jump, SprintJump, ShortJump, Ladder, Rope, Grapple, Climb };
+enum class Move : uint8_t { Walk, Drop, Mantle, Jump, SprintJump, ShortJump, Ladder, Rope, Grapple, Climb, Door };
 std::string_view move_id(Move m);  // for the log
 bool is_link_move(Move m);         // one of the game's own traversal points
 
@@ -56,6 +57,16 @@ struct CrouchZone {
 };
 // True if `p` lies in the box (its feet: the box's height is checked against `p.z` as given).
 bool inside(const CrouchZone& z, const P3& p);
+
+// The capsule that tests whether the body has room over a floor: its centre's height above the floor
+// and its half height, for the swept radius. Standing: from a step up (anything lower is stepped onto)
+// to just over head height. Crouched: no higher than the crouched body itself. The standing margins
+// asked for 112 cm where the body is 106, and the manor's crawl passage has 115 cm of headroom with
+// rough floors (2026-12-20); the game crouches the player exactly where it means them to fit.
+struct BodyCheck {
+    double lift = 0, half = 0;
+};
+BodyCheck body_check(const MoveLimits& l, double crouched_half, double radius);
 
 class WorldOracle {
 public:
@@ -88,6 +99,7 @@ struct Link {
     Move move = Move::Ladder;
     int id = 0;          // the caller's own number, handed back in route waypoints
     double radius = 100; // usable from anywhere this close to `from` (flat, and in height)
+    bool shut = false;   // a closed door's way through: routes never take it, a survey looks past it
 };
 
 struct NavSettings {
@@ -98,6 +110,7 @@ struct NavSettings {
     double ledge_min_drop = 100;     // drops below this are just steps down
     double max_drop_unknown = 600;   // the biggest drop a route takes while the kill distance isn't known
     double max_jump_drop = 400;      // a jump may land this far below its take-off
+    double takeoff_early = 30;       // autowalk presses jump once the floor ends this close ahead
     double smooth_max = 2000;        // longest straight run the route merges into one leg
 };
 
@@ -110,6 +123,11 @@ public:
     void clear();
     // Something here changed or blocked the player: sample it afresh, and route around it a while.
     void forget_near(const P3& p, double radius);
+    // The same for these columns only (column_at), and the steps and jumps that may have met what stood
+    // in them.
+    void forget_columns(const std::vector<uint64_t>& columns);
+    uint64_t column_at(const P3& p) const;
+    P3 column_centre(uint64_t column) const;  // z is 0
     void penalize(const P3& p, double radius);
     double penalty_at(const P3& p) const;  // the extra cost of passing p (stuck spots, people)
     // Where people stand now (feet): routes planned after this go round them if there's a way,
@@ -117,6 +135,19 @@ public:
     void set_people(const std::vector<P3>& feet, double radius);
     bool person_at(const P3& p) const;
     void set_links(std::vector<Link> links);
+    // Ground the player has walked: from a to b on foot, so it can be walked, both ways, whatever the
+    // traces say. Kept through clear(); clear_trail() for another level.
+    void add_trail(const P3& a, const P3& b);
+    void clear_trail() { trail_.clear(); }
+    void forget_trail_near(const P3& p, double radius);  // something shut there
+    size_t trail_size() const { return trail_.size(); }
+    struct Trod {
+        P3 at;    // where the player stood in this column
+        P3 next;  // ...and in the neighbouring one they came from or went on to
+    };
+    const std::vector<Trod>* trail_at(int ix, int iy) const;
+    // Drops columns found without any floor: parts of a level that hadn't streamed in yet look that way.
+    void forget_empty();
     const std::vector<Link>& links() const { return links_; }
     std::vector<int> links_near(const P3& p, double radius) const;  // indices into links()
 
@@ -142,13 +173,10 @@ private:
         std::vector<double> floors;
         std::vector<Floor> fits;  // the same floors, with where the body fits
     };
-    struct EdgeKey {
+    struct Edge {
         uint64_t a, b;
         uint8_t kind;
-        bool operator==(const EdgeKey&) const = default;
-    };
-    struct EdgeHash {
-        size_t operator()(const EdgeKey& k) const;
+        bool clear;
     };
     struct Penalty {
         P3 p;
@@ -156,9 +184,13 @@ private:
     };
     NavSettings s_;
     std::unordered_map<uint64_t, Column> cols_;
-    std::unordered_map<EdgeKey, bool, EdgeHash> edges_;
+    // By the column they start in, so a change clears only the ones near it. The straight legs of smoothed
+    // routes are long: kept apart, and dropped at any change (there are few).
+    std::unordered_map<uint64_t, std::vector<Edge>> edges_, lines_;
+    size_t edge_count_ = 0;
     std::vector<Link> links_;
     std::vector<Penalty> penalties_;
+    std::unordered_map<uint64_t, std::vector<Trod>> trail_;  // column -> steps from it
     std::unordered_map<uint64_t, std::vector<double>> people_;  // column -> feet heights
 };
 
@@ -170,6 +202,10 @@ struct Waypoint {
     int link = -1;    // for link moves: Link::id
     bool over = false;  // for jumps: over something standing in the way, not across a gap
     bool standing = false;  // for Jump: from standing still at the edge, not a running jump
+    bool climb = false;     // for jumps: onto a ledge above the jump's height, which the game climbs in the air
+    // For running jumps with little room to speed up: start the run this far back from the take-off (all the
+    // room there is, a column's far edge), not wherever the player happens to be. 0: room enough.
+    double runup = 0;
 };
 
 // A corner that has to be walked as planned: a turn between walking legs, at least one of them short
@@ -206,8 +242,17 @@ struct PlanRequest {
     P3 goal;                     // where to get to
     double goal_radius = 150;    // close enough, flat...
     double goal_height = 250;    // ...and in height
-    double max_range = 8000;     // the search stays within this flat distance of the start
+    // The search stays within this flat distance of the start, or (a search for a goal) of the goal: the
+    // only way to an enemy 65 m off went 120 m out past it, by a grapple point down into its pit, and a
+    // range round the start alone ruled it out (Flying Waters, 2026-12-20).
+    double max_range = 8000;
+    bool in_range(const P3& p) const {
+        return flat_distance(p, start) <= max_range || (!survey && flat_distance(p, goal) <= max_range);
+    }
     size_t max_expansions = 40000;
+    // No goal: find everywhere that can be reached, nearest first, and what lies behind shut doors
+    // after that. Asked with reached().
+    bool survey = false;
 };
 
 class Planner {
@@ -228,8 +273,35 @@ public:
     const std::vector<Waypoint>& route() const { return route_; }
     size_t expansions() const { return expansions_; }
 
+    // A survey's answers, good while it runs and after.
+    struct Reach {
+        double cost = 0;  // how far it is to walk from the survey's start, with moves other than walking counted extra
+        int shut = -1;    // only through this shut door (Link::id), or -1
+    };
+    // The nearest reached spot within `radius` (flat) and `height` of `at`, if any.
+    std::optional<Reach> reached(const P3& at, double radius, double height) const;
+    // It went everywhere: whatever it didn't reach can't be reached from its start, as far as the map
+    // shows. False if it stopped at its range or size limit, or isn't done.
+    // Everything that's open has been seen; what's left is behind shut doors.
+    bool open_seen() const { return req_.survey && (status_ == PlanStatus::Found || (status_ == PlanStatus::Searching && frontier_ >= kCostShut)); }
+    // Whether not reaching `at` means there's no way there: the survey is done (or past the open ground),
+    // didn't stop at its size limit, and `at` is well inside its range. A level bigger than the range
+    // never counted as seen whole, so a place 4 m off that it couldn't reach was "not known" and listed
+    // after a chest 125 m off (Flying Waters, 2026-12-20). A way that leaves the range and comes back
+    // is missed: 30 m inside it, that's taken as rare.
+    bool rules_out(const P3& at) const {
+        return open_seen() && (!clipped_ || flat_distance(at, req_.start) <= req_.max_range - 3000);
+    }
+    bool exhausted() const { return req_.survey && status_ == PlanStatus::Found && !clipped_; }
+    const P3& from() const { return req_.start; }
+
 private:
+    // A survey goes everywhere that's open before it looks past any shut door.
+    static constexpr double kCostShut = 1e7;
+    double frontier_ = 0;
     bool start_guessed_ = false;
+    bool push_climb_ = false;  // the next push() is a jump that climbs onto its ledge
+    double push_runup_ = 0;    // the next push() is a running jump from this far back (Waypoint::runup)
     struct Node {
         int ix = 0, iy = 0;
         double z = 0;
@@ -242,6 +314,11 @@ private:
         int link = -1;
         bool over = false;
         bool standing = false;
+        bool climb = false;  // a jump onto a ledge, climbed in the air
+        double runup = 0;
+        int shut = -1;       // the first shut door on the way here
+        bool trod = false;   // reached over ground the player has walked: pass where they did
+        double x = 0, y = 0;
     };
     struct Open {
         double f;
@@ -255,12 +332,22 @@ private:
     bool find_start(WorldOracle& o);
     void expand(WorldOracle& o, uint64_t key);
     void push(uint64_t from, int ix, int iy, double z, Move m, double cost, double drop, int link, bool over = false,
-              bool standing = false);
+              bool standing = false, const Link* door = nullptr, const P3* trod = nullptr);
     bool walk_ok(WorldOracle& o, const P3& a, const P3& b, uint64_t ka, uint64_t kb, uint8_t kind);
     bool drop_ok(WorldOracle& o, const P3& a, const P3& b, double land_z, uint64_t ka, uint64_t kb);
     bool arc_ok(WorldOracle& o, const P3& a, const P3& b, uint64_t ka, uint64_t kb);
     void try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int dy);
-    bool runup_ok(WorldOracle& o, const Node& n, int dx, int dy, int cells);
+    // The straight run there's room for behind a take-off, at its height, to its cell's centre.
+    double runup_room(WorldOracle& o, const Node& n, int dx, int dy);
+    // A running jump `dist` across onto a floor `dz` up from node n: the move, the run-up to start from
+    // (Waypoint::runup) and the speed it leaves at. nullopt if no run-up there gets there.
+    struct RunJump {
+        Move move;
+        double runup;
+        double speed;
+    };
+    std::optional<RunJump> running_jump(WorldOracle& o, const Node& n, int dx, int dy, double dist, double dz);
+    void jump_climb(WorldOracle& o, uint64_t key, const Node& n, int dx, int dy, int k, double ledge);
     void finish(uint64_t last, PlanStatus s);
     bool smooth_step(WorldOracle& o);
     bool line_walkable(WorldOracle& o, const Waypoint& a, const Waypoint& b);
@@ -275,6 +362,8 @@ private:
     uint64_t best_ = 0;
     double best_h_ = 0;  // the best partial end's closeness (closeness(), not the heuristic)
     size_t expansions_ = 0;
+    bool clipped_ = false;
+    std::unordered_map<uint64_t, std::vector<uint64_t>> by_column_;  // a survey's nodes
     std::vector<Waypoint> raw_, route_;
     size_t si_ = 0, sj_ = 0, sbest_ = 0;  // smoothing progress
     PlanStatus final_ = PlanStatus::Idle;

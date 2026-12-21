@@ -1,6 +1,7 @@
 // Text cleanup for anything read out of the game before it is spoken.
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 #include <string_view>
@@ -36,12 +37,20 @@ std::vector<std::string> description_lines(std::string_view raw);
 // Stains". Empty if none is known.
 std::string stains_from_textures(const std::vector<std::string>& textures);
 
+// The single icon a skill card adds for its character's mechanic, from its texture: "T_UI_Offensive"
+// (Maelle) -> "switches to Offensive Stance", "T_UI_VersoRank_B" -> "Rank B". Empty if unknown.
+std::string skill_icon(std::string_view texture);
+
 // A weapon's element icon, from its texture: "T_HUD_Icon_Element_LIGHTNING" -> "Lightning".
 std::string element_from_texture(std::string_view texture);
 
 // A tint's icon, from its texture: "T_UI_HealingTintB" -> "Small Healing Tint" (A: no size, S:
 // Strong), the names DT_Items_Consumables gives the items drawn with them.
 std::string tint_from_texture(std::string_view texture);
+
+// The whole number in a piece of the game's text: "15,885" -> 15885, "x5" -> 5; whatever separates
+// the thousands is skipped. Nothing if it has no digits ("?", an infinity sign).
+std::optional<long long> shown_number(std::string_view in);
 
 // ASCII case-insensitive equality; enough for de-duplicating label parts.
 bool iequals(std::string_view a, std::string_view b);

@@ -18,6 +18,7 @@
 #include <numbers>
 #include <set>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -161,6 +162,7 @@ std::optional<TargetShape> target_shape(Obj a) {
     if (engine::is_a(a, "BP_GrapplePoint_C")) {
         if (auto t = sphere(engine::obj_prop(a, "InteractionRange"), 0.8)) return t;
     }
+    if (doors::is_door(a)) return doors::shape(a);
     // A paint cage is a solid sphere round its chest: arriving is standing at its edge.
     if (engine::is_a(a, "BP_PaintCage_C")) {
         engine::Call b = engine::Call::on_class("KismetSystemLibrary", "GetComponentBounds");
@@ -255,6 +257,8 @@ int category_of(Obj o) {
     else if (engine::is_a(o, "BP_GPE_InteractibleBridge_C")) cat = kObjects;
     // Paint cages: a plain Actor, so nothing above catches it. Their locks are interaction objects.
     else if (engine::is_a(o, "BP_PaintCage_C")) cat = kObjects;
+    // Doors and gates that a switch or the story opens: plain Actors too.
+    else if (doors::is_door(o)) cat = kObjects;
     else if (engine::is_a(o, "BP_Holds_C")) cat = kObjects;  // climbing walls: only their entry holds are listed (scan)
     else if (engine::is_a(o, "BP_jRPG_InteractionObject_Base_C") || engine::is_a(o, "BP_InteractionObjectBase_C")) cat = kObjects;
     if (cat < 0 && engine::is_a(o, "Actor")) {
@@ -282,8 +286,7 @@ bool breakable(Obj a) {
 // BP_PaintCage: solid round its chest until NumberOfRequiredActivations of its locks
 // (BP_FreeAimTarget_Button) are shot. Each one strips a layer, so how many are left can be seen.
 int cage_locks_left(Obj cage) {
-    return static_cast<int>(engine::number_prop(cage, "NumberOfRequiredActivations").value_or(0) -
-                            engine::number_prop(cage, "ActivationCount").value_or(0));
+    return engine::int_prop(cage, "NumberOfRequiredActivations").value_or(0) - engine::int_prop(cage, "ActivationCount").value_or(0);
 }
 
 // An actor the game lets the player interact with (it has the interaction interface), of a class
@@ -520,6 +523,10 @@ std::string label_for(Obj a, int cat) {
                 mb.add(strings::moving_platform);
                 break;
             }
+            if (doors::is_door(a) || doors::is_switch(a)) {
+                mb.add(doors::is_switch(a) ? doors::switch_name(a) : doors::door_name(a));
+                break;
+            }
             if (engine::is_a(a, "BP_PaintCage_C")) {
                 mb.add(strings::paint_cage);
                 break;
@@ -631,6 +638,8 @@ struct Item {
     int mark = -1;  // a mark: its index in g_marks
     std::string note;  // said after the name in the list, not in "Walking to ..."
     std::string group;  // enemies: the group they fight in
+    int rank = 1;       // 0: can be walked to, 1: not known, 2: behind something shut, 3: no way
+    double order = 0;   // within a rank: how far, by the way there where it's known
 };
 
 int g_category = kEverything;
@@ -704,6 +713,11 @@ void scan_map(const Player& p) {
     std::sort(g_items.begin(), g_items.end(), [](const Item& a, const Item& b) { return a.distance < b.distance; });
 }
 
+// A cage's lock is shot, not walked up to: whether it can be from here.
+bool lock_in_sight(Obj a) { return a && engine::is_a(a, "BP_FreeAimTarget_Button_C") && cues::shot_clear(a); }
+
+size_t g_reachable = 0;  // of g_items
+
 void scan(const Player& p) {
     if (g_category == kMarks) {
         g_items.clear();
@@ -729,6 +743,7 @@ void scan(const Player& p) {
         if (const auto s = nav::target_shape(a)) shut_cages.push_back(*s);
     }
     g_items.clear();
+    g_reachable = 0;
     for (Obj a : actors) {
         const int cat = category_of(a);
         if (cat < 0) continue;
@@ -746,6 +761,8 @@ void scan(const Player& p) {
         // An open cage fades, and the game removes it ten seconds later.
         const bool cage = cat == kObjects && engine::is_a(a, "BP_PaintCage_C");
         if (cage && cage_locks_left(a) <= 0) continue;
+        const bool door = cat == kObjects && doors::is_door(a);
+        if (door && !doors::listed(a)) continue;
         // Hidden: nobody sees it. A beaten group stays where it stood, hidden, until it respawns
         // (OnEnemyBattleStateLoaded); the camp holds every character and every later scene of theirs,
         // each hidden until its condition is met. (The hidden Maelles of the intro, once the reason to
@@ -763,15 +780,39 @@ void scan(const Player& p) {
         std::string note;
         if (entrance) note = entrance_notes(a, p.pawn, d <= kScanRange);
         else if (cage) note = strings::locks_left(cage_locks_left(a));
+        else if (door) note = doors::state_word(a);
+        else if (cat == kObjects && doors::is_switch(a) && doors::switch_used(a)) note = strings::switch_used;
         else if (cat == kObjects) {
             for (const auto& s : shut_cages) {
                 if (flat_distance(s.centre, tp->pos) < s.radius && std::fabs(tp->pos.z - s.centre.z) < s.half_height) note = strings::in_paint_cage;
             }
         }
+        // What can be walked to first, nearest by the way there; then what isn't known yet; then what
+        // can't, with why. Nothing is left out: the map can be wrong. A cage's lock is shot, not walked to.
+        int rank = 1;
+        double order = d;
+        if (cat == kObjects && engine::is_a(a, "BP_FreeAimTarget_Button_C")) {
+            if (lock_in_sight(a)) rank = 0;
+        } else {
+            const auto r = route::reach_of(a, tp->pos);
+            std::string_view why;
+            if (r.reach == route::Reach::Yes) {
+                rank = 0;
+                order = std::max(d, r.cost);
+            } else if (r.reach == route::Reach::Shut) {
+                rank = 2;
+                Obj shut = engine::resolve(r.door);
+                why = shut ? doors::behind(shut) : strings::no_way;
+            } else if (r.reach == route::Reach::No) {
+                rank = 3;
+                why = strings::no_way;
+            }
+            if (!why.empty()) note = core::MessageBuilder().add(note).add(why).build();
+        }
         g_items.push_back({engine::ref(a), cat, std::move(label), d, -1, std::move(note),
-                           cat == kEnemies ? engine::soft_path_prop(a, "EnemyGroupReference") : std::string()});
+                           cat == kEnemies ? engine::soft_path_prop(a, "EnemyGroupReference") : std::string(), rank, order});
     }
-    std::sort(g_items.begin(), g_items.end(), [](const Item& a, const Item& b) { return a.distance < b.distance; });
+    std::sort(g_items.begin(), g_items.end(), [](const Item& a, const Item& b) { return std::tie(a.rank, a.order) < std::tie(b.rank, b.order); });
     // Enemies that stand together and fight together each carry the whole group's names: one entry,
     // the nearest of them, or the one already picked.
     for (size_t i = 0; i < g_items.size(); ++i) {
@@ -785,6 +826,7 @@ void scan(const Player& p) {
         if (!here) --i;  // the next item has moved into this place
     }
     if (g_items.size() > kMaxItems) g_items.resize(kMaxItems);
+    g_reachable = static_cast<size_t>(std::count_if(g_items.begin(), g_items.end(), [](const Item& i) { return i.rank == 0; }));
 }
 
 int selected_index() {
@@ -806,15 +848,16 @@ std::optional<Vec3> item_pos(const Player& p, const Item& it) {
     return tp ? std::optional<Vec3>(tp->pos) : std::nullopt;
 }
 
-// A cage's lock is shot, not walked up to: whether it can be from here.
-bool lock_in_sight(Obj a) { return a && engine::is_a(a, "BP_FreeAimTarget_Button_C") && cues::shot_clear(a); }
-
 std::string describe_item(const Player& p, const Item& it) {
     const auto pos = item_pos(p, it);
     core::MessageBuilder mb;
     mb.add(it.name);
     mb.add(it.note);
+    if (pos && it.category == kObjects && it.mark < 0) mb.add(doors::room_of(*pos, engine::resolve(it.ref)));
     if (pos) mb.add(offset_words(p, *pos));
+    if (it.rank == 0 && it.order > it.distance * 2 && it.order - it.distance > 1000) {
+        mb.add(strings::to_walk(static_cast<int>(std::lround(it.order / 100))));
+    }
     if (it.category == kObjects) mb.add_if(lock_in_sight(engine::resolve(it.ref)), strings::in_sight);
     return mb.build();
 }
@@ -828,7 +871,12 @@ void pick(const Item& it) {
 
 void select(const Player& p, int index, bool with_category) {
     std::string text;
-    if (with_category) text = strings::category(strings::categories[static_cast<size_t>(g_category)], g_items.size());
+    if (with_category) {
+        text = strings::category(strings::categories[static_cast<size_t>(g_category)], g_items.size());
+        if (g_category != kMarks && route::surveyed() && g_reachable < g_items.size()) {
+            text = core::MessageBuilder().add(text).add(strings::within_reach(g_reachable)).build();
+        }
+    }
     if (index >= 0 && index < static_cast<int>(g_items.size())) {
         const Item& it = g_items[static_cast<size_t>(index)];
         pick(it);
@@ -1289,7 +1337,7 @@ void on_cage_layer(Obj layer) {
     // Locks broken before the level loaded strip their layers as it loads: nothing to say.
     const double age = engine::call_number(cage, "GetGameTimeSinceCreation", "ReturnValue").value_or(1e9);
     log::write("nav", std::format("paint cage {}: {} locks left, {:.1f} s after it loaded", engine::name(cage), left, age));
-    if (left == 0) route::ground_changed();
+    if (left == 0) route::ground_changed(cage);
     if (age < 5) return;
     speech::speak(left == 0 ? std::string(strings::cage_open)
                             : core::MessageBuilder().add(strings::paint_cage).add(strings::locks_left(left)).build(),
@@ -1341,6 +1389,7 @@ std::optional<Pingable> pingable(Obj a, const engine::Vec3& from, bool interacta
         if (looted_chest(a)) return std::nullopt;
     }
     if (cat == kObjects && engine::bool_prop(a, "IsBridgeEnabled").value_or(false)) return std::nullopt;  // nothing left to use
+    if (cat == kObjects && doors::is_door(a) && (!doors::listed(a) || doors::state(a) == doors::State::Open)) return std::nullopt;
     const auto tp = find_target_point(a, from);
     if (!tp) return std::nullopt;
     // The world map keeps all its 71 entrances loaded: far past any ping, so not looked into.
@@ -1353,6 +1402,11 @@ std::optional<Pingable> pingable(Obj a, const engine::Vec3& from, bool interacta
                           : cls.find("Chest") != std::string::npos ? PingKind::Loot
                                                                    : PingKind::Thing;
     return Pingable{kind, tp->pos, label_for(a, cat)};
+}
+
+std::string offset_to(const engine::Vec3& at) {
+    const auto p = player();
+    return p ? offset_words(*p, at) : std::string();
 }
 
 std::optional<engine::Vec3> target_point(Obj actor, const engine::Vec3& from) {

@@ -13,7 +13,9 @@
 // - Lumina on the Lumina page (WBP_GM_LuminaElementShort): its cost and state, then
 //   LuminasList.NavigatedLuminaTooltip's description (lumina.cpp).
 // Page details: the skill tree's points and Rest Point notice; the weapons page's equipped weapon
-// card (EquippedWeaponTooltip); the expedition flag's menu (rest_point.cpp). The character sheet
+// card (EquippedWeaponTooltip); the expedition flag's menu (rest_point.cpp); the shop
+// (merchant.cpp); the player's Chroma on the game menu's first page. Last on every page: the
+// buttons the game shows there (prompts.cpp). The character sheet
 // (WBP_GM_CharacterSheet, on every page here) is in sheet.cpp.
 #include <algorithm>
 #include <array>
@@ -35,9 +37,10 @@ namespace e33::ui::review {
 
 namespace {
 
-constexpr std::array<std::string_view, 8> kPages = {"WBP_GM_CharacterOverview_C", "WBP_GM_SkillsPanel_C", "WBP_Panel_SkillTree_C",
+constexpr std::array<std::string_view, 9> kPages = {"WBP_GM_CharacterOverview_C", "WBP_GM_SkillsPanel_C", "WBP_Panel_SkillTree_C",
                                                     "WBP_Panel_Pictos_C",         "WBP_Panel_Weapon_C",   "WBP_Panel_Stats_C",
-                                                    "WBP_GM_Luminas_Panel_C",     "WBP_SavePointMenu_C"};
+                                                    "WBP_GM_Luminas_Panel_C",     "WBP_SavePointMenu_C",
+                                                    "WBP_Merchant_Panel_C"};
 
 engine::Ref g_page;
 engine::Ref g_owner, g_button;  // what has focus: its buffer comes first
@@ -173,18 +176,28 @@ std::vector<Section> sections_of(Obj page) {
     // The expedition flag's menu: health, elixirs and tints, where you are (rest_point.cpp).
     if (engine::is_a(page, "WBP_SavePointMenu_C"))
         for (auto& s : rest_point::sections(page)) out.push_back(std::move(s));
+    if (engine::is_a(page, "WBP_Merchant_Panel_C")) {
+        Obj row = engine::resolve(g_owner);
+        for (auto& s : merchant::sections(page, engine::is_a(row, "WBP_Merchant_Item_Row_C") ? row : Obj{})) out.push_back(std::move(s));
+    }
+    if (engine::is_a(page, "WBP_GM_MainMenuContainer_C"))
+        if (std::string n = merchant::chroma(engine::obj_prop(engine::obj_prop(page, "WBP_GM_TeamOverview3D_Page"), "WBP_GoldAmount")); !n.empty())
+            out.push_back({"", {strings::chroma(n)}});
     // The weapons page also shows the equipped weapon's card, beside the list (not in blacksmith mode).
     if (engine::is_a(page, "WBP_Panel_Weapon_C"))
         if (auto s = weapon_section(engine::obj_prop(page, "EquippedWeaponTooltip"))) out.push_back(std::move(*s));
     for (auto& s : sheet::sections(engine::obj_prop(page, "WBP_GM_CharacterSheet"))) out.push_back(std::move(s));
+    out.push_back({std::string(strings::prompts_title), prompts::lines()});
     std::erase_if(out, [](const Section& s) { return s.lines.empty() || (s.lines.size() == 1 && s.lines[0].empty()); });
     return out;
 }
 
 Obj live_page() {
     Obj p = engine::resolve(g_page);
-    if (!p || hidden(p) || !engine::bool_prop(p, "bIsActive").value_or(true)) return {};
-    return p;
+    if (p && !hidden(p) && engine::bool_prop(p, "bIsActive").value_or(true)) return p;
+    // The game menu's first page never reports being opened (no BP_OnActivated of its own).
+    Obj menu = ancestor_of_class(engine::resolve(g_button), "WBP_GM_MainMenuContainer_C", 32);
+    return prompts::live(menu) ? menu : Obj{};
 }
 
 }  // namespace
@@ -206,6 +219,23 @@ std::string produced_stains(Obj root) {
     return core::stains_from_textures(textures);
 }
 
+// An entry of a skill's extra-effects row as words: Lune's stains, or another character's icon
+// (an Image in the effect box's slot), or Monoco's arrow and number (WBP_WheelButton_RequiredMask).
+std::string skill_extra(Obj entry) {
+    if (std::string st = produced_stains(entry); !st.empty()) return strings::generates(st);
+    if (!entry || hidden(entry)) return {};
+    for (Obj c : panel_children(engine::obj_prop(entry, "NamedSlot"))) {
+        if (!c || hidden(c)) continue;
+        if (engine::is_a(c, "WBP_WheelButton_RequiredMask_C")) {
+            const int steps = static_cast<int>(engine::int_prop(c, "AdvanceMeter").value_or(0));
+            return steps ? strings::mask_steps(steps) : std::string();
+        }
+        if (engine::is_a(c, "Image"))
+            return core::skill_icon(engine::name(engine::obj_field(engine::struct_prop(c, "Brush"), "ResourceObject")));
+    }
+    return {};
+}
+
 // A skill tooltip (WBP_SkillTooltip) as a buffer: the name, then AP cost, the description a
 // sentence at a time, and extra effects. A secret skill shows only what unlocks it.
 std::optional<Section> skill_section(Obj t) {
@@ -217,10 +247,10 @@ std::optional<Section> skill_section(Obj t) {
     if (s.name.empty()) return std::nullopt;
     if (std::string ap = shown(engine::obj_prop(t, "APIcon")); !ap.empty()) s.lines.push_back(strings::ap_cost(ap));
     for (auto& l : description(engine::obj_prop(t, "SkillDescription"))) s.lines.push_back(std::move(l));
-    // Extra effects: text, or Lune's row of stain icons; an entry with neither is a decoration ("+").
+    // Extra effects: icons (skill_extra) or text; an entry with neither is a decoration ("+").
     for (Obj e : dynamic_entries(engine::obj_prop(t, "DynamicEntryBox_AdditionalEffects"))) {
-        if (std::string x = text_of(e); has_words(x)) s.lines.push_back(std::move(x));
-        else if (std::string st = produced_stains(e); !st.empty()) s.lines.push_back(strings::generates(st));
+        if (std::string icon = skill_extra(e); !icon.empty()) s.lines.push_back(std::move(icon));
+        else if (std::string x = text_of(e); has_words(x)) s.lines.push_back(std::move(x));
     }
     return s;
 }

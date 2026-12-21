@@ -32,6 +32,7 @@ enum class Command : uint8_t {
     Guide, AutoWalk, Facing, SnapCamera, SnapCameraLeft, SnapCameraRight, LedgeGuard, Objective, Help, Settings, RepeatLast, ResetSpeech,
     NextFighter, PreviousFighter, NextLine, PreviousLine, Mechanic,
     Explore, DropMark, DeleteMark, RenameMark,
+    ScreenButtons,
     Count
 };
 

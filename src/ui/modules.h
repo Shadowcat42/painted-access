@@ -25,6 +25,7 @@ namespace focus {
 void on_focus_received(Obj button);
 void on_activated(Obj screen);
 void on_modal_input_changed(Obj modal);  // WBP_ModalPopup_C.OnInputMethodChanged ran
+std::string modal_prompts(Obj modal);    // its buttons: "X, Confirm. Circle, Cancel"
 void tick();
 }  // namespace focus
 
@@ -88,10 +89,43 @@ struct TargetShape {
     double half_height = 0;
 };
 std::optional<TargetShape> target_shape(Obj actor);
+std::string offset_to(const engine::Vec3& at);  // "3 metres, north", from the player
 // A world free-aim target's spoken name: the game's name for enemies and talking characters, else
 // what it is ("barrel").
 std::string aim_target_name(Obj actor);
 }  // namespace nav
+
+// Doors, gates and the switches that work them. (doors.cpp)
+namespace doors {
+enum class State : uint8_t { Closed, Locked, Partly, Open };  // Locked: tried, and standing on that side
+bool is_door(Obj actor);
+bool listed(Obj actor);  // one entry per gate, and no hidden passage given away
+std::string_view door_name(Obj door);
+State state(Obj door);
+std::string_view state_word(Obj door);
+std::optional<nav::TargetShape> shape(Obj door);
+bool is_switch(Obj actor);
+std::string_view switch_name(Obj sw);
+bool switch_used(Obj sw);
+void on_interact(Obj active, Obj pawn);  // the interact button went to this
+void on_moved(Obj actor);                // a timeline of it ended
+struct Near {
+    engine::Ref ref;
+    std::string words;
+};
+// The ways through a door that isn't open, on foot: from where it's used to its other side. `shut`
+// where it can't be opened from; the player has to find another way, or whatever opens it.
+struct Way {
+    engine::Vec3 from, to;
+    bool shut = true;
+};
+std::vector<Way> ways(Obj door);
+std::vector<Obj> all(Obj pawn);          // every door and gate of the level, one entry per gate
+std::string_view behind(Obj door);       // "behind a closed door"
+void rooms_frame(const engine::Vec3& feet);  // names a room when the player comes into it
+std::string_view room_of(const engine::Vec3& at, Obj thing);  // empty unless the player has been in it
+std::optional<Near> shut_near(const engine::Vec3& feet, Obj pawn);
+}  // namespace doors
 
 // The world map screen: its icons, reticle and prompts. (world_map.cpp)
 namespace world_map {
@@ -122,7 +156,23 @@ bool active();
 bool walking();
 void start(engine::Ref target, std::string name, bool walk);
 void stop();                                         // silently
-void ground_changed();  // something solid came or went: map the ground afresh, and replan
+void ground_changed(Obj thing);  // this moved or let the player through: map the ground round it again, and replan
+void level_part_changed();       // the game put in or took out a part of the level
+void on_platform(Obj platform);  // a jellyfish set off or stopped: its invisible walls went on or off
+void shut_at(const engine::Vec3& at);  // a way through there closed: walked ground no longer counts
+void log_where(std::string_view what);
+void set_spots_path(const std::filesystem::path& p);  // paintedaccess_spots.txt: places to log the real collision at
+  // a log line: `what`, with where the player's feet are and whether in the air
+// Whether the player can walk to something from here, from the mod's survey of all the ground around.
+// Unknown until the survey has been there. Shut: only through a closed door.
+enum class Reach : uint8_t { Yes, Unknown, Shut, No };
+struct ReachInfo {
+    Reach reach = Reach::Unknown;
+    double cost = 0;   // Yes: how far to walk from here (moves other than walking count extra)
+    engine::Ref door;  // Shut: the door
+};
+ReachInfo reach_of(Obj target, const engine::Vec3& at);  // target may be null: just a spot
+bool surveyed();  // the survey of this ground is finished and still holds
 // The target turned out to have another name: the route's later lines use it. False if it isn't the
 // current route's target.
 bool rename_target(engine::Ref target, std::string_view name);
@@ -247,6 +297,7 @@ std::optional<Section> skill_section(Obj tooltip);
 std::optional<Section> picto_section(Obj cartridge);
 std::optional<Section> weapon_section(Obj tooltip);  // a WBP_WeaponTooltip
 std::string produced_stains(Obj root);  // a skill's stain icons as words, "" if none
+std::string skill_extra(Obj entry);  // an entry of a skill's extra-effects row (stains, stance, rank...), "" if none
 bool open();                      // such a page is up
 void on_review(core::Command c);  // fighter: section; line: a line in it
 }  // namespace review
@@ -258,6 +309,29 @@ void before_focus();  // focus is about to be read: the title comes first
 void tick();          // says what changed (resting, healing)
 std::vector<review::Section> sections(Obj menu);
 }  // namespace rest_point
+
+// The merchant's shop, and the character picker its fight opens. (merchant.cpp)
+namespace merchant {
+void on_activated(Obj screen);
+void before_focus();                       // the shop's title and the player's Chroma, before the first row
+std::string describe_row(Obj row);         // the focused row's line
+std::string describe_character(Obj card);  // a card of the character picker
+std::string read_details(Obj details);     // the focused row's card (WBP_ItemDetailsPanel)
+void tick();                               // says what buying changed
+std::vector<review::Section> sections(Obj panel, Obj row);  // row: the focused one, or null
+std::string chroma(Obj gold);              // a WBP_GoldAmount's number, as shown; empty while hidden
+}  // namespace merchant
+
+// Which button does what on the screen that's up, from the game's own prompts. (prompts.cpp)
+namespace prompts {
+void on_activated(Obj screen);
+void on_deactivated(Obj screen);
+void on_focus(Obj button);
+bool live(Obj w);                  // neither it nor anything that holds it is hidden or put away
+std::vector<std::string> lines();  // "hold Square, Fight Merchant", one per prompt shown
+std::string one(Obj textual, bool hold);  // a WBP_TextualInputActionBinding's; hold: the button around it is held
+void speak();
+}  // namespace prompts
 
 // The character sheet on the menu pages. (sheet.cpp)
 namespace lumina {
@@ -300,6 +374,8 @@ std::vector<std::string> aim_point_names(Obj enemy);
 // The game's input bindings, named for speech. (bindings.cpp)
 namespace bindings {
 void set_config(const core::Config& config);
+std::string shown_by(Obj prompt);  // the key a WBP_ButtonBinding shows right now, named; empty if unknown
+std::string shown_key(Obj input);  // the same for a WBP_InputActionBinding, the icon itself
 std::string for_action(std::string_view action);  // "R1", or a keyboard key; empty if unknown
 std::string for_key(std::string_view engine_key);  // "Gamepad_FaceButton_Bottom" -> "Cross"; empty if not a pad key
 // A UI prompt's key for the device the game is showing prompts for: the pad key's name, or the

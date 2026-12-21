@@ -24,7 +24,7 @@ struct CommandDefault {
 
 // Defaults, as the player set them up (2026-12-12; 2026-12-17: Stop dropped, since guide and
 // autowalk stop when pressed again; repeat on Circle; help unbound, as it's in the settings menu). Every button pressed with the mod button held is
-// hidden from the game, the D-pad included; up and down on it stay free.
+// hidden from the game, the D-pad included; left on it stays free.
 constexpr std::array<CommandDefault, kCommandCount> kCommands{{
     {"next_item", Button::R1, "]", CommandContext::World},
     {"previous_item", Button::L1, "[", CommandContext::World},
@@ -58,6 +58,8 @@ constexpr std::array<CommandDefault, kCommandCount> kCommands{{
     {"drop_mark", std::nullopt, "k", CommandContext::World},
     {"delete_mark", std::nullopt, "j", CommandContext::World},
     {"rename_mark", std::nullopt, "h", CommandContext::World},
+    // The prompts the game draws on the screen that's up (prompts.cpp).
+    {"screen_buttons", Button::DpadDown, "f7", CommandContext::Global},
 }};
 
 bool contexts_clash(CommandContext a, CommandContext b) {

@@ -35,6 +35,9 @@ enum Event : int {
     kSubtitle = 11,      // SF_SubtitlesWidget.OnSubtitleWidgetCreated_BP: a subtitle line appeared
     kEntrance = 12,      // a level entrance's TeleportBox: something walked in
     kCageLayer = 13,     // a paint cage layer's fade timeline, each frame it runs
+    kDoorMoved = 14,     // a door, gate or barrier finished moving (its timeline ended)
+    kLevelPart = 15,     // a data layer changed: the game put in or took out a part of the level
+    kPlatform = 16,      // a moving platform set off or stopped
     kPreConstruct = 10,  // UserWidget::PreConstruct: chapter title cards, which no screen event announces
 };
 
@@ -96,6 +99,15 @@ void on_event(Obj self, int event_id) {
             break;
         case kCageLayer:
             nav::on_cage_layer(self);
+            break;
+        case kDoorMoved:
+            doors::on_moved(self);
+            break;
+        case kLevelPart:
+            route::level_part_changed();
+            break;
+        case kPlatform:
+            route::on_platform(self);
             break;
         case kActionBanner:
             battle::on_action_banner_hidden(self);
@@ -334,6 +346,9 @@ void run_commands() {
                 else if (review::open()) review::on_review(c);
                 else battle::on_review(c);
                 break;
+            case core::Command::ScreenButtons:
+                prompts::speak();
+                break;
             case core::Command::Mechanic:
                 battle::speak_mechanic();
                 break;
@@ -440,6 +455,7 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     assists::set_config(config);
     press_cue::set_config(config);
     nav::set_marks_path(ini_path.parent_path() / "paintedaccess_marks.txt");
+    route::set_spots_path(ini_path.parent_path() / "paintedaccess_spots.txt");
     engine::watch_function("BP_OnFocusReceived", kFocusReceived);
     engine::watch_function("BP_OnActivated", kActivated);
     engine::watch_function("BP_OnDeactivated", kDeactivated);
@@ -454,6 +470,16 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     // fades on one of two timelines (BP_PaintCageLayer_Master), whose updates pass through it.
     engine::watch_function("Disappear__UpdateFunc", kCageLayer);
     engine::watch_function("DissapearBubble__UpdateFunc", kCageLayer);  // the game's spelling
+    // Doors open Blueprint to Blueprint too; the end of their movement passes through the hook. Other
+    // actors share the first name, so doors::on_moved checks the class.
+    for (const char* f : {"Timeline__FinishedFunc", "TimelineDoorsAnimation__FinishedFunc", "Timeline_UpAnimation__FinishedFunc",
+                          "Timeline_DownAnimation__FinishedFunc", "MaterialParams__FinishedFunc"}) {
+        engine::watch_function(f, kDoorMoved);
+    }
+    // Story parts of a level (the Curator's training, with the wall that shuts the manor's way out).
+    engine::watch_function("OnDataLayerStateChanged", kLevelPart);
+    engine::watch_function("OnPlatformMovementStart", kPlatform);
+    engine::watch_function("OnPlatformMovementEnd", kPlatform);
     // Popups are created and added to the viewport, so their Construct event passes through the
     // hook (every Blueprint widget's does; on_construct checks the class). The QTE ring's appear
     // animation ends through an animation delegate, which also passes through it.

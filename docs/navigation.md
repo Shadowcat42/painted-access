@@ -282,8 +282,8 @@ Before this, guide stopped at the edge of Spring Meadows' crawl space twice (rou
 -2875 4625, the box centred at -2752 4805): the planner's floor check wanted room to stand. Now the
 mod reads the boxes with the traversal links (`[nav] N crouch zones, crouched half height H`, each
 zone logged), and inside one the floor check and the walking step check use the crouched height
-(`core::CrouchZone`, `WorldOracle::crouch_half_height`; tested). The map is cleared when the zones
-change. Explore's wall hum ignores chest-height hits inside a crouch box, so a low opening there
+(`core::CrouchZone`, `WorldOracle::crouch_half_height`; tested). The ground round a zone is
+mapped again when it loads in or goes. Explore's wall hum ignores chest-height hits inside a crouch box, so a low opening there
 doesn't hum as a wall; the knee line still finds the passage's walls. Jumps and drops still use the
 standing body.
 
@@ -439,6 +439,189 @@ anywhere on the world map: nothing marks it there, in the world or on the map sc
 
 "On the world map" is `route::on_world_map` (the controller's class). `bIsWorldMapPawn` is always
 false in play: `BP_jRPG_Character_World`'s BeginPlay clears it.
+
+### Doors (2026-12-20)
+
+`src/ui/doors.cpp`, read from the scripts (assets/doors, k/*.txt decompiled; placements in
+assets/doors/manor and all); untested in game.
+
+- **Hand doors** (`BP_GPE_ManorInsideDoor`, the manor's doors and wardrobes): open once, for good
+  (`GetObjectInteractionState`). From inside `Box_Overlapping`, on one side, interact only plays a
+  locked sound. The prompt shows on both sides, so "locked" is said only once tried. The call itself
+  doesn't pass the hook: the button press is watched (`interact_watch_frame`) and the box asked.
+- **Worked doors** (`BP_GPE_DoubleDoors_Base`, `BP_GPE_Portcullis`, `BP_GPE_ChromaDoor`): open while
+  their `BP_GPE_InternalActivationComponent` `IsActivated`.
+- `BP_GPE_Portcullis` also moves bookcases, an altar and statues' swords. Only the `SM_Grid_` grilles
+  are listed, as "Gate"; the rest would give a secret away, and say "Something moved" within 10 m.
+  Grilles in one place are one gate ("partly open" while some are shut).
+- **Switches** (`BP_InteractionObject_Lever`): in the manor a pan, a bust, a candlestick, ornaments
+  and a book. Named by their model (`strings::switch_meshes`); `HasActivatedGPEs` is "used".
+- The end of a door's timeline passes the hook: the ground is mapped afresh and the state said.
+- Left out: `BP_GPE_SiegeDoor` (a rotating object) and the doors that are level changes.
+- **Ways through** (`doors::ways`): each door that isn't open gives links (`Move::Door`) 1.3 m either
+  side. A hand door is a real link from the side it opens from, and a `shut` one back. Worked doors
+  are `shut` both ways. Routes never take a shut link; only a survey looks past it. One manor door
+  has its box over the doorway itself and gets no link.
+- Auto-walk at a door: walks up until the game offers the door, presses Square, waits 2 s from the
+  moment it counts as open, then plans again through the gap.
+
+### What can be walked to: the survey (2026-12-20)
+
+The manor lists some twenty chests on a first visit and two can be reached. The scanner sorted by
+straight distance, so the player tried one after another and never picked the reachable ones.
+
+- `PlanRequest::survey`: a search with no goal. It goes everywhere, nearest first, and then past shut
+  doors (`kCostShut`), noting the first one on the way. `Planner::reached(spot, radius, height)`
+  answers from it; `exhausted()` says it saw everything rather than stopping at 160 m or 60,000 places.
+- `survey_frame` runs it while no route is being searched for: 2 ms, at most every 10 ms. It starts
+  again when the ground changes, a link appears or goes, the player is 5 m (or 2 m of height) from
+  where it began, or they stand somewhere it didn't reach. The last finished one keeps answering, but
+  "no way" is only said while nothing has changed since. Not on the world map.
+- `reach_of`: Yes (with the walking cost), Unknown, Shut (with the door), No. The scanner sorts by
+  that, then by walking cost or distance. Nothing is hidden: the map can be wrong. Guide and
+  autowalk say what's in the way first; asked again within 15 s they go as far as they can.
+- **Walked ground is proof** (`NavGrid::add_trail`): each 50 cm step the player makes on the ground is
+  a way both ways, whatever the traces say, kept until the level changes. Not on things that move. A
+  gate that shuts drops the steps within 2.5 m. Walking where the survey saw no way is logged with
+  what the floor check meets there ("walking where the survey found no way").
+- Offline check: the manor rebuilt from the game's files, surveyed from the entrance, gives the same
+  reachable chests as a full search for each. Not measured in the game: how long a survey takes, and
+  what it makes of parts of a level that haven't streamed in (empty columns are asked again every 30 s
+  and when links change).
+- The record room was never cut off, though its routes ended at the crawl passage: the target was a
+  floor below, and that was the nearest spot to it. A search from inside the room and one from the
+  kitchen both covered 10,505 places (log, 2026-12-20). The offline manor gives 10,435.
+- Two crouching flaws found on the way, by reading: while the player crouched, their crouched size was
+  taken for the standing one (`standing_half_height`), and the room check asked 112 cm for a 106 cm
+  body (that passage has about 115). `core::body_check` now sizes the check in one place.
+
+### Keeping the map true (2026-12-20, not tried in the game yet)
+
+After the Curator's training the manor's exit was "no way found" from 5 metres: an invisible wall in
+front of it belongs to a data layer the game takes out then, and the map still had it. The game opens
+ways by swapping data layers, by things moving or breaking, and by hiding things for a battle; no one
+event covers them, so:
+
+- **What's in the way is remembered** (`g_things`): every actor a trace met, with the columns it was met
+  for. `things_frame` asks up to 200 of them a tick whether they still exist, collide, and (breakables)
+  aren't `IsDestroyed`. The columns of one that went are mapped again (`NavGrid::forget_columns`)
+  once the player is within 50 m: far off it may just have unloaded. An actor whose component alone
+  stops colliding isn't noticed; doors, cages and jellyfish platforms do that and are hooked.
+- **New things** can't be noticed that way: `OnDataLayerStateChanged` (the loading component's script)
+  maps everything afresh 2 s after the last one, walked ground included.
+- **Guide and autowalk don't refuse on the survey's word alone**: the ground within 3 m of the player and
+  5 m of the target is mapped again and a full search made; only if that fails too do they say why not.
+- `forget_near` and `forget_columns` drop only the steps and jumps that start near the change. They used to
+  drop every one in the level, which is most of the cost of mapping it.
+- While a survey runs, "no way" and "behind a door" are said once the open ground is done
+  (`Planner::open_seen`): about 10,400 of the manor's 36,300 places.
+- **Distances are from the player**: the survey starts again after 5 m, and its walking distance is used
+  only within 6 m (2 m up or down) of where it began; otherwise the straight distance, and no "to walk". An
+  older survey says only yes or no. Worked back from a survey begun far off (`measure_from`, now gone), a
+  chest 12 m off was 13th, after a door 48 m off, and 105 m came out as 267 m to walk in Flying Waters.
+- **"No way" in levels bigger than the survey's 160 m range** (`Planner::rules_out`): not reached, and over
+  30 m inside the range, is no way. Before, a survey that stopped at its range never counted as seeing all,
+  so a climbing wall 4 m off that it couldn't reach was "not known" and listed after a chest 125 m off. A
+  way that leaves the range and comes back is missed.
+- Offline manor, open ground only: first survey 373,089 traces; again with nothing changed 271; with 5 m
+  round a point forgotten 16,064 and 19,444, and the same chests reachable each time. Distances worked back from 20-100 m
+  off the survey's start came out 34 for 33, 56 for 48, 90 for 83, 96 for 66, 74 for 86. These are no longer used (above).
+- Log lines: "N things gone since last time", "a part of the level changed", "the open ground seen in",
+  "looking again here and there" then "still no way" or "there is a way now".
+
+### Flying Waters' climbs, drops and grapples (2026-12-20)
+
+Checked offline on a copy of Flying Waters (`assets/levels/flyingwaters`, `sim.exe 30 t1.txt`), rebuilt wider
+for the second climbing wall, the grapple island and the Intact Mine's pillars. Climbable meshes go in as
+the Climbable channel, as in the game.
+- **Jump and climb** (`Planner::jump_climb`): across a gap onto a ledge above a jump's height (apex - 20) and
+  within `climb_max`, when its top is climbable: the game's in-air mantle grabs it. Reach is to the ledge's
+  face, the body's radius short, from the take-off edge, the feet no lower than `air_mantle_max` below the
+  top. The second wall: a pillar 1.4 m up, across a 1.5 m pit 1.5 m deep. `try_jump` used to stop at the
+  pit's bottom, as a jump down, and never saw the pillar; past a jump down it now still looks for a ledge.
+  The waypoint carries `climb`; autowalk waits while the game lifts the body. Offline: found (30 places).
+- **Long drops**: `MoveLimits::falls_reset` is false when `EnableKillDetection` is off, which it is in every
+  level's log so far; drops then have no height limit. Before, an unknown kill distance limited drops to 6 m,
+  and the survey from the grapple island ended there ("all there is", 424 places). Offline: found.
+- **Grapple range**: the game offers a grapple once the capsule touches its sphere: the sphere's scaled
+  radius plus the capsule's, less 20 cm. It was 80% of the sphere: the player grappled from 2.55 m.
+- **Log**: each exploration prompt as it comes up, with where the feet are and whether in the air
+  (`prompt "Climb" at x y z, in the air`), to check the climbs' reach against.
+- **The Intact Mine's pillars: found offline** (from the Démineur and from under the chest): sprint jumps
+  along the columns, across their platform, a sprint jump down onto the rocks, two pillars, a drop onto the
+  chest's platform. The walkthrough's stepping stones, central platform, running jump and pillars. In the
+  game it went to under the chest: it never looked as far as the jump onto the rocks, and measured it by
+  the cells' centres. Then, with those fixed, it still found nothing in the game (17,573 places searched)
+  while the copy found the way: the copy lacked the Démineur's mine balls, and took off from a rock that a
+  ball covers in the game. With the balls in, the copy failed the same way (17,564 places): every hop off a
+  column's top needed a sprint, and a sprint jump needed a fixed 2 m (4 cells) of run-up behind its
+  take-off cell, more than a 2.7 m top gives. Three fixes, for every jump:
+  - Running jumps go by the run-up there's room for (`runup_room`: straight back from the take-off at its
+    height, to the far edge) and the speed the game's ground acceleration reaches over it
+    (`MoveLimits::ground_accel`: ALS's `ResponsiveMovement_Default` curve, 2500 cm/s^2 up to running,
+    easing to 500 at a sprint; ALS uses it on the ground in place of MaxAcceleration, whose 600 holds in the
+    air). A full sprint takes about 2.9 m from standing; 530 cm/s under 1 m. The jump needs the speed
+    `jump_speed_for` gives (jump_reach's inverse, margin included). Where the room is short of a full
+    sprint's, the waypoint keeps how far back to start: the run the needed speed takes, less the 25 cm
+    autowalk runs on past the take-off (`Waypoint::runup`). Autowalk goes back to that point, on the
+    jump's line (within 40 cm of it), then sprints; guide says "back up 1 metre, then sprint jump...".
+    The flight check uses the speed a run 90 cm longer gives: in play 98 + 24 cm of run left at 592 cm/s
+    and 117 + 39 cm at 622, against 575 and 610 from the curve, which bears the curve out. Backing up
+    more than needed sent a jump past a column 1.8 m long that way.
+  - After the flight, the floor must also go on for the slide to a stop (`stop_distance`,
+    `MoveLimits::ground_brake`: the curve's Y braking plus its Z ground friction times the speed, as
+    the player's movement component sets BrakingFrictionFactor 1; about 40 cm from 620 cm/s). Autowalk
+    lets go of the stick for up to 0.7 s on landing a running jump, until below 150 cm/s.
+- **Climbing walls** start only once the player is in the wall's trigger (InteractorActor) or the game
+  offers it (ActiveInteraction): never on distance alone. Autowalk walks to the start point, then on
+  towards the hold. Within 90 cm of the start point but outside the trigger, all 13 presses at the
+  first wall failed and autowalk gave up; the one pressed in the trigger worked. The ledge guard lets the player on at such a take-off when heading within 50
+    degrees of the landing: in play it held the stick there, and both jumps went from standing still.
+  - `try_jump` looks as far as a sprint jump reaches down onto the lowest landing allowed (`max_jump_drop`),
+    not on level ground: 1 m down, a sprint jump goes 5 m, past the 4.5 m looked at.
+  - A landing out of reach by the cells' centres but within a cell of it is measured: the edges found 10 cm
+    at a time, less the floor check's inset (0.9 r - 20 cm) at each, less radius - PerchRadiusThreshold
+    (ALS sets 20; read from the movement component) that the body may stand over an edge, plus
+    `takeoff_early` (30 cm: autowalk presses jump once the floor ends that close ahead; it was 45).
+    The rocks: 500 cm by the centres, 420 cm edge to edge, 463 cm of reach.
+- **The probe** (`paintedaccess_spots.txt` next to the mod, lines "x y label"): once per game, each spot within
+  80 m gets the game's own collision logged, every surface down from 20 m above the feet, with what it
+  belongs to and whether it's climbable. The copy's view of the same spots (`sim.exe 31`) and
+  `spots_compare.py` check one against the other. A trace starting inside something hits it again every
+  20 cm; those runs aren't floors. At the mine's columns the copy had a hive-clump rock formation
+  (`SMBP_Goblu_HiveClump`, from `Meshes/Goblu/OldRocks`) the game hasn't: it's in the data layer
+  `DL_Goblu_06DestroyedBoat`, which was off. The copy also skipped the Démineur's mine balls
+  (`SM_demineur_ball_ENVIRO`) as decoration: the game's collision has them, 19 hit by the probe, one a
+  stepping stone between the first two columns. And the meshes the copy takes from OBJ exports (14, the
+  balls among them) came mirrored in y, so all faced inwards: lines, which pass back faces, went through a
+  ball's top and hit the inside of its bottom 2 m lower. `inst.py` flips y back. Now 332 of 371 spots match
+  on the highest walkable surface; the rest are traces started inside a ball (the game hits every 20 cm
+  down) and invisible walls (`top_compare.py`).
+- **Data layers**: the offline copy loaded every streaming cell; 69 of Flying Waters' 141 belong to data
+  layers (named for areas: 00Entry to 13RedTreeEnding, plus conditional ones). The log now has
+  "data layers active" and "loaded" (`AWorldDataLayers::RepEffectiveActiveDataLayerNames`, instance names
+  as the cells name them) at each level and each change; `layers_off.txt` keeps a layer's cells out of the
+  copy (`cells_dl.json` maps cells to layers). At the Démineur the log listed only conditional layers
+  (two active, two loaded), none of the area layers; every surface the probe hit is in cells outside any
+  layer. Turning all the unlisted layers off changed nothing at the 371 spots or on the route, so the copy
+  keeps only the one shown to be off (DestroyedBoat). Which area layers the game turns on where isn't
+  known yet.
+- **The copy's Blueprint pieces** are placed as Unreal composes transforms (scales per axis, rotations, no
+  shear), not by matrix products, which skewed rotated pieces under an unevenly scaled root.
+
+### Rooms (2026-12-20)
+
+The game has no room labels, but the manor's arrival points (`Level.SpawnPoint.Manor.*`) stand in its
+rooms. Their tags name characters and give the story away, so `strings::manor_rooms` has only the kind
+of room. Said on coming within 4.5 m in plain view; after that the room is said with the objects in it
+and its door is called by it. Forgotten when the game closes. Three spots have no kind in their tag
+and are left out. Other levels haven't been looked at.
+
+### Arriving (2026-12-20)
+
+A target also counts as reached when the game offers to interact with it (`ActiveInteraction`,
+`CanPlayerProcessInteraction`), and doesn't while more than 5 m of the route is still to walk, as
+behind a wall.
 
 ### Paint cages (2026-12-19)
 
@@ -903,6 +1086,14 @@ and whether any game turn is missed or any player turn announced (a mouse that t
 search stayed within a fixed 80 m of the start, and each partial route ended right at that edge
 (8004 cm out). Not grapples: distance. The range is now the target's distance plus 30 m (80 to
 200 m).
+
+It reaches round the target as well as round the start (`PlanRequest::in_range`), since 2026-12-20:
+in Flying Waters an enemy 65 m off stood in a pit whose only way in is a grapple point on a platform
+past it, 120 m from the start. Inside 94 m of the start the search found nothing (36,000 steps, the
+whole range) and led to the nearest dead end, 41 m from the enemy. Each leg of the real way
+(climbing wall, grapple point, the chest's platform, the grapple down, drops) was found in play on
+its own. Target searches may take 120,000 steps (40,000 before); the time limits are unchanged. The
+offline copy of Flying Waters doesn't reach this area, so the whole route is untested.
 
 The drop after it, from (9275, -10725, 7687) to 7100: the drop log showed the landing column has
 a street at 7684, rejected by the floor check because its standing capsule touched a static mesh

@@ -69,11 +69,66 @@ std::optional<double> jump_reach(const MoveLimits& m, double speed, double dz) {
     return speed * *t * kReachMargin;
 }
 
+std::optional<double> jump_speed_for(const MoveLimits& m, double dist, double dz) {
+    const auto t = jump_time(m, dz);
+    if (!t || *t <= 0) return std::nullopt;
+    return std::max(0.0, dist) / (*t * kReachMargin);
+}
+
+namespace {
+double table_at(const std::vector<std::pair<double, double>>& c, double v) {
+    if (c.empty()) return 0;
+    if (v <= c.front().first) return c.front().second;
+    for (size_t i = 1; i < c.size(); ++i) {
+        if (v <= c[i].first) {
+            const double f = (v - c[i - 1].first) / std::max(1e-9, c[i].first - c[i - 1].first);
+            return c[i - 1].second + (c[i].second - c[i - 1].second) * f;
+        }
+    }
+    return c.back().second;
+}
+double accel_at(const MoveLimits& m, double v) { return table_at(m.ground_accel, v); }
+constexpr double kSpeedStep = 5;  // cm/s per step: run-ups come out within a centimetre
+}  // namespace
+
+double runup_for(const MoveLimits& m, double speed) {
+    double x = 0;
+    for (double v = 0; v < speed; v += kSpeedStep) {
+        const double a = accel_at(m, v + kSpeedStep / 2);
+        if (a <= 0) return 1e9;
+        x += (v + kSpeedStep / 2) * std::min(kSpeedStep, speed - v) / a;  // v dv / a
+    }
+    return x;
+}
+
+double speed_after(const MoveLimits& m, double dist) {
+    double x = 0, v = 0;
+    while (v < m.sprint_speed) {
+        const double a = accel_at(m, v + kSpeedStep / 2);
+        if (a <= 0) break;
+        const double dx = (v + kSpeedStep / 2) * kSpeedStep / a;
+        if (x + dx > dist) return v + kSpeedStep * (dist - x) / dx;
+        x += dx;
+        v += kSpeedStep;
+    }
+    return std::min(v, m.sprint_speed);
+}
+
+double stop_distance(const MoveLimits& m, double speed) {
+    double x = 0;
+    for (double v = 0; v < speed; v += kSpeedStep) {
+        const double b = table_at(m.ground_brake, v + kSpeedStep / 2);
+        if (b <= 0) return 1e9;
+        x += (v + kSpeedStep / 2) * std::min(kSpeedStep, speed - v) / b;
+    }
+    return x;
+}
+
 Drop classify_drop(const MoveLimits& m, double drop_cm, double min_ledge_cm) {
     if (drop_cm < 0) return Drop::Reset;
     // The detector measures the straight line from where the fall began, so sideways travel counts
     // too: assume the worst, leaving the edge at sprint speed and keeping it all the way down.
-    if (m.gravity > 0) {
+    if (m.gravity > 0 && m.falls_reset) {
         const double t = std::sqrt(2 * drop_cm / m.gravity);
         const double along = std::hypot(drop_cm, m.sprint_speed * t);
         if (m.kill_fall > 0 && along >= m.kill_fall * 0.95) return Drop::Reset;

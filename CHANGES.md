@@ -4,6 +4,64 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- Guide and autowalk find ways that go out past the target and come back, such as a grapple point
+  beyond an enemy down in a pit. They used to lead to a dead end.
+- Buttons on this screen: hold Select and press D-pad down, or press F7, to hear every button the
+  game shows on the screen and what it does: "hold X, Buy Item. hold Square, Fight Merchant. Circle,
+  Back". It says when a button has to be held, and when it's unavailable. It's also the last buffer
+  on the menu pages.
+- Shops: your Chroma is said as the shop opens and after you buy something. Items read their price,
+  stock, how many you own, and why you can't buy them, followed by their description.
+- Shops have buffers: the focused item, your Chroma, and the buttons.
+- Choosing who fights the merchant: the characters read with their health and level.
+- The game menu's first page has a buffer with your Chroma.
+- In battle, skills that take their element from the weapon no longer read empty brackets: "Low
+  Physical damage." The menus say "Uses weapon's element.", as before.
+- Maelle's skills say which stance they switch to: "Offensive Switch, 1 AP, switches to Offensive
+  Stance". The game shows it only as an icon. The same icons on other skills are read too: Verso's
+  ranks, Sciel's Sun, Moon and Twilight, Monoco's mask wheel steps, and Break.
+- Skill wheels name the right button for switching column, the one the game shows: "R2 switches
+  column" in the first, "L2 switches column" in the second. It used to say "R2 and R2" or "R and R".
+- Doors: the scanner says "Door" and whether it's open or closed. Pressing interact on a door that
+  only opens from the other side says "locked from this side", and the scanner remembers it.
+- Gates and doors that a switch opens are listed too, and say so when they open or close within
+  30 metres. The manor's switches are called what they look like, with "used" once used.
+- Routes look again when a door or gate has moved. A route that gives out beside a closed door names
+  the door.
+- The scanner lists what you can walk to first, nearest by the way there. After that comes what it
+  doesn't know yet, then what's "behind a closed door" or has "no way found". Nothing is left out.
+  A category says how many things are within reach.
+- The scanner notices when something that was in the way is gone: a wall the story removes, a painted
+  boulder you broke. It used to keep saying "no way found" for the manor's exit after the Curator.
+- The scanner sorts by the way from where you stand now, and says when it's much longer than it looks:
+  "Chest, 12 metres, north, about 60 metres to walk". The survey starts again every 5 metres you
+  move; until it has been somewhere, that place sorts by straight distance and says nothing about
+  the walk. In big levels such as Flying Waters, places close by that it can't reach now say "no way
+  found" instead of sorting after everything else.
+- Routes jump across a gap and climb straight onto a ledge higher than a jump, where the game lets
+  you climb it: "jump across and climb the ledge, X, stick towards it". Flying Waters' second
+  climbing wall is one.
+- Routes take long drops: falling doesn't send you back anywhere in the levels so far. A grapple
+  island in Flying Waters said "no way found" for everything because of it.
+- Grapple points are used from as far as the game offers them.
+- Routes find long sprint jumps down onto lower ledges, and judge jumps by the real edges rather than
+  roughly. The Intact Mine's column course in Flying Waters is one: routes used to stop under the chest.
+- Running jumps go by the run-up there's room for, as the game speeds the character up, so routes now
+  sprint-jump from small tops such as columns. Autowalk backs up as far as the jump needs first; guide
+  says "back up 1 metre, then sprint jump".
+- The ledge guard no longer holds you back at the take-off of a jump guide is giving, heading for its
+  landing.
+- Autowalk lines up straight for a run-up, doesn't run faster than a jump needs, and slows down on
+  landing, so it no longer sails past small columns.
+- Autowalk starts climbing walls only once the game offers the climb, walking closer until it does;
+  it used to press too early and give up.
+- Guide and autowalk say what's in the way before setting off: "no way found, it's 3 metres below.
+  Again to try anyway." They check the ground again before saying it.
+- Routes go through doors from the side they open from. Autowalk opens them; guide says to.
+- Anywhere you've walked counts as walkable from then on.
+- The manor: rooms are named when you come in, and things in them say which room once you've been there.
+- You've arrived when the game offers to interact with the target.
+- Low passages are measured for the crouched body more exactly.
 - Paint cages: the scanner lists the cage with how many locks it has left, marks the chest inside
   "in paint cage", and lists the locks as "Cage lock", with "in sight" when you could hit it from
   where you stand. Breaking one says how many are left, then "Paint cage open".

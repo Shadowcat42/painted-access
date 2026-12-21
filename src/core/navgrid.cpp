@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_set>
 #include <functional>
 
 namespace e33::core {
@@ -13,10 +14,23 @@ bool inside(const CrouchZone& z, const P3& p) {
     return std::fabs(lx) <= z.extent.x && std::fabs(ly) <= z.extent.y && std::fabs(p.z - z.centre.z) <= z.extent.z;
 }
 
+BodyCheck body_check(const MoveLimits& l, double crouched_half, double radius) {
+    const double above_step = l.step_height + 5;
+    if (crouched_half <= 0) {
+        const double half = l.capsule_half_height - l.step_height / 2;
+        return {above_step + half, half};
+    }
+    const double top = std::max(2 * crouched_half - 8, 2 * radius + 5);
+    const double bottom = std::min(above_step, top - 2 * radius);
+    const double half = (top - bottom) / 2;
+    return {bottom + half, half};
+}
+
 namespace {
 
 constexpr double kSqrt2 = 1.4142135623730951;
-constexpr uint8_t kEdgeWalk = 0, kEdgeMantle = 1, kEdgeDrop = 2, kEdgeJump = 3, kEdgeLine = 4;
+constexpr uint8_t kEdgeWalk = 0, kEdgeMantle = 1, kEdgeDrop = 2, kEdgeJump = 3, kEdgeLine = 4,
+                  kEdgeGap = 5;  // a jump within reach by its edges, not by the cells' centres
 
 // Extra cost of each kind of move over its length, so the route prefers walking and takes a
 // jump or a drop only when it saves a real detour.
@@ -37,6 +51,13 @@ constexpr int kDirs[8][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}, {1, 1}, {-1, 1}, 
 
 }  // namespace
 
+namespace {
+// The column a node key is in.
+uint64_t key_column(uint64_t key) {
+    return column_key(static_cast<int>(key >> 42) - (1 << 21), static_cast<int>((key >> 20) & 0x3FFFFF) - (1 << 21));
+}
+}  // namespace
+
 double flat_distance(const P3& a, const P3& b) { return std::hypot(b.x - a.x, b.y - a.y); }
 
 std::string_view move_id(Move m) {
@@ -51,11 +72,12 @@ std::string_view move_id(Move m) {
         case Move::Rope: return "rope";
         case Move::Grapple: return "grapple";
         case Move::Climb: return "climb";
+        case Move::Door: return "door";
     }
     return "?";
 }
 
-bool is_link_move(Move m) { return m == Move::ShortJump || m == Move::Ladder || m == Move::Rope || m == Move::Grapple || m == Move::Climb; }
+bool is_link_move(Move m) { return m == Move::ShortJump || m == Move::Ladder || m == Move::Rope || m == Move::Grapple || m == Move::Climb || m == Move::Door; }
 
 std::string_view status_id(PlanStatus s) {
     switch (s) {
@@ -81,15 +103,47 @@ uint64_t node_key(int ix, int iy, double z) {
 
 NavGrid::NavGrid(const NavSettings& s) : s_(s) {}
 
-size_t NavGrid::EdgeHash::operator()(const EdgeKey& k) const {
-    return std::hash<uint64_t>()(k.a * 0x9E3779B97F4A7C15ull ^ (k.b + k.kind));
-}
-
 void NavGrid::clear() {
     people_.clear();
     cols_.clear();
     edges_.clear();
+    lines_.clear();
+    edge_count_ = 0;
     penalties_.clear();
+}
+
+void NavGrid::add_trail(const P3& a, const P3& b) {
+    auto add = [&](const P3& from, const P3& to) {
+        auto& steps = trail_[column_key(cell_of(from.x), cell_of(from.y))];
+        for (Trod& t : steps) {
+            if (cell_of(t.next.x) == cell_of(to.x) && cell_of(t.next.y) == cell_of(to.y) && std::fabs(t.at.z - from.z) < s_.limits.step_height) {
+                t = {from, to};
+                return;
+            }
+        }
+        steps.push_back({from, to});
+    };
+    if (cell_of(a.x) == cell_of(b.x) && cell_of(a.y) == cell_of(b.y)) return;
+    add(a, b);
+    add(b, a);
+}
+
+void NavGrid::forget_trail_near(const P3& p, double radius) {
+    for (auto it = trail_.begin(); it != trail_.end();) {
+        std::erase_if(it->second, [&](const Trod& t) {
+            return std::fabs(t.at.z - p.z) < 250 && std::min(flat_distance(t.at, p), flat_distance(t.next, p)) < radius;
+        });
+        it = it->second.empty() ? trail_.erase(it) : std::next(it);
+    }
+}
+
+const std::vector<NavGrid::Trod>* NavGrid::trail_at(int ix, int iy) const {
+    const auto it = trail_.find(column_key(ix, iy));
+    return it == trail_.end() ? nullptr : &it->second;
+}
+
+void NavGrid::forget_empty() {
+    std::erase_if(cols_, [](const auto& c) { return c.second.floors.empty(); });
 }
 
 int NavGrid::cell_of(double v) const { return static_cast<int>(std::floor(v / s_.cell)); }
@@ -142,13 +196,45 @@ P3 walk_aim(const P3& feet, const std::vector<Waypoint>& w, size_t i) {
 }
 
 void NavGrid::forget_near(const P3& p, double radius) {
+    std::vector<uint64_t> gone;
     const int r = static_cast<int>(std::ceil(radius / s_.cell));
     const int cx = cell_of(p.x), cy = cell_of(p.y);
     for (int x = cx - r; x <= cx + r; ++x) {
-        for (int y = cy - r; y <= cy + r; ++y) cols_.erase(column_key(x, y));
+        for (int y = cy - r; y <= cy + r; ++y) gone.push_back(column_key(x, y));
     }
-    // Edge results near here can't be told apart cheaply by place; forget them all (cheap to redo).
-    edges_.clear();
+    forget_columns(gone);
+}
+
+uint64_t NavGrid::column_at(const P3& p) const { return column_key(cell_of(p.x), cell_of(p.y)); }
+
+P3 NavGrid::column_centre(uint64_t c) const {
+    return {centre(static_cast<int32_t>(c >> 32)), centre(static_cast<int32_t>(c & 0xFFFFFFFF)), 0};
+}
+
+void NavGrid::forget_columns(const std::vector<uint64_t>& columns) {
+    // A step starts next to what it met; a jump or a climb up to some 5 m off.
+    constexpr int kStep = 2, kFar = 10;
+    std::unordered_set<uint64_t> near, far;
+    for (uint64_t c : columns) {
+        cols_.erase(c);
+        const int cx = static_cast<int32_t>(c >> 32), cy = static_cast<int32_t>(c & 0xFFFFFFFF);
+        for (int x = -kFar; x <= kFar; ++x) {
+            for (int y = -kFar; y <= kFar; ++y) {
+                (std::abs(x) <= kStep && std::abs(y) <= kStep ? near : far).insert(column_key(cx + x, cy + y));
+            }
+        }
+    }
+    for (uint64_t c : near) {
+        const auto it = edges_.find(c);
+        if (it == edges_.end()) continue;
+        edge_count_ -= it->second.size();
+        edges_.erase(it);
+    }
+    for (uint64_t c : far) {
+        const auto it = edges_.find(c);
+        if (it != edges_.end()) edge_count_ -= std::erase_if(it->second, [](const Edge& e) { return e.kind != kEdgeWalk; });
+    }
+    lines_.clear();
 }
 
 void NavGrid::penalize(const P3& p, double radius) {
@@ -243,13 +329,27 @@ P3 NavGrid::stand_at(int ix, int iy, double z) const {
 }
 
 int NavGrid::edge(uint64_t a, uint64_t b, uint8_t kind) const {
-    auto it = edges_.find({a, b, kind});
-    return it == edges_.end() ? -1 : (it->second ? 1 : 0);
+    const auto& from = kind == kEdgeLine ? lines_ : edges_;
+    const auto it = from.find(key_column(a));
+    if (it == from.end()) return -1;
+    for (const Edge& e : it->second) {
+        if (e.b == b && e.a == a && e.kind == kind) return e.clear ? 1 : 0;
+    }
+    return -1;
 }
 
 void NavGrid::set_edge(uint64_t a, uint64_t b, uint8_t kind, bool clear) {
-    if (edges_.size() > 400000) edges_.clear();
-    edges_[{a, b, kind}] = clear;
+    if (kind == kEdgeLine) {
+        if (lines_.size() > 20000) lines_.clear();
+        lines_[key_column(a)].push_back({a, b, kind, clear});
+        return;
+    }
+    if (edge_count_ > 600000) {
+        edges_.clear();
+        edge_count_ = 0;
+    }
+    edges_[key_column(a)].push_back({a, b, kind, clear});
+    ++edge_count_;
 }
 
 // ---- Planner ----
@@ -261,7 +361,7 @@ P3 Planner::pos(const Node& n) const { return {grid_->centre(n.ix), grid_->centr
 // shortest in the worst case (in practice a few percent). Most of a search's time is the traces
 // that map new ground, and each expansion costs some, so fewer expansions is faster.
 constexpr double kHeuristicWeight = 1.3;
-double Planner::h(const Node& n) const { return kHeuristicWeight * flat_distance(pos(n), req_.goal); }
+double Planner::h(const Node& n) const { return req_.survey ? 0 : kHeuristicWeight * flat_distance(pos(n), req_.goal); }
 
 // How close a spot is to the goal, to pick where a partial route ends: across, plus each
 // centimetre of height beyond the goal's own height tolerance counted twice. By the flat
@@ -290,6 +390,9 @@ void Planner::start(NavGrid& grid, const PlanRequest& r) {
     nodes_.clear();
     open_.clear();
     expansions_ = 0;
+    clipped_ = false;
+    frontier_ = 0;
+    by_column_.clear();
     raw_.clear();
     route_.clear();
 }
@@ -355,6 +458,7 @@ bool Planner::find_start(WorldOracle& o) {
     nodes_[k] = n;
     best_ = k;
     best_h_ = closeness(pos(n));
+    if (req_.survey) by_column_[column_key(ix, iy)].push_back(k);
     open_.push_back({h(n), 0, k});
     return true;
 }
@@ -364,18 +468,25 @@ void Planner::give_up() {
 }
 
 void Planner::push(uint64_t from, int ix, int iy, double z, Move m, double cost, double drop, int link, bool over,
-                   bool standing) {
+                   bool standing, const Link* door, const P3* trod) {
     const Node& f = nodes_.at(from);
     Node cand;
     cand.ix = ix;
     cand.iy = iy;
     cand.z = z;
-    if (flat_distance(pos(cand), req_.start) > req_.max_range) return;
-    const double g = f.g + cost + grid_->penalty_at(pos(cand));
+    if (!req_.in_range(pos(cand))) {
+        clipped_ = true;
+        return;
+    }
+    const bool shut = door && door->shut;
+    const int behind = f.shut >= 0 ? f.shut : shut ? door->id : -1;
+    // What's in a survey's way now (people, stuck spots) doesn't make a place further off.
+    const double g = f.g + cost + (shut ? kCostShut : 0) + (req_.survey ? 0 : grid_->penalty_at(pos(cand)));
     const uint64_t k = node_key(ix, iy, z);
     auto [it, fresh] = nodes_.try_emplace(k, cand);
     Node& n = it->second;
     if (!fresh && (n.closed || n.g <= g)) return;
+    if (fresh && req_.survey) by_column_[column_key(ix, iy)].push_back(k);
     n.g = g;
     n.parent = from;
     n.has_parent = true;
@@ -384,6 +495,14 @@ void Planner::push(uint64_t from, int ix, int iy, double z, Move m, double cost,
     n.link = link;
     n.over = over;
     n.standing = standing;
+    n.climb = push_climb_;
+    n.runup = push_runup_;
+    n.shut = behind;
+    n.trod = trod != nullptr;
+    if (trod) {
+        n.x = trod->x;
+        n.y = trod->y;
+    }
     open_.push_back({g + h(n), g, k});
     std::push_heap(open_.begin(), open_.end(), std::greater<>());
 }
@@ -407,11 +526,11 @@ bool Planner::walk_ok(WorldOracle& o, const P3& a, const P3& b, uint64_t ka, uin
         // fit through gaps narrower than the character: a crate beside a low wall at the Lumière
         // festival stalled auto-walk (2026-12-14). Starting where the body fits, a step along a
         // wall doesn't start inside it.
-        const double half = body - L.step_height / 2;
-        const double lift = L.step_height + half + 5;
+        const double r = L.capsule_radius * 0.9;
+        const auto [lift, half] = body_check(L, body < L.capsule_half_height ? body : 0, r);
         const P3 sa = grid_->stand_at(grid_->cell_of(a.x), grid_->cell_of(a.y), a.z);
         const P3 sb = grid_->stand_at(grid_->cell_of(b.x), grid_->cell_of(b.y), b.z);
-        ok = o.sweep({sa.x, sa.y, a.z + lift}, {sb.x, sb.y, b.z + lift}, L.capsule_radius * 0.9, half);
+        ok = o.sweep({sa.x, sa.y, a.z + lift}, {sb.x, sb.y, b.z + lift}, r, half);
         if (!ok) o.too_narrow(a, b);
     }
     grid_->set_edge(ka, kb, kind, ok);
@@ -467,13 +586,88 @@ bool Planner::arc_ok(WorldOracle& o, const P3& a, const P3& b, uint64_t ka, uint
     return ok;
 }
 
-bool Planner::runup_ok(WorldOracle& o, const Node& n, int dx, int dy, int cells) {
-    const double step = grid_->settings().limits.step_height;
-    for (int k = 1; k <= cells; ++k) {
-        const auto& fl = grid_->column(o, n.ix - dx * k, n.iy - dy * k, n.z);
-        if (std::none_of(fl.begin(), fl.end(), [&](double f) { return std::fabs(f - n.z) <= step; })) return false;
+// Across a gap onto a ledge higher than a jump rises: the game's mantle grabs it in the air, if its
+// top is climbable, while the feet are between air_mantle_min and air_mantle_max below it. The pillars
+// by Flying Waters' second climbing wall: a ledge 1.4 m up, 1.5 m across a pit (2026-12-20).
+void Planner::jump_climb(WorldOracle& o, uint64_t key, const Node& n, int dx, int dy, int k, double ledge) {
+    const auto& s = grid_->settings();
+    const auto& L = s.limits;
+    if (L.air_mantle_max <= 0) return;
+    const double unit = s.cell * ((dx && dy) ? kSqrt2 : 1.0);
+    const double edge = (k - 0.5) * unit;           // the ledge's edge, about, from the take-off cell's centre
+    // The jump starts at the take-off edge (half a cell on), and the hands grab once the body's front is at the face.
+    const double need = edge - unit * 0.5 - L.capsule_radius;
+    const double low = ledge - L.air_mantle_max - n.z;  // the lowest the feet may be when they get there
+    const auto stand = stand_jump_reach(L, low);
+    Move m = Move::Jump;
+    double runup = 0;
+    const bool standing = stand && *stand >= need;
+    if (!standing) {
+        const auto rj = running_jump(o, n, dx, dy, need, low);
+        if (!rj) return;
+        m = rj->move;
+        runup = rj->runup;
     }
-    return true;
+    const int jx = n.ix + dx * k, jy = n.iy + dy * k;
+    const double bx = grid_->centre(jx), by = grid_->centre(jy);
+    if (!o.climbable({bx, by, ledge + 40}, {bx, by, ledge - 20})) {
+        return;
+    }
+    const P3 a = pos(n);
+    const double ux = dx / std::hypot(double(dx), double(dy)), uy = dy / std::hypot(double(dx), double(dy));
+    // The flight up to the ledge's face, the body short of it; then room on top.
+    const double reach = edge - L.capsule_radius - s.cell * 0.5;  // the face may be anywhere in the half cell before the edge
+    const P3 face{a.x + ux * reach, a.y + uy * reach, n.z + std::max(0.0, low)};
+    const uint64_t kb = node_key(jx, jy, ledge);
+    if (!arc_ok(o, a, face, key, kb)) {
+        return;
+    }
+    const double over = ledge + L.step_height + 10;
+    if (!o.clear({face.x, face.y, over}, {bx, by, over})) return;
+    push_climb_ = true;
+    push_runup_ = runup;
+    push(key, jx, jy, ledge, m, std::hypot(edge, ledge - n.z) + (m == Move::Jump ? kCostJump : kCostSprintJump) + kCostMantle, 0, -1, false, standing);
+    push_climb_ = false;
+    push_runup_ = 0;
+}
+
+double Planner::runup_room(WorldOracle& o, const Node& n, int dx, int dy) {
+    const auto& s = grid_->settings();
+    const double unit = s.cell * ((dx && dy) ? kSqrt2 : 1.0);
+    // Enough cells for a full sprint from standing still; past that more room changes nothing.
+    const int most = std::min(12, static_cast<int>(std::ceil(runup_for(s.limits, s.limits.sprint_speed) / unit)) + 1);
+    int k = 1;
+    for (; k <= most; ++k) {
+        const auto& fl = grid_->column(o, n.ix - dx * k, n.iy - dy * k, n.z);
+        if (std::none_of(fl.begin(), fl.end(), [&](double f) { return std::fabs(f - n.z) <= s.limits.step_height; })) break;
+    }
+    return (k - 1 + 0.5) * unit;  // to the far edge of the last cell with floor
+}
+
+// Running jumps by the run-up there's room for, not a fixed one: from standing still, the game's
+// ground acceleration (ALS's curve: 2500 cm/s^2 up to running speed, easing to 500 at a sprint) reaches
+// a sprint's 720 cm/s in about 3 m, 530 in under 1 m. Flying Waters' columns by the Intact Mine are
+// 2.7 m across, 3.5-4.8 m apart: a fixed 2 m (4 cells) of run-up behind the take-off cell ruled out
+// every hop from a column's top, where a sighted player sprints across it and jumps (2026-12-20).
+std::optional<Planner::RunJump> Planner::running_jump(WorldOracle& o, const Node& n, int dx, int dy, double dist, double dz) {
+    const auto& L = grid_->settings().limits;
+    const auto v = jump_speed_for(L, dist, dz);
+    if (!v || *v > L.sprint_speed) return std::nullopt;
+    const double room = runup_room(o, n, dx, dy);
+    if (*v <= L.run_speed && runup_for(L, *v) > room) return std::nullopt;
+    if (*v <= L.run_speed) return RunJump{Move::Jump, 0, L.run_speed};
+    // A sprint jump: with room for a full sprint, run in as usual. Otherwise back up only as far as the
+    // speed it needs takes (that speed has jump_reach's margin in it already): more sends it past a small
+    // landing. Autowalk runs on to 25-40 cm past the take-off cell's centre before it jumps.
+    const double full = runup_for(L, L.sprint_speed);
+    if (room >= full) return RunJump{Move::SprintJump, 0, L.sprint_speed};
+    const double need = runup_for(L, *v);
+    if (need > room + 25) return std::nullopt;
+    const double take = std::clamp(need - 25, 30.0, room);
+    // The speed it leaves at, for how far it carries, at the most: 40 cm past, and 50 cm more of run. In
+    // play 98 + 24 cm of run gave 592 cm/s and 117 + 39 cm gave 622, against 575 and 610 from the curve;
+    // the faster one carried past a column's rim (2026-12-20).
+    return RunJump{Move::SprintJump, take, speed_after(L, take + 90)};
 }
 
 void Planner::try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int dy) {
@@ -482,7 +676,9 @@ void Planner::try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int 
     if (!L.can_jump) return;
     const double apex = jump_apex(L);
     const double unit = s.cell * ((dx && dy) ? kSqrt2 : 1.0);
-    const auto far = jump_reach(L, L.sprint_speed, 0);
+    // As far as the longest jump goes: down onto the lowest landing allowed. At the level's reach, a sprint
+    // jump 4.4 m across onto rocks 1 m lower (5 m with the drop) was never looked at (Flying Waters, 2026-12-20).
+    const auto far = jump_reach(L, L.sprint_speed, -s.max_jump_drop);
     if (!far) return;
     const int kmax = std::min(16, static_cast<int>(*far / unit) + 1);
     const P3 a = pos(n);
@@ -490,52 +686,64 @@ void Planner::try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int 
     // first floor that rises above that again, within the jump's height.
     constexpr double kNone = -1e18;
     double pit = kNone;
-    for (int k = 1; k <= kmax; ++k) {
-        const int jx = n.ix + dx * k, jy = n.iy + dy * k;
-        const auto& fl = grid_->column(o, jx, jy, n.z);
-        bool wall = false;
-        double land = kNone, lowest_high = kNone;
-        for (double f : fl) {
-            const double dz = f - n.z;
-            if (dz > apex - 20) {
-                if (dz <= s.band_up) wall = true;
-                continue;
-            }
-            lowest_high = std::max(lowest_high, f);
-            if (dz >= -s.max_jump_drop) land = std::max(land, f);
-        }
-        if (k == 1) {
-            if (land > n.z - L.step_height) return;  // not a gap: a step or a ledge to mantle
-            if (wall && lowest_high == kNone) return;  // a wall
-            pit = lowest_high;
-            continue;
-        }
-        const bool far_side = land > kNone && land > pit + L.step_height;
-        if (!far_side) {
-            if (wall) return;  // something tall in the way
-            pit = std::max(pit, lowest_high);
-            continue;          // still over the gap
-        }
+    auto jump_to = [&](int k, int jx, int jy, double land) {
         const double dz = land - n.z;
-        const double dist = k * unit;
-        const auto run = jump_reach(L, L.run_speed, dz), sprint = jump_reach(L, L.sprint_speed, dz);
+        double dist = k * unit;  // centre to centre: the gap at its widest
+        const auto sprint = jump_reach(L, L.sprint_speed, dz);
         const auto stand = stand_jump_reach(L, dz);
-        Move m;
+        // Out of reach by the cells' centres but maybe not by the edges: find them, 10 cm at a time. Where
+        // floors() says the body fits is in from the surface's edge (the floor check's capsule: 0.9 of the
+        // radius, moved up to 20 cm), and the body stands, takes off and lands over the edge up to
+        // radius - PerchRadiusThreshold; autowalk takes off up to takeoff_early before it. Flying Waters'
+        // columns to the rocks by the Intact Mine: 500 cm by the centres, 420 cm edge to edge, 463 cm of
+        // reach: the walkthrough's "running jump" (2026-12-20).
+        const double best = std::max(stand.value_or(0), sprint.value_or(0));
+        if (best < dist && best >= (k - 1) * unit - 30) {
+            const uint64_t kb = node_key(jx, jy, land);
+            int fits = grid_->edge(key, kb, kEdgeGap);
+            if (fits < 0) {
+                const double ux = dx / std::hypot(double(dx), double(dy)), uy = dy / std::hypot(double(dx), double(dy));
+                auto floor_at = [&](double along, double z) {
+                    const auto fl = o.floors(a.x + ux * along, a.y + uy * along, z + L.step_height, z - L.step_height);
+                    return std::any_of(fl.begin(), fl.end(), [&](const Floor& f) { return std::fabs(f.z - z) <= L.step_height; });
+                };
+                double from = 0, to = k * unit;
+                for (double d = 10; d <= unit && floor_at(d, n.z); d += 10) from = d;
+                for (double d = (k - 1) * unit; d < k * unit; d += 10) {
+                    if (floor_at(d, land)) {
+                        to = d;
+                        break;
+                    }
+                }
+                const double inset = std::max(0.0, L.capsule_radius * 0.9 - 20), perch = std::max(0.0, L.capsule_radius - L.perch_threshold);
+                fits = to - from + s.takeoff_early - 2 * inset - perch <= best ? 1 : 0;
+                grid_->set_edge(key, kb, kEdgeGap, fits == 1);
+            }
+            if (fits == 1) dist = best;
+        }
+        Move m = Move::Jump;
         // The standing jump first: stopped at the edge, its distance hardly depends on the approach
         // (measured 1.26-1.28 m in play against 1.31 m from the maths), where a running jump's
         // depends on the speed at take-off.
         const bool standing = stand && *stand >= dist;
-        if (standing) m = Move::Jump;
-        else if (run && *run >= dist && runup_ok(o, n, dx, dy, 1)) m = Move::Jump;
-        else if (sprint && *sprint >= dist && runup_ok(o, n, dx, dy, 4)) m = Move::SprintJump;
-        else return;  // the nearest landing is out of reach; farther ones are too
+        double runup = 0, speed = 0;
+        if (!standing) {
+            const auto rj = running_jump(o, n, dx, dy, dist, dz);
+            if (!rj) return;  // the nearest landing is out of reach; farther ones are too
+            m = rj->move;
+            runup = rj->runup;
+            speed = rj->speed;
+        }
         // A jump carries as far as its speed takes it, not to the nearest floor: a run jump onto a
         // stack 1.5 m away flew 3.8 m, landed on the far side's sloped rim and fell off (Lumière,
         // 2026-12-09). The floor must go on, at the landing's height, for the full flight (no
         // safety margin) plus the take-off pressed a little past the cell's centre.
         if (const auto t = jump_time(L, dz)) {
-            const double carry = standing ? jump_carry(L, 0, L.run_speed, *t) + 20  // stopped at the edge
-                                          : (m == Move::Jump ? L.run_speed : L.sprint_speed) * *t + 40;
+            // And the slide to a stop after it: a sprint jump onto a column 1.8 m long that way landed at
+            // 620 cm/s near its far rim and ran off it (Flying Waters, 2026-12-20). Autowalk lets go of the
+            // stick on landing.
+            const double carry = standing ? jump_carry(L, 0, L.run_speed, *t) + 20 + stop_distance(L, std::min(L.run_speed, L.air_accel * *t))
+                                          : speed * *t + 40 + stop_distance(L, speed);
             const int kend = static_cast<int>(std::ceil(carry / unit));
             for (int kk = k + 1; kk <= kend; ++kk) {
                 const auto& fl2 = grid_->column(o, n.ix + dx * kk, n.iy + dy * kk, land);
@@ -547,10 +755,53 @@ void Planner::try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int 
         // A gap is empty at shin and knee height; something there is standing in the way.
         auto up = [](const P3& p, double d) { return P3{p.x, p.y, p.z + d}; };
         const bool over = !o.clear(up(a, 30), up(b, 30)) || !o.clear(up(a, L.step_height + 10), up(b, L.step_height + 10));
+        push_runup_ = runup;
         push(key, jx, jy, land, m, std::hypot(dist, dz) + (m == Move::Jump ? kCostJump : kCostSprintJump) + (over ? kCostHurdle : 0), 0, -1, over,
              standing);
-        return;
+        push_runup_ = 0;
+    };
+    bool below = false;
+    for (int k = 1; k <= kmax; ++k) {
+        const int jx = n.ix + dx * k, jy = n.iy + dy * k;
+        const auto& fl = grid_->column(o, jx, jy, n.z);
+        bool wall = false;
+        double land = kNone, lowest_high = kNone, ledge = kNone;
+        for (double f : fl) {
+            const double dz = f - n.z;
+            if (dz > apex - 20) {
+                if (dz <= s.band_up) wall = true;
+                if (dz <= climb_max(L) && (ledge == kNone || f < ledge)) ledge = f;
+                continue;
+            }
+            lowest_high = std::max(lowest_high, f);
+            if (dz >= -s.max_jump_drop) land = std::max(land, f);
+        }
+        if (k == 1) {
+            if (land > n.z - L.step_height) return;  // not a gap: a step or a ledge to mantle
+            if (wall && lowest_high == kNone) return;  // a wall
+            pit = lowest_high;
+            continue;
+        }
+        // Past a jump down into the gap, only a ledge above to climb onto is still looked for.
+        if (below) {
+            if (wall && ledge > kNone) jump_climb(o, key, n, dx, dy, k, ledge);
+            if (wall) return;
+            continue;
+        }
+        const bool far_side = land > kNone && land > pit + L.step_height;
+        if (!far_side) {
+            if (wall && ledge > kNone) jump_climb(o, key, n, dx, dy, k, ledge);
+            if (wall) return;  // something tall in the way
+            pit = std::max(pit, lowest_high);
+            continue;          // still over the gap
+        }
+        jump_to(k, jx, jy, land);
+        // A floor below is maybe the gap's bottom (the first column had no floor to tell): a ledge beyond
+        // it may still be climbed onto. By Flying Waters' second wall the jump down was all it found.
+        if (land >= n.z - L.step_height) return;
+        below = true;
     }
+
 }
 
 void Planner::expand(WorldOracle& o, uint64_t key) {
@@ -615,7 +866,7 @@ void Planner::expand(WorldOracle& o, uint64_t key) {
         }
         const double drop = down ? n.z - dzf : -1;
         const Drop cls = classify_drop(L, drop, s.ledge_min_drop);
-        const bool survivable = down && cls != Drop::Reset && (L.kill_fall > 0 || drop <= s.max_drop_unknown);
+        const bool survivable = down && cls != Drop::Reset && (!L.falls_reset || L.kill_fall > 0 || drop <= s.max_drop_unknown);
         if (survivable) {
             const P3 b{bx, by, n.z};  // walking off at our own height
             if (drop_ok(o, a, b, dzf, key, node_key(jx, jy, dzf))) {
@@ -627,9 +878,27 @@ void Planner::expand(WorldOracle& o, uint64_t key) {
         try_jump(o, key, n, d[0], d[1]);
     }
 
+    // Where the player has walked from here: proof that it can be, whatever the traces say.
+    if (const auto* steps = grid_->trail_at(n.ix, n.iy)) {
+        const auto trod = *steps;
+        for (const auto& t : trod) {
+            if (std::fabs(t.at.z - n.z) > L.step_height) continue;
+            const int jx = grid_->cell_of(t.next.x), jy = grid_->cell_of(t.next.y);
+            double z = t.next.z, best = L.step_height;
+            for (double f : grid_->column(o, jx, jy, t.next.z)) {
+                if (std::fabs(f - t.next.z) < best) {
+                    best = std::fabs(f - t.next.z);
+                    z = f;
+                }
+            }
+            push(key, jx, jy, z, Move::Walk, flat_distance(a, {grid_->centre(jx), grid_->centre(jy), z}), 0, -1, false, false, nullptr, &t.next);
+        }
+    }
+
     // The game's own traversal points that start here.
     for (int li : grid_->links_near(a, s.cell * 2)) {
-        const Link& l = grid_->links()[static_cast<size_t>(li)];
+        const Link l = grid_->links()[static_cast<size_t>(li)];
+        if (l.shut && !req_.survey) continue;
         const int jx = grid_->cell_of(l.to.x), jy = grid_->cell_of(l.to.y);
         const auto& fl = grid_->column(o, jx, jy, l.to.z);
         double z = l.to.z;
@@ -642,7 +911,7 @@ void Planner::expand(WorldOracle& o, uint64_t key) {
         }
         const P3 b{grid_->centre(jx), grid_->centre(jy), z};
         const double dist = std::hypot(flat_distance(a, b), b.z - a.z);
-        push(key, jx, jy, z, l.move, dist + kCostLink, 0, l.id);
+        push(key, jx, jy, z, l.move, dist + kCostLink, 0, l.id, false, false, &l);
     }
 }
 
@@ -650,7 +919,9 @@ void Planner::finish(uint64_t last, PlanStatus s) {
     raw_.clear();
     for (uint64_t k = last;;) {
         const Node& n = nodes_.at(k);
-        raw_.push_back({pos(n), n.move, n.drop, n.link, n.over, n.standing});
+        P3 at = pos(n);
+        if (n.trod) at = {n.x, n.y, n.z};
+        raw_.push_back({at, n.move, n.drop, n.link, n.over, n.standing, n.climb, n.runup});
         if (!n.has_parent) break;
         k = n.parent;
     }
@@ -738,21 +1009,49 @@ PlanStatus Planner::run(WorldOracle& o) {
         Node& n = nodes_.at(top.key);
         if (n.closed || top.g > n.g + 1e-6) continue;
         n.closed = true;
+        frontier_ = n.g;
         const P3 p = pos(n);
         if (const double c = closeness(p); c < best_h_) {
             best_h_ = c;
             best_ = top.key;
         }
         // Across by the plain distance: the weighted estimate made the goal 1.3 times smaller.
-        if (flat_distance(p, req_.goal) <= req_.goal_radius && std::fabs(p.z - req_.goal.z) <= req_.goal_height) {
+        if (!req_.survey && flat_distance(p, req_.goal) <= req_.goal_radius && std::fabs(p.z - req_.goal.z) <= req_.goal_height) {
             finish(top.key, PlanStatus::Found);
             return run(o);
         }
-        if (++expansions_ > req_.max_expansions) break;
+        if (++expansions_ > req_.max_expansions) {
+            clipped_ = true;
+            break;
+        }
         expand(o, top.key);
+    }
+    if (req_.survey) {
+        status_ = open_.empty() ? PlanStatus::Found : PlanStatus::Partial;
+        return status_;
     }
     finish(best_, PlanStatus::Partial);
     return run(o);
+}
+
+std::optional<Planner::Reach> Planner::reached(const P3& at, double radius, double height) const {
+    if (!grid_) return std::nullopt;
+    const int r = static_cast<int>(std::ceil(radius / grid_->settings().cell));
+    const int cx = grid_->cell_of(at.x), cy = grid_->cell_of(at.y);
+    std::optional<Reach> best;
+    for (int x = cx - r; x <= cx + r; ++x) {
+        for (int y = cy - r; y <= cy + r; ++y) {
+            const auto it = by_column_.find(column_key(x, y));
+            if (it == by_column_.end()) continue;
+            for (uint64_t k : it->second) {
+                const Node& n = nodes_.at(k);
+                if (!n.closed || (best && best->cost <= n.g)) continue;
+                const P3 p = pos(n);
+                if (flat_distance(p, at) <= radius && std::fabs(p.z - at.z) <= height) best = Reach{n.g, n.shut};
+            }
+        }
+    }
+    return best;
 }
 
 }  // namespace e33::core

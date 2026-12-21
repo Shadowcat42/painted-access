@@ -82,9 +82,7 @@ inline constexpr std::string_view wheel_skills = "Skills";
 inline constexpr std::string_view wheel_items = "Items";
 inline constexpr std::string_view wheel_gradient = "Gradient attacks";
 inline std::string column(int index0, int count) { return std::format("column {} of {}", index0 + 1, count); }
-inline std::string switch_columns(std::string_view left, std::string_view right) {
-    return std::format("{} and {} switch columns", left, right);
-}
+inline std::string switch_column(std::string_view button) { return std::format("{} switches column", button); }
 inline std::string ap_cost(std::string_view ap) { return std::format("{} AP", ap); }
 inline std::string stock(std::string_view n) { return std::format("{} left", n); }
 inline constexpr std::string_view locked = "locked";
@@ -197,6 +195,10 @@ inline std::string mechanic(std::string_view name, std::string_view value) { ret
 inline constexpr std::string_view mech_overcharge = "Overcharge";
 inline constexpr std::string_view mech_stains = "Stains";
 // A skill's row of stain icons (its ProducedStains, shown on the tooltip and the battle button).
+// A skill card's other icons: the stance Maelle's skill switches to, the steps Monoco's moves the
+// mask wheel (its arrow points back when negative).
+inline std::string switches_to(std::string_view stance) { return std::format("switches to {}", stance); }
+inline std::string mask_steps(int n) { return n < 0 ? std::format("mask wheel back {}", -n) : std::format("mask wheel {}", n); }
 inline std::string generates(std::string_view stains) { return std::format("Generates {}", stains); }
 inline constexpr std::string_view mech_stance = "Stance";
 inline constexpr std::string_view mech_foretell = "Foretell";
@@ -236,11 +238,12 @@ inline constexpr std::array<std::string_view, 20> xbox_buttons = {
     "right stick up", "right stick down", "right stick left", "right stick right"};
 
 // In core::Command order.
-inline constexpr std::array<std::string_view, 26> command_names = {
+inline constexpr std::array<std::string_view, 27> command_names = {
     "next item", "previous item", "next category", "previous category", "where is it",
     "guide me", "autowalk", "facing", "snap camera to compass", "snap camera left", "snap camera right", "ledge guard", "objective", "help", "settings", "repeat last line", "reset speech",
     "next fighter", "previous fighter", "next detail", "previous detail", "character gauge",
-    "explore sounds", "drop mark", "delete mark", "rename mark"};
+    "explore sounds", "drop mark", "delete mark", "rename mark",
+    "buttons on this screen"};
 
 inline constexpr std::string_view mod_layer = "mod";
 
@@ -255,6 +258,30 @@ inline constexpr std::string_view results_loot = "Loot";
 inline constexpr std::string_view results_kills = "Kills";
 inline constexpr std::string_view results_stats = "Battle stats";
 inline std::string chroma(std::string_view amount) { return std::format("{} Chroma", amount); }
+
+// ---- Merchant ----
+inline constexpr std::string_view merchant = "Merchant";
+inline std::string in_stock(std::string_view n) { return std::format("{} in stock", n); }
+inline constexpr std::string_view unlimited_stock = "unlimited stock";  // the game shows an infinity sign
+inline constexpr std::string_view sold_out = "sold out";                // the game shows "x0"
+
+// ---- Button prompts ----
+inline constexpr std::string_view prompts_title = "Buttons";
+inline constexpr std::string_view no_prompts = "No buttons shown.";
+// What a prompt drawn as an icon alone does, from the widget that holds it and the icon's name
+// there. Empty if unknown: then the holder's own text names it.
+inline std::string_view icon_prompt(std::string_view holder, std::string_view icon) {
+    const auto has = [&](std::string_view s) { return icon.find(s) != icon.npos; };
+    const bool next = has("Next") || has("Right");
+    if (holder == "WBP_Top_MenuHorizontal_C") return next ? "next tab" : "previous tab";
+    if (holder == "WBP_TypeSelector_Generic_C") return next ? "next category" : "previous category";
+    if (holder == "WBP_CharacterSelector_C") return next ? "next character" : "previous character";
+    if (holder == "WBP_SortDropdown_C") return has("Direction") ? "reverse the order" : "sort";
+    if (holder == "WBP_FilterDropdown_C") return "filter";
+    if (holder == "WBP_FilterToggle_C") return "filter on or off";
+    if (holder == "WBP_ScrollHint_C") return "scroll";
+    return {};
+}
 
 // ---- Settings menu ----
 inline constexpr std::string_view settings_title = "Settings";
@@ -429,11 +456,22 @@ inline std::string jump_gap(std::string_view jump, bool over) { return std::form
 inline std::string stand_jump(std::string_view jump, bool over) {
     return std::format("{}, then {}, stick towards it", over ? "stop at it" : "walk to the edge and stop", over ? std::format("jump over, {}", jump) : std::format("jump, {}", jump));
 }
+// A jump onto a ledge above the jump's height: the game climbs it in the air with the stick held on.
+inline std::string jump_climb(std::string_view jump, bool standing) {
+    return std::format("{}jump across and climb the ledge, {}, stick towards it", standing ? "walk to the edge and stop, then " : "", jump);
+}
+inline std::string sprint_jump_climb(std::string_view sprint, std::string_view jump, bool hold) {
+    return std::format("sprint jump across and climb the ledge: {} {}, {} at the edge, stick towards it", hold ? "hold" : "press", sprint, jump);
+}
+// Before a running jump with little room to speed up (a column's top): how far back to start it.
+inline std::string runup_back(int metres) { return std::format("back up {} {}, then ", metres, metres == 1 ? "metre" : "metres"); }
 // hold: the game's sprint is held (its default); otherwise a press starts it.
 inline std::string sprint_jump_gap(std::string_view sprint, std::string_view jump, bool hold, bool over) {
     return std::format("sprint jump {}: {} {}, {} at the {}", over ? "over it" : "the gap", hold ? "hold" : "press", sprint, jump,
                        over ? "take-off" : "edge");
 }
+// A door that opens from this side.
+inline std::string open_door(std::string_view interact) { return std::format("open the door, {}", interact); }
 // A short-jump spot starts by itself when walked into (BP_ShortJumper overlap): no button.
 inline constexpr std::string_view jump_spot = "jump spot, walk into it";
 inline constexpr std::string_view ladder = "ladder";
@@ -453,6 +491,51 @@ inline std::string locks_left(int n) { return n == 1 ? std::string("1 lock left"
 inline constexpr std::string_view cage_open = "Paint cage open";
 inline constexpr std::string_view in_paint_cage = "in paint cage";
 inline constexpr std::string_view in_sight = "in sight";
+// Doors, gates and the switches that work them.
+inline constexpr std::string_view door = "Door";
+inline constexpr std::string_view wardrobe = "Wardrobe";
+inline constexpr std::string_view gate = "Gate";
+inline constexpr std::string_view barrier = "Barrier";
+inline constexpr std::string_view door_open = "open";
+inline constexpr std::string_view door_closed = "closed";
+inline constexpr std::string_view gate_partly_open = "partly open";
+inline constexpr std::string_view door_locked = "locked from this side";
+// Where a thing is that can't be walked to: in the scanner's list, and when guide or autowalk is asked.
+inline constexpr std::string_view behind_door = "behind a closed door";
+inline constexpr std::string_view behind_gate = "behind a closed gate";
+inline constexpr std::string_view behind_barrier = "behind a barrier";
+inline constexpr std::string_view no_way = "no way found";
+inline std::string cant_reach(std::string_view name, std::string_view why, std::string_view where) {
+    return where.empty() ? std::format("{}, {}. Again to try anyway.", name, why) : std::format("{}, {}, {}. Again to try anyway.", name, why, where);
+}
+// After an item's direction, when the way there is much longer than the straight line.
+inline std::string to_walk(int m) { return std::format("about {} to walk", metres(m)); }
+inline std::string within_reach(size_t n) { return std::format("{} within reach", n); }
+// The manor's rooms: the spot the game's own arrival point stands on, and the door that leads there.
+// Named by kind only: the game's own tags give the story away.
+struct Room {
+    double x, y, z;
+    std::string_view name, door, door_name;
+};
+inline constexpr std::array<Room, 9> manor_rooms = {{
+    {1783.6, 10071.9, 127.2, "Kitchen", "1887433314", "Kitchen door"},
+    {3374.8, 9869.2, 176.7, "Library", "1817999229", "Library door"},
+    {4459.5, 10522.9, 948.5, "Bathroom", "1284543040", "Bathroom door"},
+    {4535, 5839.9, 1367.8, "Bedroom", "1828684318", "Bedroom door"},
+    {5004.3, 8241.8, 1368.2, "Bedroom", "1700999317", "Bedroom door"},
+    {4252.6, 3578.1, 1385.6, "Bedroom", "1858694319", "Bedroom door"},
+    {1176.5, 10142.3, 1528.3, "Bedroom", "", ""},
+    {2664.7, 8249, 2335, "Workshop", "", ""},
+    {2503.8, 11656.7, 186.1, "Entrance hall", "", ""},
+}};
+inline constexpr std::string_view something_moved = "Something moved";
+inline constexpr std::string_view switch_used = "used";
+// Part of a switch's model name -> what it looks like. Every model the levels use (2026-12-20).
+inline constexpr std::array<std::pair<std::string_view, std::string_view>, 6> switch_meshes = {{
+    {"Lever_final", "Lever"}, {"Bougeoir", "Candlestick"}, {"Buste_", "Broken bust"}, {"SM_Pan_", "Pan"},
+    {"SM_Ornament", "Ornament"}, {"SM_Books", "Book"},
+}};
+inline constexpr std::string_view switch_unknown = "Object";
 // Ways on from a handhold, in WallDir's order (clockwise from up).
 inline constexpr std::array<std::string_view, 8> wall_dirs = {"up", "up right", "right", "down right", "down", "down left", "left", "up left"};
 // On a handhold: the ways to other holds ("up, left"), then getting off if this hold allows it.

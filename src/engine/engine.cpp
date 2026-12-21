@@ -11,6 +11,7 @@
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <set>
 #include <unordered_map>
 
 #include "log.h"
@@ -624,9 +625,20 @@ std::optional<int64_t> int64_prop(Obj o, std::string_view prop) {
     return rd<int64_t>(at(o, p), 0);
 }
 
+// A whole number read as a decimal gives nothing, and the caller's default hides it (the paint cage
+// counted as open, 2026-12-19): said once in the log.
+void warn_whole_number(Obj o, std::string_view prop) {
+    if (!typed_prop(o, prop, {"IntProperty"})) return;
+    static std::set<std::string> said;
+    if (said.insert(std::string(prop)).second) log::warn("engine: {}.{} is a whole number: read it with int_prop", class_name(o), prop);
+}
+
 std::optional<double> number_prop(Obj o, std::string_view prop) {
     const Prop* p = typed_prop(o, prop, {"DoubleProperty", "FloatProperty"});
-    if (!p) return std::nullopt;
+    if (!p) {
+        warn_whole_number(o, prop);
+        return std::nullopt;
+    }
     if (p->type == "FloatProperty") return static_cast<double>(rd<float>(at(o, p), 0));
     return rd<double>(at(o, p), 0);
 }
@@ -705,6 +717,12 @@ std::vector<uint8_t> byte_array_prop(Obj o, std::string_view prop) {
 std::vector<std::string> text_array_prop(Obj o, std::string_view prop) {
     std::vector<std::string> out;
     for_each_array_element(o, prop, "TextProperty", [&](const uint8_t* e) { out.push_back(text_to_string(e)); });
+    return out;
+}
+
+std::vector<std::string> name_array_prop(Obj o, std::string_view prop) {
+    std::vector<std::string> out;
+    for_each_array_element(o, prop, "NameProperty", [&](const uint8_t* e) { out.push_back(fname(rd<uint64_t>(e, 0))); });
     return out;
 }
 

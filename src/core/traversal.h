@@ -6,6 +6,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace e33::core {
 
@@ -25,15 +27,28 @@ struct MoveLimits {
     // Speeding up (or braking) in the air, cm/s^2: CharacterMovement.MaxAcceleration * AirControl
     // (this game: 600 * 1.0; stock Unreal about 2048 * 0.05). The air speed tops out at run_speed.
     double air_accel = 0;
+    // Speeding up on the ground, cm/s^2 by speed (cm/s), straight lines between: ALS's movement curve
+    // (MovementCurve X, by mapped speed) replaces MaxAcceleration while on the ground; in the air the
+    // component's own MaxAcceleration holds (that's air_accel's). Stock Unreal: 2048 throughout.
+    std::vector<std::pair<double, double>> ground_accel = {{0, 2048}};
+    // Slowing down on the ground with the stick let go, cm/s^2 by speed: the braking deceleration
+    // (MovementCurve Y in place of BrakingDecelerationWalking) plus ground friction (Z) times the speed,
+    // where BrakingFrictionFactor lets it count. Stock: 2048, friction left out.
+    std::vector<std::pair<double, double>> ground_brake = {{0, 2048}};
     double mantle_min = 50;           // ALS MantleComponent.GroundedTraceSettings.MinLedgeHeight
     double mantle_max = 250;          // ... MaxLedgeHeight
     double air_mantle_min = 0, air_mantle_max = 0;  // FallingTraceSettings: mantling in the air, above where the feet are then
     double capsule_radius = 35;
     double capsule_half_height = 90;
+    // PerchRadiusThreshold (ALS: 20): standing on an edge holds while the floor touches the capsule's
+    // bottom within capsule_radius minus this of its middle.
+    double perch_threshold = 20;
     // BP_FallDetectorComponent: a fall resets the player to a checkpoint (fade to black, teleport)
     // once the straight-line distance from where it began reaches KillDistance, or after KillTime.
     double kill_fall = 1800;          // KillDistance, cm; 0 = not known
     double kill_time = 5;             // KillTime, seconds
+    // EnableKillDetection: off (as in every level so far), no fall resets the player, however long.
+    bool falls_reset = true;
 };
 
 // How high a jump with the button held long enough rises, in cm.
@@ -43,6 +58,15 @@ double jump_apex(const MoveLimits& m);
 // take-off floor (negative: below). nullopt if a floor that high can't be reached. A safety margin
 // is taken off, because the run-up is never perfect.
 std::optional<double> jump_reach(const MoveLimits& m, double speed, double dz);
+// The take-off speed a jump needs to reach `dist` across onto a floor `dz` up (jump_reach's inverse,
+// margin included); nullopt if no speed reaches that height.
+std::optional<double> jump_speed_for(const MoveLimits& m, double dist, double dz);
+// Speeding up from standing still, stick fully over: the straight run it takes to reach `speed`, in
+// cm, and the speed reached after a run of `dist` (at most sprint_speed). By ground_accel.
+double runup_for(const MoveLimits& m, double speed);
+double speed_after(const MoveLimits& m, double dist);
+// How far the character slides to a stop from `speed` with the stick let go (ground_brake).
+double stop_distance(const MoveLimits& m, double speed);
 
 // Seconds from take-off until a jump comes down to a floor `dz` above the take-off floor; nullopt
 // if it can't reach that height. Button held the whole hold time.

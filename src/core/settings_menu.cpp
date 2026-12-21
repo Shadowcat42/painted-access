@@ -48,7 +48,7 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
           Command::SnapCameraRight, Command::LedgeGuard, Command::Objective}},
         {strings::group_explore, {Command::Explore, Command::DropMark, Command::DeleteMark, Command::RenameMark}},
         {strings::group_battle, {Command::NextFighter, Command::PreviousFighter, Command::NextLine, Command::PreviousLine, Command::Mechanic}},
-        {strings::group_general, {Command::Settings, Command::RepeatLast, Command::ResetSpeech, Command::Help}},
+        {strings::group_general, {Command::Settings, Command::ScreenButtons, Command::RepeatLast, Command::ResetSpeech, Command::Help}},
     };
     for (const Id id : {Id::PadCommand, Id::KeyCommand}) {
         Category cat{std::string(id == Id::PadCommand ? strings::cat_pad_commands : strings::cat_key_commands), {}, {}};

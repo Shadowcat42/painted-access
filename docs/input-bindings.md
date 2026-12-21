@@ -33,7 +33,7 @@ names: X, Circle, Square, Triangle, Select, Start (the ini keeps its ids: cross,
 
 The player's own layout, made the defaults on 2026-12-12 (2026-12-17: Stop dropped, since guide
 and autowalk stop when pressed again; repeat moved to Circle; help left to the settings menu and F1).
-D-pad left and down are free. In the settings menu the commands are grouped: Navigation, Explore
+D-pad left is free. In the settings menu the commands are grouped: Navigation, Explore
 and marks, Battle and menu pages, General.
 
 | Command | Controller (hold Select, then) | Keyboard |
@@ -51,6 +51,7 @@ and marks, Battle and menu pages, General.
 | settings menu (anywhere) | Start | F2 |
 | help (every binding), outside battle; also the settings menu's last entry | none | F1 |
 | repeat last line (anywhere) | Circle | F3 |
+| buttons on this screen (anywhere): every prompt the game shows there | D-pad down | F7 |
 | reset speech | L3 | F9 |
 | next / previous fighter, in battle (review lists); next / previous section on the victory screen and the menu pages (character, skills, skill tree, pictos) | right stick right / left | `]` / `[` |
 | next / previous detail of that fighter, or line of that section | right stick down / up | Page Down / Page Up |

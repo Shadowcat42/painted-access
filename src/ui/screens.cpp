@@ -43,6 +43,19 @@ struct Spec {
 std::string read_exploration_prompt(Obj w) {
     if (engine::bool_prop(w, "IsFarAway").value_or(false)) return {};
     const std::string text = engine::text_prop(w, "ActionText").value_or("");
+    // Where the player was when it came up: the climb prompt's reach, for the planner (2026-12-20).
+    // Read again and again while it shows: a gap means it went and came back.
+    static std::string shown;
+    static Obj shown_in{};
+    static auto last = std::chrono::steady_clock::time_point{};
+    const auto now = std::chrono::steady_clock::now();
+    const bool again = now - last > std::chrono::milliseconds(1500);
+    last = now;
+    if (text != shown || w != shown_in || again) {
+        shown = text;
+        shown_in = w;
+        if (!text.empty()) route::log_where(std::format("prompt \"{}\"", text));
+    }
     // The prompt shows its button icon too: WBP_ButtonBinding > WBP_InputActionBinding > InputBindingParameters.
     Obj binding = engine::obj_prop(engine::obj_prop(w, "WBP_ButtonBinding"), "WBP_InputActionBinding");
     const std::string action =
@@ -295,6 +308,9 @@ const std::vector<Spec>& specs() {
         {"WBP_WeaponTooltip_C", {}, Mode::Queue, read_weapon_tooltip, 200},
         {"WBP_LuminaTooltip_C", {}, Mode::Queue, read_lumina_tooltip, 200},
         {"WBP_GM_LuminaHeader_C", {}, Mode::Queue, read_lumina_points, 300},
+        // The shop's card for the focused item, started by focus on its row.
+        {"WBP_ItemDetailsPanel_C", {}, Mode::Queue, merchant::read_details, 200},
+        {"WBP_CharacterSelectorPanel_C", {"TextBlock_Title"}, Mode::Context, nullptr, 0, true},
         {"WBP_AttributesStatsPanel_C", {}, Mode::Context, read_attribute_points, 300},
         {"WBP_CharacterSelector_C", {}, Mode::Context, read_selected_character},
         {"WBP_Panel_SkillTree_C", {}, Mode::Context, read_skill_tree, 300},
@@ -412,6 +428,8 @@ namespace screens {
 void on_activated(Obj screen) {
     review::on_activated(screen);
     rest_point::on_activated(screen);
+    merchant::on_activated(screen);
+    prompts::on_activated(screen);
     world_map::on_activated(screen);
     if (engine::is_a(screen, "WBP_GameMenu_v3_C")) g_sheet_said.clear();
     const Spec* spec = spec_for(screen);
@@ -449,6 +467,7 @@ void watch(Obj widget) {
 }
 
 void on_deactivated(Obj screen) {
+    prompts::on_deactivated(screen);
     const engine::Ref r = engine::ref(screen);
     std::erase_if(g_watches, [&](const Watch& w) { return w.ref == r; });
 }
@@ -465,6 +484,7 @@ void on_subtitle(Obj widget) {
 void tick() {
     subtitle_frame();
     rest_point::tick();
+    merchant::tick();
     world_map::tick();
     for (size_t i = 0; i < g_watches.size();) {
         Obj o = engine::resolve(g_watches[i].ref);

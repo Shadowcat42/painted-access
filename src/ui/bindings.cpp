@@ -76,7 +76,17 @@ void merge_live() {
         auto& keys = live[action];
         if (std::find(keys.begin(), keys.end(), *key) == keys.end()) keys.push_back(*key);
     }
-    for (auto& [action, keys] : live) g_keys[action] = std::move(keys);
+    // The live list can lack a device's keys (log, 2026-12-20: with the skill wheel open, the
+    // column actions had only the keyboard's R; why is unknown). Then the scan's keys for it stay.
+    const auto pad = [](const std::string& k) { return k.starts_with("Gamepad"); };
+    for (auto& [action, keys] : live) {
+        const std::vector<std::string> scanned = g_keys[action];
+        for (const bool kind : {true, false}) {
+            if (std::any_of(keys.begin(), keys.end(), [&](const auto& k) { return pad(k) == kind; })) continue;
+            for (const auto& k : scanned) if (pad(k) == kind) keys.push_back(k);
+        }
+        g_keys[action] = std::move(keys);
+    }
 }
 
 const std::vector<std::string>* keys_of(std::string_view action) {
@@ -122,6 +132,16 @@ std::string for_key(std::string_view engine_key) { return spoken_key(std::string
 std::string for_prompt(std::string_view pad_key, std::string_view keyboard_key) {
     if (keyboard() && !keyboard_key.empty()) return spaced(keyboard_key);
     return for_key(pad_key);
+}
+
+// WBP_InputActionBinding.CurrentKey is what the game picked for the icon (UpdateInputKey), and it
+// follows the input device.
+std::string shown_by(Obj prompt) { return shown_key(engine::obj_prop(prompt, "WBP_InputActionBinding")); }
+
+std::string shown_key(Obj input) {
+    const auto key = engine::name_field(engine::struct_prop(input, "CurrentKey"), "KeyName");
+    if (!key || key->empty() || *key == "None") return {};
+    return key->starts_with("Gamepad") ? for_key(*key) : spaced(*key);
 }
 
 void find_input_subsystem() {

@@ -83,8 +83,8 @@ the game belongs there and gets a doctest.
   **Keep a buffer's scope narrow** (the user's call, 2026-12-15): one buffer for the focused item,
   holding what belongs to it, rather than one per panel. On the attributes page that's the focused
   attribute and the combat stats the game highlights for it, not every attribute and stat. Battle:
-  battle.cpp; victory screen: results.cpp; expedition flag: rest_point.cpp; menu pages: `review.cpp` (character, skills, skill
-  tree, pictos, weapons, attributes so far; shops belong there too). Descriptions keep the game's line
+  battle.cpp; victory screen: results.cpp; expedition flag: rest_point.cpp; shop: merchant.cpp; menu pages: `review.cpp` (character, skills, skill
+  tree, pictos, weapons, attributes so far). Last on every page: the buttons it shows (`prompts.cpp`). Descriptions keep the game's line
   breaks and are split into sentences (`core::description_lines`).
 
 ## Engine rules

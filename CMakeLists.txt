@@ -88,10 +88,13 @@ add_library(paintedaccess SHARED
     src/ui/sheet.cpp
     src/ui/review.cpp
     src/ui/rest_point.cpp
+    src/ui/merchant.cpp
+    src/ui/prompts.cpp
     src/ui/world_map.cpp
     src/ui/lumina.cpp
     src/ui/combat_cues.cpp
     src/ui/nav.cpp
+    src/ui/doors.cpp
     src/ui/nav_route.cpp
     src/ui/explore.cpp
     src/ui/assists.cpp

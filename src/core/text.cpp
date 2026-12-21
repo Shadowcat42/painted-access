@@ -48,6 +48,8 @@ std::string game_icon(std::string_view tag) {
 }
 }  // namespace
 
+constexpr std::string_view kFromWeapon = "[<img id=\"FromWeapon\"";
+
 std::string strip_rich_text(std::string_view in) {
     std::string last_icon;
     size_t last_icon_start = 0, last_icon_end = 0;
@@ -57,6 +59,16 @@ std::string strip_rich_text(std::string_view in) {
     size_t i = 0;
     while (i < in.size()) {
         const char c = in[i];
+        // "[<img id="FromWeapon"></>]" (FL_UIHelpers.ParseSkillDescriptionText): the brackets only
+        // frame the icon, so they go with it. Only combat's short descriptions have it; the menus'
+        // long ones say "Uses weapon's element." (all 18 such skills), which is enough (user, 2026-12-20).
+        if (in.substr(i).starts_with(kFromWeapon)) {
+            if (const size_t close = in.find(']', i); close != std::string_view::npos) {
+                out.push_back(' ');
+                i = close + 1;
+                continue;
+            }
+        }
         if (c == '<' && i + 1 < in.size()) {
             const char next = in[i + 1];
             // Tags start with a letter (`<Bold>`, `<img .../>`) or are the closer `</>` / `</Bold>`.
@@ -183,6 +195,24 @@ std::string tint_from_texture(std::string_view texture) {
     return {};
 }
 
+std::string skill_icon(std::string_view texture) {
+    // BP_SkillDataComponent_*.ModifySkillButton. Maelle's icon is the one stance the skill can switch
+    // to (CanSwitchToStances; none when there are several): FL_jRPG_CustomFunctionLibrary.GetStanceIcon.
+    static constexpr std::pair<std::string_view, std::string_view> kStances[] = {
+        {"T_UI_Offensive", "Offensive Stance"}, {"T_UI_Defensive", "Defensive Stance"},
+        {"T_UI_Virtuose", "Virtuose Stance"},   {"T_UI_Stanceless", "Stanceless"}};
+    for (const auto& [tex, name] : kStances)
+        if (texture == tex) return strings::switches_to(name);
+    static constexpr std::pair<std::string_view, std::string_view> kOther[] = {
+        {"T_UI_ScielCard_Sun", "Sun"}, {"T_UI_ScielCard_Moon", "Moon"}, {"T_UI_ScielCard_Twilight", "Twilight"},
+        {"T_UI_ICON_Break", "Break"}};
+    for (const auto& [tex, name] : kOther)
+        if (texture == tex) return std::string(name);
+    constexpr std::string_view rank = "T_UI_VersoRank_";
+    if (texture.starts_with(rank)) return "Rank " + std::string(texture.substr(rank.size()));
+    return {};
+}
+
 std::string stains_from_textures(const std::vector<std::string>& textures) {
     // The icon textures WBP_GenericElement_StainIconeOnly draws, by EAttackType (its SetStainType):
     // Fire, Ice (the texture says WATER), Lightning, Earth, Light.
@@ -212,6 +242,13 @@ std::vector<std::string> description_lines(std::string_view raw) {
         start = end + 1;
     }
     return out;
+}
+
+std::optional<long long> shown_number(std::string_view in) {
+    std::optional<long long> n;
+    for (const char c : in)
+        if (c >= '0' && c <= '9') n = n.value_or(0) * 10 + (c - '0');
+    return n;
 }
 
 std::vector<std::string> sentences(std::string_view in) {
