@@ -332,6 +332,7 @@ inline constexpr std::string_view set_strike_ping = "Strike range ping";
 inline constexpr std::string_view set_enemies_stay = "Enemies don't wander";
 inline constexpr std::string_view set_awareness = "Enemy awareness";
 inline constexpr std::string_view set_update_check = "Check for updates when the game starts";
+inline constexpr std::string_view set_check_now = "Check for updates now";
 // In Awareness's order.
 inline constexpr std::array<std::string_view, 3> awareness_values = {"normal", "reduced", "none"};
 // In ClimbGuide's order.
@@ -607,6 +608,14 @@ inline std::string update_download_failed(std::string_view reason) {
 }
 inline constexpr std::string_view update_bad_checksum = "the file didn't match its checksum";
 inline constexpr std::string_view update_no_helper = "the installer could not be started";
+// The settings menu's "Check for updates now". The dialog itself waits for the next start.
+inline constexpr std::string_view update_checking = "Checking for updates";
+inline std::string update_found(std::string_view latest) {
+    return std::format("Painted Access {} is available. Restart the game to see what's changed and install it.", latest);
+}
+inline std::string update_none(std::string_view installed) { return std::format("No newer version. You have {}.", installed); }
+inline constexpr std::string_view update_check_failed = "Couldn't check for updates. The log says why.";
+inline constexpr std::string_view update_dev_build = "This is a development build, which doesn't update.";
 // Spoken at the next start when an update was started but the version didn't change.
 inline std::string update_install_failed(std::string_view wanted, std::string_view running) {
     return std::format(

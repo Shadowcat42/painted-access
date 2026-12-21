@@ -190,6 +190,10 @@ DWORD WINAPI main_thread(LPVOID) {
     speech::init(dir);
     audio::init(dir, config.nav.cue_volume / 100.0);
 
+    // The update dialog is a window of this process: without this it passed for the game's window,
+    // and the mod tried to attach before the engine had started (2026-12-21).
+    update::wait_until_done();
+
     const auto build = core::find_build(id.timestamp, id.size_of_image);
     if (!build) {
         log::error("unknown game build; no hooks installed");

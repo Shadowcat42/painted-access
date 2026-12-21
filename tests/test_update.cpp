@@ -101,9 +101,11 @@ TEST_CASE("update: state file round trip") {
     State s;
     s.skipped = v("0.4.0");
     s.installing = v("0.5.0");
+    s.requested = v("0.6.0");
     const auto back = parse_state(state_text(s));
     CHECK(back.skipped->str() == "0.4.0");
     CHECK(back.installing->str() == "0.5.0");
+    CHECK(back.requested->str() == "0.6.0");
     const auto empty = parse_state("# nothing\nskipped = nonsense\n");
     CHECK_FALSE(empty.skipped);
     CHECK_FALSE(empty.installing);

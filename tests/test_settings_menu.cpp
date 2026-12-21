@@ -279,10 +279,16 @@ TEST_CASE("config text: assists read back the same") {
 
 TEST_CASE("settings menu: update check") {
     auto m = in_category(8);  // Updates
-    CHECK(m.press(MenuKey::Up).speech == "Check for updates when the game starts, on, 1 of 1");
+    CHECK(m.press(MenuKey::Up).speech == "Check for updates when the game starts, on, 1 of 2");
     const auto r = m.press(MenuKey::Confirm);
     CHECK(r.changed);
+    CHECK_FALSE(r.check_updates);
     CHECK_FALSE(m.config().update_check);
+    CHECK(m.press(MenuKey::Down).speech == "Check for updates now, 2 of 2");
+    const auto now = m.press(MenuKey::Confirm);
+    CHECK(now.check_updates);
+    CHECK_FALSE(now.changed);
+    CHECK_FALSE(m.press(MenuKey::Right).check_updates);  // only Confirm starts it
     CHECK_FALSE(parse_config(config_text(m.config())).update_check);
     CHECK(parse_config("[updates]\ncheck = true\n").update_check);
 }

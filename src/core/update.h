@@ -66,6 +66,8 @@ std::optional<std::string> sha256_for(std::string_view sums, std::string_view fi
 struct State {
     std::optional<Version> skipped;     // "Skip this version"
     std::optional<Version> installing;  // the version an update was started for
+    // Found by "Check for updates now": the next start asks about it even if checking is off.
+    std::optional<Version> requested;
 };
 State parse_state(std::string_view text);
 std::string state_text(const State& s);

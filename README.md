@@ -44,7 +44,11 @@ installer, checks it against the release's checksums, closes the game, installs 
 
 The check sends an ordinary request for the list of releases, and nothing about you or your game.
 To turn it off, set `check = false` under `[updates]` in `paintedaccess.ini`, or use the Updates
-category of the mod's settings menu. The check waits at most about 5 seconds before the game goes on.
+category of the mod's settings menu. Check for updates now, in the same category, looks while you
+play; if there's a newer version, the window opens the next time you start the game, even if you
+skipped that version or turned the check off.
+
+The check at the start holds the game for at most about 5 seconds (30 after Check for updates now).
 
 ## Uninstalling
 

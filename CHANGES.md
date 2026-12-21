@@ -9,7 +9,9 @@ Player-facing changes, newest first.
 - Updates: when the game starts, Painted Access checks for a newer version. If there is one, a window
   opens before the game with what's changed, readable line by line, and Update and restart, Skip this
   version, and Not now. Update installs it and starts the game again. Turn the check off in the
-  settings menu's new Updates category, or with `[updates] check` in the ini.
+  settings menu's new Updates category, or with `[updates] check` in the ini. Check for updates now,
+  in the same category, looks during play and says whether there's a newer version; the window then
+  comes up the next time you start the game.
 - Guide and autowalk find ways that go out past the target and come back, such as a grapple point
   beyond an enemy down in a pit. They used to lead to a dead end.
 - Buttons on this screen: hold Select and press D-pad down, or press F7, to hear every button the

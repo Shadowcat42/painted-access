@@ -166,6 +166,17 @@ begin
   UpdateUninstallButton();
 end;
 
+{ Browse opens Windows' own folder picker: screen readers don't give the level or position in the
+  folder tree Inno Setup draws itself. }
+procedure BrowseClick(Sender: TObject);
+var
+  Dir: String;
+begin
+  Dir := WizardForm.DirEdit.Text;
+  if BrowseForFolder('Choose the game''s folder, the one that holds the Sandfall folder.', Dir, False) then
+    WizardForm.DirEdit.Text := Dir;
+end;
+
 procedure DeleteIfThere(Path: String; var Failed: Boolean);
 begin
   if FileExists(Path) and not DeleteFile(Path) then Failed := True;
@@ -221,6 +232,7 @@ begin
   UninstallButton.Height := WizardForm.BackButton.Height;
   UninstallButton.OnClick := @UninstallButtonClick;
   WizardForm.DirEdit.OnChange := @DirEditChange;
+  WizardForm.DirBrowseButton.OnClick := @BrowseClick;
   UpdateUninstallButton();
 end;
 
@@ -261,5 +273,5 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep = ssDone) and not WizardSilent then
-    MsgBox('Painted Access {#MyVersion} is installed. Start the game as usual.', mbInformation, MB_OK);
+    MsgBox('Painted Access {#MyVersion} is installed. Have fun!', mbInformation, MB_OK);
 end;

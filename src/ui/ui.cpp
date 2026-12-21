@@ -17,6 +17,7 @@
 #include "log.h"
 #include "speech/speech.h"
 #include "ui/modules.h"
+#include "update/update.h"
 
 namespace e33::ui {
 
@@ -301,6 +302,12 @@ void menu_frame() {
             return;
         }
         if (r.play_cue >= 0) route::play_glossary_cue(static_cast<size_t>(r.play_cue));
+        if (r.check_updates) {
+            // The answer comes from the check's own thread, a moment later.
+            if (update::check_now([](const std::string& said) { speech::speak(said, speech::Kind::Event); })) {
+                speech::speak(strings::update_checking, speech::Kind::Answer);
+            }
+        }
         if (r.help) speak_help();
         else if (!r.speech.empty()) speech::speak(r.speech, speech::Kind::Answer);
     }

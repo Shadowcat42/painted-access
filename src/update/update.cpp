@@ -9,6 +9,7 @@
 #include <fstream>
 #include <mutex>
 #include <sstream>
+#include <thread>
 
 #include "core/strings.h"
 #include "core/update.h"
@@ -26,6 +27,9 @@ namespace cu = core::update;
 // How long the game's first window may wait for the check when there's nothing to ask.
 constexpr ULONGLONG kHoldMs = 5000;
 constexpr int kCheckTimeoutMs = 3000;
+// When the player asked for the check, a slow connection gets longer.
+constexpr ULONGLONG kRequestedHoldMs = 30000;
+constexpr int kRequestedTimeoutMs = 10000;
 constexpr int kDownloadTimeoutMs = 30000;
 
 enum State : int { Checking, Dialog, Done, GaveUp };
@@ -41,6 +45,7 @@ cu::Version g_current;
 cu::State g_saved;
 std::mutex g_state_mutex;  // g_saved and its file
 std::string g_message;
+std::atomic<bool> g_checking_now{false};
 
 using CreateWindowExWFn = HWND(WINAPI*)(DWORD, LPCWSTR, LPCWSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);
 CreateWindowExWFn g_real_create = nullptr;
@@ -219,30 +224,34 @@ std::string releases_url() {
     return std::format("https://api.github.com/repos/{}/releases?per_page=20", kRepository);
 }
 
-void check() {
+// A newer version, with all that's needed to install it.
+struct Found {
+    cu::Offer offer;
+    std::string installer_url;
+    std::string sha256;
+};
+enum class Look { UpToDate, Available, Failed };
+
+// Asks for the releases and picks the one to offer. Why a look failed goes to the log.
+Look look(const std::optional<cu::Version>& skipped, int timeout_ms, Found& found) {
     std::string body;
-    const auto r = net::get(releases_url(), body, kCheckTimeoutMs);
+    const auto r = net::get(releases_url(), body, timeout_ms);
     if (!r.ok) {
         if (r.status == 404) log::info("updates: no releases visible (404; the repository may still be private)");
         else log::warn("updates: check failed: {}", r.error);
-        return;
+        return Look::Failed;
     }
     std::string error;
     const auto releases = cu::parse_releases(body, &error);
     if (!releases) {
         log::warn("updates: could not read the releases list: {}", error);
-        return;
+        return Look::Failed;
     }
-    std::optional<cu::Version> skipped;
-    {
-        std::lock_guard lock(g_state_mutex);
-        skipped = g_saved.skipped;
-    }
-    const auto offer = cu::choose(*releases, g_current, skipped);
+    auto offer = cu::choose(*releases, g_current, skipped);
     if (!offer) {
         log::info("updates: up to date ({} releases listed{})", releases->size(),
                   skipped ? ", skipped " + skipped->str() : std::string());
-        return;
+        return Look::UpToDate;
     }
     const auto& rel = offer->release;
     const std::string name = cu::installer_name(rel.version);
@@ -250,27 +259,49 @@ void check() {
     const auto* sums_asset = rel.asset(cu::kSumsName);
     if (!installer || !sums_asset) {
         log::warn("updates: {} is out but lacks {} or {}", rel.version.str(), name, cu::kSumsName);
-        return;
+        return Look::Failed;
     }
     std::string sums;
-    if (const auto sr = net::get(sums_asset->url, sums, kCheckTimeoutMs); !sr.ok) {
+    if (const auto sr = net::get(sums_asset->url, sums, timeout_ms); !sr.ok) {
         log::warn("updates: could not fetch the checksums: {}", sr.error);
-        return;
+        return Look::Failed;
     }
     const auto sha = cu::sha256_for(sums, name);
     if (!sha) {
         log::warn("updates: no checksum listed for {}", name);
-        return;
+        return Look::Failed;
     }
     log::info("updates: {} is available", rel.version.str());
+    found.installer_url = installer->url;
+    found.sha256 = *sha;
+    found.offer = std::move(*offer);
+    return Look::Available;
+}
+
+void check() {
+    std::optional<cu::Version> skipped;
+    bool requested = false;
+    {
+        std::lock_guard lock(g_state_mutex);
+        skipped = g_saved.skipped;
+        requested = g_saved.requested.has_value();
+    }
+    Found found;
+    if (look(skipped, requested ? kRequestedTimeoutMs : kCheckTimeoutMs, found) != Look::Available) return;
+    const auto& rel = found.offer.release;
 
     int expected = Checking;
     if (!g_state.compare_exchange_strong(expected, Dialog)) {
         log::info("updates: the game window is already up; asking at the next start");
         return;
     }
-    const auto choice = dialog::show(strings::update_available(rel.version.str(), g_current.str()), offer->changelog,
-                                     [&] { return install(rel, installer->url, *sha); });
+    if (requested) {  // asked now, so the request is spent
+        std::lock_guard lock(g_state_mutex);
+        g_saved.requested.reset();
+        save_state();
+    }
+    const auto choice = dialog::show(strings::update_available(rel.version.str(), g_current.str()), found.offer.changelog,
+                                     [&] { return install(rel, found.installer_url, found.sha256); });
     switch (choice) {
         case dialog::Choice::Install:
             log::info("updates: closing the game so the installer can run");
@@ -304,6 +335,7 @@ void start(const std::filesystem::path& dll_dir, bool check_enabled) {
     g_dir = dll_dir;
     g_current = cu::parse_version(kVersion).value_or(cu::Version{0, 0, 0, "dev"});
     log::info("Painted Access version {}", g_current.str());
+    bool requested = false;
     {
         std::lock_guard lock(g_state_mutex);
         g_saved = cu::parse_state(read_file(state_path()));
@@ -317,8 +349,14 @@ void start(const std::filesystem::path& dll_dir, bool check_enabled) {
             g_saved.installing.reset();
             save_state();
         }
+        if (g_saved.requested && cu::compare(g_current, *g_saved.requested) >= 0) {  // installed since
+            g_saved.requested.reset();
+            save_state();
+        }
+        requested = g_saved.requested.has_value();
     }
-    if (!check_enabled) {
+    if (requested) log::info("updates: the player asked for this check");
+    if (!check_enabled && !requested) {
         log::info("updates: checking is off");
         return;
     }
@@ -328,7 +366,7 @@ void start(const std::filesystem::path& dll_dir, bool check_enabled) {
     }
     g_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_mod_thread = GetCurrentThreadId();
-    g_deadline = GetTickCount64() + kHoldMs;
+    g_deadline = GetTickCount64() + (requested ? kRequestedHoldMs : kHoldMs);
     g_state = Checking;
     if (!g_done || !install_hook()) {
         // Without the hook the dialog would come up over the starting game, so don't ask at all.
@@ -343,6 +381,41 @@ void start(const std::filesystem::path& dll_dir, bool check_enabled) {
         SetEvent(g_done);
         MH_DisableHook(g_create_target);
     }
+}
+
+bool check_now(std::function<void(const std::string&)> say) {
+    if (g_checking_now.exchange(true)) return false;
+    std::thread([say = std::move(say)] {
+        std::string answer;
+        if (g_current.dev()) {
+            answer = strings::update_dev_build;
+        } else {
+            log::info("updates: checking now, from the menu");
+            Found found;
+            switch (look(std::nullopt, kRequestedTimeoutMs, found)) {
+                case Look::Available: {
+                    const auto& version = found.offer.release.version;
+                    std::lock_guard lock(g_state_mutex);
+                    g_saved.skipped.reset();
+                    g_saved.requested = version;
+                    save_state();
+                    answer = strings::update_found(version.str());
+                    break;
+                }
+                case Look::UpToDate: answer = strings::update_none(g_current.str()); break;
+                case Look::Failed: answer = strings::update_check_failed; break;
+            }
+        }
+        g_checking_now = false;
+        say(answer);
+    }).detach();
+    return true;
+}
+
+void wait_until_done() {
+    // GaveUp: the game went on without the check, which then never opens the dialog. The check
+    // itself always ends: each of its network steps has a timeout.
+    for (int s = g_state.load(); s == Checking || s == Dialog; s = g_state.load()) WaitForSingleObject(g_done, 50);
 }
 
 std::string startup_message() { return g_message; }

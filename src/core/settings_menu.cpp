@@ -63,7 +63,7 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
     Category glossary{std::string(strings::cat_glossary), {}};
     for (size_t i = 0; i < strings::cue_names.size(); ++i) glossary.items.push_back({Id::GlossaryCue, Command::Count, i});
     cats_.push_back(std::move(glossary));
-    cats_.push_back({std::string(strings::cat_updates), {{Id::UpdateCheck}}});
+    cats_.push_back({std::string(strings::cat_updates), {{Id::UpdateCheck}, {Id::CheckNow}}});
 }
 
 std::string SettingsMenu::label(const Item& it) const {
@@ -101,6 +101,7 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::EnemiesStay: return std::string(strings::set_enemies_stay);
         case Id::Awareness: return std::string(strings::set_awareness);
         case Id::UpdateCheck: return std::string(strings::set_update_check);
+        case Id::CheckNow: return std::string(strings::set_check_now);
         case Id::PadCommand:
         case Id::KeyCommand: return command_label(it.cmd);
     }
@@ -146,6 +147,7 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::EnemiesStay: return onoff(cfg_.assists.enemies_stay);
         case Id::Awareness: return std::string(strings::awareness_values[static_cast<size_t>(cfg_.assists.awareness)]);
         case Id::UpdateCheck: return onoff(cfg_.update_check);
+        case Id::CheckNow: return {};
         case Id::PadCommand: {
             const auto& b = cfg_.pad[static_cast<size_t>(it.cmd)];
             return b ? std::string(cfg_.button_name(*b)) : std::string(strings::unbound);
@@ -258,6 +260,11 @@ MenuReply SettingsMenu::press(MenuKey k) {
                 r.play_cue = static_cast<int>(it.cue);
                 return r;
             }
+            if (it.id == Id::CheckNow) {
+                MenuReply r;
+                r.check_updates = true;
+                return r;
+            }
             if (it.id == Id::PadCommand || it.id == Id::KeyCommand || it.id == Id::ModButton) return start_capture(it);
             return adjust(it, +1);
         case MenuKey::Clear:
@@ -281,7 +288,8 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
         case Id::AnnounceLayer: cfg_.announce_mod_layer = !cfg_.announce_mod_layer; break;
         case Id::Dialogue: cfg_.read_dialogue = !cfg_.read_dialogue; break;
         case Id::Subtitles: cfg_.read_subtitles = !cfg_.read_subtitles; break;
-        case Id::GlossaryCue: return {};
+        case Id::GlossaryCue:
+        case Id::CheckNow: return {};
         case Id::ButtonNames:
             apply_button_names(cfg_, cfg_.names == ButtonNames::Xbox ? ButtonNames::PlayStation : ButtonNames::Xbox);
             break;

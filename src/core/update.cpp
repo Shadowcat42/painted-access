@@ -222,6 +222,7 @@ State parse_state(std::string_view text) {
         const auto v = parse_version(line.substr(eq + 1));
         if (key == "skipped") s.skipped = v;
         else if (key == "installing") s.installing = v;
+        else if (key == "requested") s.requested = v;
     }
     return s;
 }
@@ -230,6 +231,7 @@ std::string state_text(const State& s) {
     std::string out = "# Painted Access updater state. Delete this file to forget a skipped version.\n";
     if (s.skipped) out += "skipped = " + s.skipped->str() + "\n";
     if (s.installing) out += "installing = " + s.installing->str() + "\n";
+    if (s.requested) out += "requested = " + s.requested->str() + "\n";
     return out;
 }
 

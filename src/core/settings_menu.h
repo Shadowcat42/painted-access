@@ -26,6 +26,7 @@ struct MenuReply {
     bool changed = false;   // the config changed: save and apply it
     bool closed = false;    // the menu closed itself (Back at the top)
     bool help = false;      // speak the help (the Help entry)
+    bool check_updates = false;  // look for a new version now
     int play_cue = -1;      // play this sound cue (an index into strings::cue_names): the glossary
 };
 
@@ -57,7 +58,7 @@ private:
         Dialogue, Subtitles, GlossaryCue,
         Explore, ExploreWalls, ExploreThings, ExplorePeople, ExploreExits, ExploreTraversal, ExploreBreakables,
         WiderWindows, PressCue, PressLead, StrikeReach, StrikePing, EnemiesStay, Awareness,
-        UpdateCheck
+        UpdateCheck, CheckNow
     };
     struct Item {
         Id id;

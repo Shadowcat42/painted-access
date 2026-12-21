@@ -59,6 +59,9 @@ tools\package.ps1 -Version 0.2.0
   and ends the game process. The helper waits for the game to exit, runs the installer elevated
   with `/VERYSILENT /DIR=<game folder> /LOG=paintedaccess-install.log`, deletes it, and starts the
   game again (through Steam when Steam started it).
+- "Check for updates now" in the settings menu (`update::check_now`) only speaks its answer. It
+  records `requested = <version>`, and the next start then checks and asks whatever the `check`
+  setting or an earlier skip says, with longer timeouts. The request is spent when the dialog opens.
 - At the next start, if the version is still older than `installing`, the mod says the update
   didn't install.
 - While the repository is private, GitHub answers 404, which the log records as "no releases visible".
