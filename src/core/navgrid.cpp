@@ -73,11 +73,14 @@ std::string_view move_id(Move m) {
         case Move::Grapple: return "grapple";
         case Move::Climb: return "climb";
         case Move::Door: return "door";
+        case Move::Ride: return "ride";
     }
     return "?";
 }
 
-bool is_link_move(Move m) { return m == Move::ShortJump || m == Move::Ladder || m == Move::Rope || m == Move::Grapple || m == Move::Climb || m == Move::Door; }
+bool is_link_move(Move m) {
+    return m == Move::ShortJump || m == Move::Ladder || m == Move::Rope || m == Move::Grapple || m == Move::Climb || m == Move::Door || m == Move::Ride;
+}
 
 std::string_view status_id(PlanStatus s) {
     switch (s) {

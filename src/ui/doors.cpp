@@ -23,6 +23,8 @@ constexpr std::string_view kHandDoor = "BP_GPE_ManorInsideDoor_C";
 constexpr std::string_view kDoubleDoor = "BP_GPE_DoubleDoors_Base_C";
 constexpr std::string_view kGate = "BP_GPE_Portcullis_C";
 constexpr std::string_view kBarrier = "BP_GPE_ChromaDoor_C";
+// The siege towers' doors (Forgotten Battlefield, the Monolith): swing a quarter turn on a side hinge.
+constexpr std::string_view kSiege = "BP_GPE_SiegeDoor_C";
 
 // Doors whose locked side the player has tried: nothing shows it before that.
 std::set<std::string> g_tried;
@@ -80,7 +82,7 @@ bool on_locked_side(Obj door) {
 }  // namespace
 
 bool is_door(Obj a) {
-    for (auto cls : {kHandDoor, kDoubleDoor, kGate, kBarrier}) {
+    for (auto cls : {kHandDoor, kDoubleDoor, kGate, kBarrier, kSiege}) {
         if (engine::is_a(a, cls)) return true;
     }
     return false;
@@ -101,6 +103,16 @@ std::string_view switch_name(Obj a) {
 bool switch_used(Obj a) { return engine::bool_prop(a, "HasActivatedGPEs").value_or(false); }
 
 bool listed(Obj a) {
+    if (engine::is_a(a, kSiege)) {
+        // The Forgotten Battlefield's pair, hinged 9.4 m apart, are the two leaves of one door.
+        const auto at = location(a, "K2_GetActorLocation");
+        const std::string own = engine::name(a);
+        for (Obj o : engine::actors_of_class(a, kSiege)) {
+            const auto there = location(o, "K2_GetActorLocation");
+            if (at && there && flat(*at, *there) < 1200 && std::fabs(at->z - there->z) < 200 && engine::name(o) < own) return false;
+        }
+        return true;
+    }
     if (!engine::is_a(a, kGate)) return true;
     if (!looks_like_gate(a)) return false;
     // One entry for a gate of several grilles: the first by name.
@@ -167,6 +179,7 @@ void on_moved(Obj a) {
     if (at && state(a) != State::Open) route::shut_at(*at);
     route::ground_changed(a);
     if (!b || !at) return;
+    if (engine::is_a(a, kSiege) && !listed(a)) return;  // the other leaf says it
     const double d = flat(b->feet, *at);
     const bool known = !engine::is_a(a, kGate) || looks_like_gate(a);
     const std::string_view word = known ? state_word(a) : std::string_view();
@@ -183,7 +196,7 @@ void on_moved(Obj a) {
 
 std::vector<Obj> all(Obj pawn) {
     std::vector<Obj> out;
-    for (auto cls : {kHandDoor, kDoubleDoor, kGate, kBarrier}) {
+    for (auto cls : {kHandDoor, kDoubleDoor, kGate, kBarrier, kSiege}) {
         for (Obj a : engine::actors_of_class(pawn, cls)) {
             if (!engine::bool_prop(a, "bHidden").value_or(false) && listed(a)) out.push_back(a);
         }
@@ -192,7 +205,8 @@ std::vector<Obj> all(Obj pawn) {
 }
 
 std::vector<Way> ways(Obj a) {
-    if (state(a) == State::Open) return {};
+    // A siege door's bounds take in its gears and the tower's walls: no telling its two sides from them.
+    if (state(a) == State::Open || engine::is_a(a, kSiege)) return {};
     const auto at = location(a, "K2_GetActorLocation");
     if (!at) return {};
     auto beside = [](const Vec3& c, double ux, double uy, double d) { return Vec3{c.x + ux * d, c.y + uy * d, c.z}; };
@@ -276,7 +290,7 @@ std::string_view room_of(const Vec3& at, Obj thing) {
 std::optional<Near> shut_near(const Vec3& feet, Obj pawn) {
     std::optional<Near> best;
     double best_d = 400;
-    for (auto cls : {kHandDoor, kDoubleDoor, kGate, kBarrier}) {
+    for (auto cls : {kHandDoor, kDoubleDoor, kGate, kBarrier, kSiege}) {
         for (Obj a : engine::actors_of_class(pawn, cls)) {
             const auto at = location(a, "K2_GetActorLocation");
             if (!at || std::fabs(at->z - feet.z) > 250) continue;

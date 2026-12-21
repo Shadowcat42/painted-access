@@ -480,7 +480,7 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     // Doors open Blueprint to Blueprint too; the end of their movement passes through the hook. Other
     // actors share the first name, so doors::on_moved checks the class.
     for (const char* f : {"Timeline__FinishedFunc", "TimelineDoorsAnimation__FinishedFunc", "Timeline_UpAnimation__FinishedFunc",
-                          "Timeline_DownAnimation__FinishedFunc", "MaterialParams__FinishedFunc"}) {
+                          "Timeline_DownAnimation__FinishedFunc", "MaterialParams__FinishedFunc", "TimelineReverse__FinishedFunc"}) {
         engine::watch_function(f, kDoorMoved);
     }
     // Story parts of a level (the Curator's training, with the wall that shuts the manor's way out).

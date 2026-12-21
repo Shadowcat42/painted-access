@@ -159,6 +159,7 @@ void stop();                                         // silently
 void ground_changed(Obj thing);  // this moved or let the player through: map the ground round it again, and replan
 void level_part_changed();       // the game put in or took out a part of the level
 void on_platform(Obj platform);  // a jellyfish set off or stopped: its invisible walls went on or off
+std::string_view ride_name(Obj platform);  // a platform the player rides, by what it looks like
 void shut_at(const engine::Vec3& at);  // a way through there closed: walked ground no longer counts
 void log_where(std::string_view what);
 void set_spots_path(const std::filesystem::path& p);  // paintedaccess_spots.txt: places to log the real collision at

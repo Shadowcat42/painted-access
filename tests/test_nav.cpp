@@ -1047,6 +1047,34 @@ TEST_CASE("a shut door: the survey sees past it, a route doesn't go through it")
     CHECK(plan(w, g, p, {100, 500, 0}, {1500, 500, 0}) == PlanStatus::Partial);
 }
 
+TEST_CASE("a ride is taken to its other end, even where the ground isn't loaded") {
+    CHECK(is_link_move(Move::Ride));
+    CHECK((move_id(Move::Ride) == "ride"));
+    TestWorld w = two_rooms();
+    NavGrid g;
+    Link ride;
+    ride.from = {700, 500, 80};  // the middle of its interaction range, over the floor
+    ride.to = {1500, 500, 80};
+    ride.move = Move::Ride;
+    ride.radius = 115;
+    ride.id = 5;
+    g.set_links({ride});
+    Planner p;
+    REQUIRE(plan(w, g, p, {100, 500, 0}, {1300, 500, 0}) == PlanStatus::Found);
+    CHECK(has_move(p.route(), Move::Ride));
+    // 400 m off, with nothing there to stand on yet: the way to a target there is the ride.
+    ride.to = {40000, 500, 9080};
+    g.set_links({ride});
+    PlanRequest r;
+    r.start = {100, 500, 0};
+    r.set_target({41000, 500, 9000});
+    p.start(g, r);
+    while (p.run(w) == PlanStatus::Searching) {}
+    CHECK(p.run(w) == PlanStatus::Partial);
+    REQUIRE(has_move(p.route(), Move::Ride));
+    CHECK(p.route().back().link == 5);
+}
+
 TEST_CASE("a door that opens from one side only is used from that side") {
     TestWorld w = two_rooms();
     NavGrid g;

@@ -37,6 +37,8 @@ Some of it was changed again later, so older entries may no longer be true.
   settings menu's new Updates category, or with `[updates] check` in the ini. Check for updates now,
   in the same category, looks during play and says whether there's a newer version; the window then
   comes up the next time you start the game.
+- With Read conversations or Read subtitles off, repeat last line (hold Select and press Circle,
+  or F3) still says the last line you missed, if nothing else was said since.
 - Guide and autowalk find ways that go out past the target and come back, such as a grapple point
   beyond an enemy down in a pit. They used to lead to a dead end.
 - Buttons on this screen: hold Select and press D-pad down, or press F7, to hear every button the
@@ -90,6 +92,11 @@ Some of it was changed again later, so older entries may no longer be true.
   it used to press too early and give up.
 - Guide and autowalk say what's in the way before setting off: "no way found, it's 3 metres below.
   Again to try anyway." They check the ground again before saying it.
+- Theoretical, not tried in the game yet: routes use elevators, hot-air balloons, locomotives and
+  Sirène's jellyfish. Autowalk gets on, starts the ride and carries on from where it ends; guide says
+  when to press the button. The scanner lists each by name.
+- Theoretical too: the siege towers' doors are listed, open or closed, and routes go through once one
+  has opened.
 - Routes go through doors from the side they open from. Autowalk opens them; guide says to.
 - Anywhere you've walked counts as walkable from then on.
 - The manor: rooms are named when you come in, and things in them say which room once you've been there.
@@ -166,7 +173,7 @@ Some of it was changed again later, so older entries may no longer be true.
   - Wider dodge and parry windows: as wide as on Story difficulty, whatever difficulty you play.
   - Dodge and parry cue (test version): a sound just before an enemy's hit lands, with its own sound
     for hits you have to jump and the usual gradient sound for gradient attacks. Set how long before
-    the hit it comes; 300 milliseconds to start with. It knows 573 attacks; projectiles and some
+    the hit it comes; 300 milliseconds to start with. It knows 594 attacks; projectiles and some
     others have no cue yet, so silence doesn't mean you're safe.
   - Longer strike reach: your strike in the world reaches twice as far and wide.
   - Strike range ping: a ping (strike.wav) from the nearest enemy you could strike, from its

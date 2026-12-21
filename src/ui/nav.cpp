@@ -255,6 +255,8 @@ int category_of(Obj o) {
     else if (engine::is_a(o, "BP_DamageableLevelElement_Parent_C")) cat = kObjects;
     // The world map's bridges: a plain Actor with the interaction interface.
     else if (engine::is_a(o, "BP_GPE_InteractibleBridge_C")) cat = kObjects;
+    // Elevators, balloons and locomotives to ride: plain Actors too.
+    else if (engine::is_a(o, "BP_GPE_InteractibleMovingPlatform_C")) cat = kObjects;
     // Paint cages: a plain Actor, so nothing above catches it. Their locks are interaction objects.
     else if (engine::is_a(o, "BP_PaintCage_C")) cat = kObjects;
     // Doors and gates that a switch or the story opens: plain Actors too.
@@ -520,7 +522,7 @@ std::string label_for(Obj a, int cat) {
                 break;
             }
             if (engine::is_a(a, "BP_GPE_InteractibleMovingPlatform_C")) {
-                mb.add(strings::moving_platform);
+                mb.add(route::ride_name(a));
                 break;
             }
             if (doors::is_door(a) || doors::is_switch(a)) {

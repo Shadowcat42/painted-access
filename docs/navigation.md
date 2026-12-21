@@ -457,13 +457,44 @@ assets/doors/manor and all); untested in game.
 - **Switches** (`BP_InteractionObject_Lever`): in the manor a pan, a bust, a candlestick, ornaments
   and a book. Named by their model (`strings::switch_meshes`); `HasActivatedGPEs` is "used".
 - The end of a door's timeline passes the hook: the ground is mapped afresh and the state said.
-- Left out: `BP_GPE_SiegeDoor` (a rotating object) and the doors that are level changes.
+- **Siege doors** (`BP_GPE_SiegeDoor`, 2026-12-21, theoretical: not tried in the game): two in the Forgotten
+  Battlefield, 9.4 m apart, listed as one door; one in the Monolith's climb. Each swings 90 degrees on a
+  side hinge over its `Timeline` or `TimelineReverse`, whose end maps the ground afresh and says the state.
+  No `Move::Door` links: their bounds take in gears and tower walls. What opens them isn't known: no other
+  object in the two levels names them (searched), nor does anything in Cinematics, Gameplay or Narrative.
+- Left out: the doors that are level changes.
 - **Ways through** (`doors::ways`): each door that isn't open gives links (`Move::Door`) 1.3 m either
   side. A hand door is a real link from the side it opens from, and a `shut` one back. Worked doors
   are `shut` both ways. Routes never take a shut link; only a survey looks past it. One manor door
   has its box over the doorway itself and gets no link.
 - Auto-walk at a door: walks up until the game offers the door, presses Square, waits 2 s from the
   moment it counts as open, then plans again through the gap.
+
+### Rides (2026-12-21, theoretical)
+
+**Theoretical**: built from the game's scripts and level data alone. No ride has been taken with it in the game.
+
+Platforms the player rides (`BP_GPE_InteractibleMovingPlatform`), read from the scripts and level data
+(assets/rides, k/*.txt decompiled). Two elevators in Clea's Flying House, five hot-air balloons in the
+Reacher, three locomotives in Verso's Drafts, five jellyfish (`BP_GPE_Jellyfish`, a child class) in Sirene.
+
+- **The script**: interact within `InteractionRange` (100 cm; 144 on a balloon) → the player is attached to
+  the platform (`AttachPlayerToPlatform`), movement off → it runs its `MovingSpline` to the other end (6 s
+  for an elevator, 15-50 s for the rest) → the player is let go. It goes back the same way. A locomotive
+  can't be used again until the player is 2.5 or 9 m away and it has turned round.
+- **Link** (`Move::Ride`): from the end the platform is at to the other, only while the game says it can be
+  used (`IsInteractionAvailable`). Its radius is the button's reach and 50 cm more: on a jellyfish the
+  dancer in the middle leaves a ring 86-131 cm out to stand in, narrower than the map's columns.
+- **Calling one**: a free-aim shot sends a jellyfish to the end of its track nearer the player
+  (`GetDestinationForAimTarget`). A shot reaches 180 m (`AimReach`) and the ends of all five tracks are over
+  200 m apart, so routes don't count on it. The others have no such thing in their scripts. `InitSpline`
+  (a first hop after a shot) is on for none of the five.
+- **Being aboard** is being attached to one (`Me::ride`), and counts as a move of the game's, like a ladder.
+- **Its end** (`ride_frame`), whether guide, autowalk or the player began it: the ground at both ends is
+  mapped again and the route planned from there. An elevator's invisible walls stay up until its barriers
+  are down, so that's waited for (10 s at most).
+- **Far ends**: some rides end over 400 m away, where the ground isn't loaded. A route to something there
+  is a partial one that ends with the ride, and is planned again on arrival.
 
 ### What can be walked to: the survey (2026-12-20)
 

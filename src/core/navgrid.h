@@ -36,7 +36,7 @@ double flat_distance(const P3& a, const P3& b);
 // within 2 m, and that skipped the whole detour, straight back into the gap (Lumière, 2026-12-14).
 bool on_next_leg(const P3& feet, const P3& wp, const P3& next);
 
-enum class Move : uint8_t { Walk, Drop, Mantle, Jump, SprintJump, ShortJump, Ladder, Rope, Grapple, Climb, Door };
+enum class Move : uint8_t { Walk, Drop, Mantle, Jump, SprintJump, ShortJump, Ladder, Rope, Grapple, Climb, Door, Ride };
 std::string_view move_id(Move m);  // for the log
 bool is_link_move(Move m);         // one of the game's own traversal points
 

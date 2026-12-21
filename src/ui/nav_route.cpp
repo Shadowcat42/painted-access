@@ -61,6 +61,10 @@ std::optional<Vec3> component_location(Obj c) {
 
 // ---- The player ----
 
+// Platforms the player rides from one end of their track to the other: elevators, the Reacher's balloons,
+// the locomotives in Verso's Drafts, Sirene's jellyfish (a child class).
+constexpr std::string_view kRide = "BP_GPE_InteractibleMovingPlatform_C";
+
 struct Me {
     Obj pawn, controller, movement;
     Vec3 pos;   // the capsule's centre
@@ -69,7 +73,8 @@ struct Me {
     double half_height = 90, radius = 35;
     Vec3 velocity;
     bool falling = false;
-    bool custom = false;  // a ladder, climb, rope, grapple or short jump is moving us
+    bool custom = false;  // a ladder, climb, rope, grapple, short jump or ride is moving us
+    Obj ride;             // the platform we're attached to, riding it
     Obj climb;               // the character's BP_ClimbingComponent
     uint8_t climb_state = 0; // its CurrentState: 0 not climbing, 1 getting on, 2 on a hold (the stick moves on), 3 moving, 5 getting off
 };
@@ -117,6 +122,11 @@ std::optional<Me> me() {
     m.custom = engine::bool_prop(m.pawn, "IsUsingShortJump").value_or(false) ||
                engine::bool_prop(m.pawn, "IsClimbing").value_or(false) ||
                call_bool(m.pawn, "IsInCustomMovement").value_or(false) || m.climb_state != 0;
+    // A ride attaches the player to its platform from the button until it arrives (AttachPlayerToPlatform).
+    if (engine::Call p(m.pawn, "GetAttachParentActor"); p && p.invoke()) {
+        if (Obj a = p.obj(); a && engine::is_a(a, kRide)) m.ride = a;
+    }
+    m.custom = m.custom || m.ride;
     return m;
 }
 
@@ -591,6 +601,35 @@ void collect_links(const Me& m) {
         for (int i : c.holds) out.back().holds.push_back({holds[i].actor, holds[i].hold.pos});
         out.back().exit_up = core::exits_up(last);
     }
+    // Rides, from the end the platform is at to the other. Only while the game offers it: not as it moves,
+    // nor while a locomotive waits for the player to walk off so it can turn round.
+    engine::set_stage("links: rides");
+    for (Obj a : engine::actors_of_class(m.pawn, kRide)) {
+        engine::Call free(a, "IsInteractionAvailable");
+        if (!free || !free.invoke() || !free.boolean("Available").value_or(false)) continue;
+        Obj spline = engine::obj_prop(a, "MovingSpline"), range = engine::obj_prop(a, "InteractionRange");
+        const int last = static_cast<int>(engine::call_number(spline, "GetNumberOfSplinePoints", "ReturnValue").value_or(0)) - 1;
+        auto end = [&](int i) -> std::optional<Vec3> {
+            engine::Call c(spline, "GetLocationAtSplinePoint");
+            if (!c) return std::nullopt;
+            c.number_arg("PointIndex", i).number_arg("CoordinateSpace", 1);  // 1: world
+            return c.invoke() ? c.vec() : std::nullopt;
+        };
+        const auto at = component_location(engine::obj_prop(a, "AttachPoint")), board = component_location(range);
+        const auto e0 = last > 0 ? end(0) : std::nullopt, e1 = last > 0 ? end(last) : std::nullopt;
+        if (!at || !board || !e0 || !e1) {
+            log::write("nav", std::format("ride {} [{}]: its track isn't readable", engine::name(a), engine::class_name(a)));
+            continue;
+        }
+        auto gap = [&](const Vec3& e) { return std::hypot(e.x - at->x, e.y - at->y, e.z - at->z); };
+        const Vec3& here = gap(*e0) <= gap(*e1) ? *e0 : *e1;
+        const Vec3& there = gap(*e0) <= gap(*e1) ? *e1 : *e0;
+        const Vec3 to{there.x + board->x - here.x, there.y + board->y - here.y, there.z + board->z - here.z};
+        const double r = engine::call_number(range, "GetScaledSphereRadius", "ReturnValue").value_or(100);
+        // Offered once the body touches the sphere, and half a metre more: auto-walk goes on until it is. On a
+        // jellyfish the dancer in the middle leaves a ring 86 to 131 cm out, which the map's 50 cm columns can miss.
+        add_link(out, a, Move::Ride, *board, to, r + m.radius + 50);
+    }
     // Doors that aren't open. From the side it opens from, a door is a way on; from the other, or one
     // a switch works, only a survey looks past it, to say what's behind it.
     engine::set_stage("links: doors");
@@ -936,6 +975,8 @@ uint64_t refused_when = 0;
 
 std::string button(core::Button b) { return std::string(g_cfg.button_name(b)); }
 
+const LinkInfo* link_info(int id);
+
 std::string move_words(size_t i) {
     const auto& w = g_r.wps[i];
     const auto& from = g_r.wps[i - 1];
@@ -957,6 +998,10 @@ std::string move_words(size_t i) {
         case Move::Grapple: return strings::use_point(strings::grapple_point, "", button(core::Button::Square));
         case Move::Climb: return strings::use_point(strings::climbing_wall, dir, button(core::Button::Square));
         case Move::Door: return strings::open_door(button(core::Button::Square));
+        case Move::Ride: {
+            const LinkInfo* li = link_info(w.link);
+            return strings::use_point(ride_name(li ? engine::resolve(li->actor) : Obj{}), dir, button(core::Button::Square));
+        }
         default: return {};
     }
 }
@@ -1569,6 +1614,8 @@ void climb_walk_frame(const Me& m, const LinkInfo& li) {
     input::set_walk_stick(true, static_cast<float>(x), static_cast<float>(y));
 }
 
+void map_changed(const Me& m);
+
 // The ground a thing that moved was met on, and the ground where it is now.
 void forget_round(Obj a) {
     if (const auto it = g_thing_at.find(a.p); it != g_thing_at.end()) {
@@ -1628,6 +1675,77 @@ void door_walk_frame(const Me& m, const LinkInfo& li, Obj door) {
     }
     stick_towards(bearing_to(m, middle));
     if (now - g_r.act_at > 8000) fail_move(m, "the door's prompt didn't come up");
+}
+
+// Auto-walk at a ride: onto it until the game offers it, interact, then stand still. Its end is ride_frame's.
+void ride_walk_frame(const Me& m, const LinkInfo& li, Obj platform) {
+    const uint64_t now = now_ms();
+    if (m.ride && g_r.act != Act::InMove) {
+        g_r.act = Act::InMove;
+        g_r.act_at = now;
+        log::write("nav", "ride: aboard");
+    }
+    if (g_r.act == Act::InMove) {
+        input::set_walk_stick(true, 0, 0);
+        return;
+    }
+    Obj sys = engine::obj_prop(m.controller, "BP_InteractionSystem");
+    const bool offered = sys && engine::interface_prop(sys, "ActiveInteraction") == platform && call_bool(sys, "CanPlayerProcessInteraction").value_or(false);
+    if (offered && (g_r.act == Act::None || now - g_r.act_at > 3000)) {
+        if (g_r.presses >= 3) {
+            fail_move(m, "the ride didn't start");
+            return;
+        }
+        ++g_r.presses;
+        input::set_walk_stick(true, 0, 0);
+        input::press_button(core::Button::Square, 150);
+        g_r.act = Act::Pressed;
+        g_r.act_at = now;
+        log::write("nav", std::format("ride: interact pressed at {:.0f} cm from its middle", flat(m.feet, li.link.from)));
+        return;
+    }
+    if (g_r.act == Act::Pressed) {
+        input::set_walk_stick(true, 0, 0);
+        if (now - g_r.act_at > 6000) fail_move(m, "the ride didn't start");
+        return;
+    }
+    stick_towards(bearing_to(m, li.link.from), flat(m.feet, li.link.from) < 200 ? 0.5 : 1.0);
+    if (now - g_r.act_at > 8000) fail_move(m, "the ride's prompt didn't come up");
+}
+
+// A ride's end, whoever pressed the button: the ground at both ends is mapped again (the platform left one
+// and stands at the other), and a route goes on from here. An elevator's invisible walls stay up until its
+// barriers are down, so that's waited for.
+void ride_frame(const Me& m) {
+    static engine::Ref platform;
+    static P3 from;
+    static uint64_t ended = 0;
+    if (m.ride) {
+        if (!(engine::ref(m.ride) == platform)) {
+            platform = engine::ref(m.ride);
+            from = p3(m.feet);
+            log::write("nav", std::format("ride: {} [{}] sets off from {:.0f} {:.0f} {:.0f}", engine::name(m.ride), engine::class_name(m.ride), from.x,
+                                          from.y, from.z));
+        }
+        ended = 0;
+        return;
+    }
+    if (platform == engine::Ref{}) return;
+    const uint64_t now = now_ms();
+    if (!ended) ended = now;
+    Obj a = engine::resolve(platform);
+    if (a && now - ended < 10000 && engine::bool_prop(a, "InvisibleWallsActivated").value_or(false)) return;
+    log::write("nav", std::format("ride: over at {:.0f} {:.0f} {:.0f}, free to go after {} ms", m.feet.x, m.feet.y, m.feet.z, now - ended));
+    platform = {};
+    ended = 0;
+    g_grid.forget_near(from, 1500);
+    if (a) forget_round(a);
+    if (g_r.active) {
+        reset_act();
+        g_r.wps.clear();
+        g_r.next = 0;
+    }
+    map_changed(m);
 }
 
 // Auto-walk: one frame of the leg towards waypoint `next`.
@@ -1776,6 +1894,10 @@ void walk_frame(const Me& m) {
     }
     if (to.move == Move::Door) {
         door_walk_frame(m, *li, actor);
+        return;
+    }
+    if (to.move == Move::Ride) {
+        ride_walk_frame(m, *li, actor);
         return;
     }
     const double reach = to.move == Move::Grapple ? li->link.radius : 90;
@@ -2757,6 +2879,14 @@ void ground_changed(Obj a) {
     if (const auto m = me()) map_changed(*m);
 }
 
+std::string_view ride_name(Obj a) {
+    if (a && engine::is_a(a, "BP_GPE_Lift_Elevator_C")) return strings::ride_elevator;
+    if (a && engine::is_a(a, "BP_GPE_Lift_Reacher_C")) return strings::ride_balloon;
+    if (a && engine::is_a(a, "BP_GPE_MovingLocomotive_C")) return strings::ride_locomotive;
+    if (a && engine::is_a(a, "BP_GPE_Jellyfish_C")) return strings::ride_jellyfish;
+    return strings::moving_platform;
+}
+
 void on_platform(Obj a) {
     if (!engine::is_a(a, "BP_GPE_Jellyfish_C")) return;
     log::write("nav", std::format("platform {} set off or stopped", engine::name(a)));
@@ -2789,6 +2919,8 @@ void frame() {
     if (slow_tick) spots_frame(*m);
     engine::set_stage("nav: bridges");
     if (slow_tick) bridges_frame(*m);
+    engine::set_stage("nav: rides");
+    if (slow_tick) ride_frame(*m);
     if (g_r.active) {
         engine::set_stage("nav: route");
         if (slow_tick) route_frame(*m);
@@ -2983,7 +3115,7 @@ std::vector<TraversalPoint> traversal_points(const Body& b) {
         out.push_back({actor, at, jump, grapple, reach, reach_height});
     };
     for (const auto& l : g_links) {
-        if (l.link.move == Move::Door) continue;  // explore has doors of its own
+        if (l.link.move == Move::Door || l.link.move == Move::Ride) continue;  // explore has these of its own
         Vec3 at{l.link.from.x, l.link.from.y, l.link.from.z};
         if (l.link.move == Move::Grapple) {
             // Only from its take-off side: nearer the throw area than the landing spot. Grapples

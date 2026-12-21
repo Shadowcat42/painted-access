@@ -404,6 +404,11 @@ inline constexpr std::string_view smoke_blue = "blue smoke";
 inline constexpr std::string_view chest = "Chest";
 inline constexpr std::string_view gramophone = "Gramophone";
 inline constexpr std::string_view moving_platform = "Moving platform";
+// Platforms the player rides, by what they look like.
+inline constexpr std::string_view ride_elevator = "Elevator";
+inline constexpr std::string_view ride_balloon = "Hot-air balloon";
+inline constexpr std::string_view ride_locomotive = "Locomotive";
+inline constexpr std::string_view ride_jellyfish = "Jellyfish";  // as in world_target_words
 // The map screen.
 inline std::string map_opened(size_t places) {
     return places == 0 ? std::string("Map, no places on it yet") : std::format("Map, {} {}", places, places == 1 ? "place" : "places");
