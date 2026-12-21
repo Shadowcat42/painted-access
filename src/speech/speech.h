@@ -40,9 +40,12 @@ void speak(std::string_view utf8, Kind kind);
 void note_input(bool new_press);
 // Counts new presses: compare two readings to tell whether the player pressed anything in between.
 uint64_t press_count();
-// The last line given to speak (for "repeat last line"); empty if none yet.
+// The last line given to speak or remember (for "repeat last line"); empty if none yet.
 std::string last_line();
-// True if exactly this line was given to speak within the last `ms` milliseconds.
+// Keeps a line for "repeat last line" without speaking it: dialogue and subtitles the player
+// turned off, so a missed line can still be heard on request. Logged as [remember].
+void remember(std::string_view utf8);
+// True if exactly this line was given to speak (not remember) within the last `ms` milliseconds.
 bool said_recently(std::string_view utf8, uint64_t ms);
 
 void stop();

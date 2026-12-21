@@ -50,7 +50,7 @@ and marks, Battle and menu pages, General.
 | objective (story point) | D-pad right | F8 |
 | settings menu (anywhere) | Start | F2 |
 | help (every binding), outside battle; also the settings menu's last entry | none | F1 |
-| repeat last line (anywhere) | Circle | F3 |
+| repeat last line (anywhere); includes conversation and subtitle lines turned off in settings | Circle | F3 |
 | buttons on this screen (anywhere): every prompt the game shows there | D-pad down | F7 |
 | reset speech | L3 | F9 |
 | next / previous fighter, in battle (review lists); next / previous section on the victory screen and the menu pages (character, skills, skill tree, pictos) | right stick right / left | `]` / `[` |

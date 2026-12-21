@@ -363,7 +363,11 @@ void subtitle_frame() {
         const engine::Ref r = engine::ref(line);
         now.emplace_back(r, text);
         const bool said = std::any_of(g_sub_said.begin(), g_sub_said.end(), [&](const auto& p) { return p.first == r && p.second == text; });
-        if (said || !g_read_subtitles) continue;
+        if (said) continue;
+        if (!g_read_subtitles) {
+            speech::remember(text);  // turned off, but still there for "repeat last line"
+            continue;
+        }
         log::write("screen", std::format("subtitle -> \"{}\"", text));
         if (!speech::said_recently(text, 8000)) speech::speak(text, speech::Kind::Event);
     }
@@ -411,8 +415,11 @@ void check(Watch& w, Obj obj) {
         g_sheet_said = text;
     }
     const bool conversation = engine::is_a(obj, "WBP_DialogueContainer_C");
-    if (!g_read_dialogue && conversation) return;  // the player turned it off
-    if (!g_read_subtitles && engine::is_a(obj, "WBP_DialogNotifLine_C")) return;
+    // Turned off by the player: not said, but kept for "repeat last line".
+    if ((!g_read_dialogue && conversation) || (!g_read_subtitles && engine::is_a(obj, "WBP_DialogNotifLine_C"))) {
+        speech::remember(text);
+        return;
+    }
     log::write("screen", std::format("{} -> \"{}\"", w.spec->cls, text));
     // A new conversation line cuts off the last one, so skipping through (on a replay) keeps up.
     // Other screens' titles answer the press that opened them (or queue if the game opened them);

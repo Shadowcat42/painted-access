@@ -190,32 +190,45 @@ void note_input(bool new_press) {
 uint64_t press_count() { return g_presses.load(); }
 
 namespace {
+struct Line {
+    uint64_t at;
+    std::string text;
+    bool spoken;  // false: only remembered (speech::remember)
+};
 std::mutex g_history_mutex;
-std::deque<std::pair<uint64_t, std::string>> g_history;  // newest last
+std::deque<Line> g_history;  // newest last
+
+void add_history(std::string text, bool spoken) {
+    std::lock_guard lock(g_history_mutex);
+    g_history.push_back({GetTickCount64(), std::move(text), spoken});
+    if (g_history.size() > 16) g_history.pop_front();
+}
 }  // namespace
 
 std::string last_line() {
     std::lock_guard lock(g_history_mutex);
-    return g_history.empty() ? std::string() : g_history.back().second;
+    return g_history.empty() ? std::string() : g_history.back().text;
 }
 
 bool said_recently(std::string_view utf8, uint64_t ms) {
     const uint64_t now = GetTickCount64();
     std::lock_guard lock(g_history_mutex);
-    for (const auto& [at, text] : g_history) {
-        if (now - at <= ms && text == utf8) return true;
+    for (const auto& l : g_history) {
+        if (l.spoken && now - l.at <= ms && l.text == utf8) return true;
     }
     return false;
+}
+
+void remember(std::string_view utf8) {
+    if (utf8.empty()) return;
+    log::write("remember", std::string(utf8));
+    add_history(std::string(utf8), false);
 }
 
 void speak(std::string_view utf8, Kind kind) {
     if (utf8.empty()) return;
     std::string text(utf8);
-    {
-        std::lock_guard lock(g_history_mutex);
-        g_history.emplace_back(GetTickCount64(), text);
-        if (g_history.size() > 16) g_history.pop_front();
-    }
+    add_history(text, true);
     bool interrupt = kind == Kind::Urgent;
     if (kind == Kind::Answer) {
         const uint64_t input = g_input_at.load();
