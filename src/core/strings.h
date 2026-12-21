@@ -295,6 +295,7 @@ inline constexpr std::string_view cat_assists = "Assists";
 inline constexpr std::string_view cat_pad_commands = "Controller commands";
 inline constexpr std::string_view cat_key_commands = "Keyboard commands";
 inline constexpr std::string_view cat_glossary = "Sound glossary";
+inline constexpr std::string_view cat_updates = "Updates";
 // The command categories' groups.
 inline constexpr std::string_view group_navigation = "Navigation";
 inline constexpr std::string_view group_explore = "Explore and marks";
@@ -330,6 +331,7 @@ inline constexpr std::string_view set_strike_reach = "Longer strike reach";
 inline constexpr std::string_view set_strike_ping = "Strike range ping";
 inline constexpr std::string_view set_enemies_stay = "Enemies don't wander";
 inline constexpr std::string_view set_awareness = "Enemy awareness";
+inline constexpr std::string_view set_update_check = "Check for updates when the game starts";
 // In Awareness's order.
 inline constexpr std::array<std::string_view, 3> awareness_values = {"normal", "reduced", "none"};
 // In ClimbGuide's order.
@@ -587,5 +589,30 @@ inline constexpr std::string_view marks_unsaved = "Couldn't save the marks file.
 inline constexpr std::string_view char_space = "space";
 inline constexpr std::string_view text_blank = "blank";
 inline constexpr std::string_view text_full = "Name is full";
+
+// ---- Updater (src/update/: a Windows dialog before the game window, read by the screen reader) ----
+inline constexpr std::string_view update_title = "Painted Access update";
+inline std::string update_available(std::string_view latest, std::string_view installed) {
+    return std::format("Painted Access {} is available. You have {}.", latest, installed);
+}
+inline std::string update_version_heading(std::string_view version) { return std::format("Version {}", version); }
+// Dialog controls; '&' marks the access key.
+inline constexpr std::string_view update_changes_label = "&Changes";
+inline constexpr std::string_view update_install = "&Update and restart";
+inline constexpr std::string_view update_skip = "&Skip this version";
+inline constexpr std::string_view update_later = "&Not now";
+inline constexpr std::string_view update_downloading = "Downloading...";
+inline std::string update_download_failed(std::string_view reason) {
+    return std::format("The update could not be downloaded: {}. The game will start with this version.", reason);
+}
+inline constexpr std::string_view update_bad_checksum = "the file didn't match its checksum";
+inline constexpr std::string_view update_no_helper = "the installer could not be started";
+// Spoken at the next start when an update was started but the version didn't change.
+inline std::string update_install_failed(std::string_view wanted, std::string_view running) {
+    return std::format(
+        "The update to Painted Access {} didn't install, so you're still on {}. paintedaccess-install.log next to the mod "
+        "says why.",
+        wanted, running);
+}
 
 }  // namespace e33::strings

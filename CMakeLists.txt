@@ -20,6 +20,20 @@ add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 # Ninja's parallel compiles; the linker gathers it into the PDB.
 add_compile_options("$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Z7>")
 
+# ---- Version: from the release tag (tools/build.ps1 -Version); local builds are dev builds, which
+# never update themselves. See docs/releasing.md.
+set(PA_VERSION "0.0.0-dev" CACHE STRING "Painted Access version, MAJOR.MINOR.PATCH[-suffix]")
+if(NOT PA_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)(-[0-9A-Za-z.-]+)?$")
+    message(FATAL_ERROR "PA_VERSION must look like 1.2.3 or 1.2.3-beta.1, not '${PA_VERSION}'.")
+endif()
+set(PA_VERSION_MAJOR ${CMAKE_MATCH_1})
+set(PA_VERSION_MINOR ${CMAKE_MATCH_2})
+set(PA_VERSION_PATCH ${CMAKE_MATCH_3})
+set(PA_GENERATED ${CMAKE_BINARY_DIR}/generated)
+configure_file(src/version.h.in ${PA_GENERATED}/version.h @ONLY)
+configure_file(src/loader/version.rc.in ${PA_GENERATED}/version.rc @ONLY)
+message(STATUS "Painted Access version ${PA_VERSION}")
+
 # ---- Pure core: no Windows, no engine. Unit-tested. ----
 add_library(e33core STATIC
     src/core/text.cpp
@@ -39,6 +53,8 @@ add_library(e33core STATIC
     src/core/explore.cpp
     src/core/marks.cpp
     src/core/text_entry.cpp
+    src/core/json.cpp
+    src/core/update.cpp
 )
 target_include_directories(e33core PUBLIC src)
 
@@ -55,6 +71,7 @@ add_executable(e33core_tests
     tests/test_attack_cue.cpp
     tests/test_settings_menu.cpp
     tests/test_explore.cpp
+    tests/test_update.cpp
 )
 target_include_directories(e33core_tests PRIVATE third_party/doctest)
 target_link_libraries(e33core_tests PRIVATE e33core)
@@ -102,9 +119,14 @@ add_library(paintedaccess SHARED
     src/audio/audio.cpp
     src/ui/bindings.cpp
     src/input/input.cpp
+    src/update/update.cpp
+    src/update/net.cpp
+    src/update/dialog.cpp
+    ${PA_GENERATED}/version.rc
 )
 set_target_properties(paintedaccess PROPERTIES OUTPUT_NAME version)
-target_link_libraries(paintedaccess PRIVATE e33core minhook)
+target_include_directories(paintedaccess PRIVATE ${PA_GENERATED})
+target_link_libraries(paintedaccess PRIVATE e33core minhook winhttp bcrypt)
 # /DEBUG writes version.pdb; it would also turn off these two optimizations, so they're named again.
 target_link_options(paintedaccess PRIVATE "$<$<CONFIG:Release>:/DEBUG;/OPT:REF;/OPT:ICF>")
 

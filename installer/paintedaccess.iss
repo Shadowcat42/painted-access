@@ -1,0 +1,265 @@
+; Painted Access installer: one window with the game folder (found through Steam when it can be),
+; Browse, Install, Uninstall and Cancel. No Apps entry and no separate uninstaller: this same exe
+; removes the mod. The in-game updater runs it silently with /DIR (see src/update/).
+;
+; Build: iscc /DMyVersion=1.2.3 /DBuildDir=<folder with version.dll, version.pdb> installer\paintedaccess.iss
+; (tools\package.ps1 does this.)
+
+#ifndef MyVersion
+  #define MyVersion "0.0.0-dev"
+#endif
+#ifndef BuildDir
+  #define BuildDir "..\build\Release"
+#endif
+#ifndef OutputDir
+  #define OutputDir "..\out"
+#endif
+
+#define GameExe "Sandfall\Binaries\Win64\SandFall-Win64-Shipping.exe"
+#define BinDir "Sandfall\Binaries\Win64"
+#define SteamAppId "1903340"
+
+[Setup]
+AppId=PaintedAccess
+AppName=Painted Access
+AppVersion={#MyVersion}
+AppVerName=Painted Access {#MyVersion}
+AppPublisher=Painted Access
+; Replaced in InitializeWizard by the folder Steam reports, or left empty for the player.
+DefaultDirName={autopf}\Steam\steamapps\common\Expedition 33
+AppendDefaultDirName=no
+UsePreviousAppDir=no
+DirExistsWarning=no
+DisableWelcomePage=yes
+DisableReadyPage=yes
+DisableFinishedPage=yes
+DisableProgramGroupPage=yes
+Uninstallable=no
+CreateUninstallRegKey=no
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir={#OutputDir}
+OutputBaseFilename=PaintedAccess-Setup-{#MyVersion}
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=classic
+WizardSizePercent=100
+CloseApplications=yes
+RestartApplications=no
+SetupLogging=yes
+VersionInfoVersion={#Copy(MyVersion, 1, Pos("-", MyVersion + "-") - 1)}
+VersionInfoProductName=Painted Access
+VersionInfoDescription=Painted Access installer
+
+[Messages]
+WizardSelectDir=Game folder
+SelectDirDesc=Where is Clair Obscur: Expedition 33 installed?
+SelectDirLabel3=Painted Access goes into the game's folder: the one that holds the Sandfall folder.
+SelectDirBrowseLabel=The folder below was found through Steam. If it's empty or wrong, type the game's folder or choose Browse.
+SetupWindowTitle=Painted Access {#MyVersion}
+
+[Files]
+Source: "{#BuildDir}\version.dll"; DestDir: "{app}\{#BinDir}"; Flags: ignoreversion
+Source: "{#BuildDir}\version.pdb"; DestDir: "{app}\{#BinDir}"; Flags: ignoreversion
+Source: "..\third_party\prism\prism.dll"; DestDir: "{app}\{#BinDir}"; Flags: ignoreversion
+Source: "..\README.md"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
+Source: "..\CHANGES.md"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
+Source: "..\third_party\prism\NOTICE"; DestDir: "{app}\{#BinDir}\paintedaccess\licenses\prism"; Flags: ignoreversion
+Source: "..\third_party\prism\LICENSES\*"; DestDir: "{app}\{#BinDir}\paintedaccess\licenses\prism"; Flags: ignoreversion recursesubdirs
+Source: "..\third_party\minhook\LICENSE.txt"; DestDir: "{app}\{#BinDir}\paintedaccess\licenses\minhook"; Flags: ignoreversion
+
+[Code]
+var
+  UninstallButton: TNewButton;
+  Removed: Boolean;
+
+function BinPath(Dir: String): String;
+begin
+  Result := AddBackslash(Dir) + '{#BinDir}';
+end;
+
+{ A Painted Access version.dll: its code holds the mod's own startup log line. Another mod may
+  ship a version.dll too, and that one is never replaced without asking, nor removed. }
+function IsOurDll(Path: String): Boolean;
+var
+  Bytes: AnsiString;
+begin
+  Result := FileExists(Path) and LoadStringFromFile(Path, Bytes) and (Pos('Painted Access starting', Bytes) > 0);
+end;
+
+function HasGame(Dir: String): Boolean;
+begin
+  Result := (Dir <> '') and FileExists(AddBackslash(Dir) + '{#GameExe}');
+end;
+
+{ The value of a "key" "value" line in Steam's text files (libraryfolders.vdf, appmanifest). }
+function VdfValue(Line, Key: String): String;
+var
+  P: Integer;
+begin
+  Result := '';
+  P := Pos('"' + Key + '"', Lowercase(Line));
+  if P = 0 then Exit;
+  Line := Copy(Line, P + Length(Key) + 2, MaxInt);
+  P := Pos('"', Line);
+  if P = 0 then Exit;
+  Line := Copy(Line, P + 1, MaxInt);
+  P := Pos('"', Line);
+  if P = 0 then Exit;
+  Result := Copy(Line, 1, P - 1);
+  StringChangeEx(Result, '\\', '\', True);
+end;
+
+{ The game's folder in the Steam library that holds it, or '' (the same search as tools\game-dir.ps1). }
+function FindGameDir(): String;
+var
+  Steam, Lib, Dir: String;
+  Libraries, Lines: TArrayOfString;
+  I, J, N: Integer;
+begin
+  Result := '';
+  if not RegQueryStringValue(HKCU, 'Software\Valve\Steam', 'SteamPath', Steam) then Exit;
+  StringChangeEx(Steam, '/', '\', True);
+  N := 1;
+  SetArrayLength(Libraries, 1);
+  Libraries[0] := Steam;
+  if LoadStringsFromFile(AddBackslash(Steam) + 'steamapps\libraryfolders.vdf', Lines) then
+    for I := 0 to GetArrayLength(Lines) - 1 do begin
+      Lib := VdfValue(Lines[I], 'path');
+      if Lib <> '' then begin
+        SetArrayLength(Libraries, N + 1);
+        Libraries[N] := Lib;
+        N := N + 1;
+      end;
+    end;
+  for I := 0 to N - 1 do
+    if LoadStringsFromFile(AddBackslash(Libraries[I]) + 'steamapps\appmanifest_{#SteamAppId}.acf', Lines) then
+      for J := 0 to GetArrayLength(Lines) - 1 do begin
+        Dir := VdfValue(Lines[J], 'installdir');
+        if Dir <> '' then begin
+          Dir := AddBackslash(Libraries[I]) + 'steamapps\common\' + Dir;
+          if HasGame(Dir) then begin
+            Result := Dir;
+            Exit;
+          end;
+        end;
+      end;
+end;
+
+function DirGivenOnCommandLine(): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if Pos('/DIR=', Uppercase(ParamStr(I))) = 1 then Result := True;
+end;
+
+procedure UpdateUninstallButton();
+begin
+  UninstallButton.Enabled := IsOurDll(BinPath(WizardForm.DirEdit.Text) + '\version.dll');
+end;
+
+procedure DirEditChange(Sender: TObject);
+begin
+  UpdateUninstallButton();
+end;
+
+procedure DeleteIfThere(Path: String; var Failed: Boolean);
+begin
+  if FileExists(Path) and not DeleteFile(Path) then Failed := True;
+end;
+
+procedure UninstallButtonClick(Sender: TObject);
+var
+  Bin: String;
+  Failed: Boolean;
+begin
+  Bin := BinPath(WizardForm.DirEdit.Text);
+  if not IsOurDll(Bin + '\version.dll') then begin
+    MsgBox('Painted Access isn''t installed in that folder.', mbInformation, MB_OK);
+    Exit;
+  end;
+  if MsgBox('Remove Painted Access from this game folder?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then Exit;
+  Failed := False;
+  DeleteIfThere(Bin + '\version.dll', Failed);
+  DeleteIfThere(Bin + '\version.pdb', Failed);
+  DeleteIfThere(Bin + '\prism.dll', Failed);
+  DeleteIfThere(Bin + '\paintedaccess-update.txt', Failed);
+  DeleteIfThere(Bin + '\paintedaccess-install.log', Failed);
+  if DirExists(Bin + '\paintedaccess') then DelTree(Bin + '\paintedaccess', True, True, True);
+  if Failed then begin
+    MsgBox('Some files could not be removed. Close the game and try again.', mbError, MB_OK);
+    UpdateUninstallButton();
+    Exit;
+  end;
+  if MsgBox('Also delete your Painted Access settings, marks and log?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
+    DeleteIfThere(Bin + '\paintedaccess.ini', Failed);
+    DeleteIfThere(Bin + '\paintedaccess.log', Failed);
+    DeleteIfThere(Bin + '\paintedaccess_marks.txt', Failed);
+    DeleteIfThere(Bin + '\paintedaccess_spots.txt', Failed);
+  end;
+  MsgBox('Painted Access is removed.', mbInformation, MB_OK);
+  Removed := True;
+  WizardForm.Close;
+end;
+
+procedure InitializeWizard();
+begin
+  { Prefill the folder, unless the updater passed one with /DIR. }
+  if not DirGivenOnCommandLine() then
+    WizardForm.DirEdit.Text := FindGameDir();
+  WizardForm.DiskSpaceLabel.Visible := False;
+
+  UninstallButton := TNewButton.Create(WizardForm);
+  UninstallButton.Parent := WizardForm;
+  UninstallButton.Caption := '&Uninstall';
+  UninstallButton.Left := WizardForm.BackButton.Left;
+  UninstallButton.Top := WizardForm.BackButton.Top;
+  UninstallButton.Width := WizardForm.BackButton.Width;
+  UninstallButton.Height := WizardForm.BackButton.Height;
+  UninstallButton.OnClick := @UninstallButtonClick;
+  WizardForm.DirEdit.OnChange := @DirEditChange;
+  UpdateUninstallButton();
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = wpSelectDir then begin
+    WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
+    UninstallButton.Visible := True;
+    UninstallButton.TabOrder := WizardForm.NextButton.TabOrder + 1;
+  end else
+    UninstallButton.Visible := False;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Dll: String;
+begin
+  Result := True;
+  if CurPageID <> wpSelectDir then Exit;
+  if not HasGame(WizardDirValue) then begin
+    SuppressibleMsgBox('That folder doesn''t contain Clair Obscur: Expedition 33. Choose the game''s folder, the one that holds the Sandfall folder.',
+      mbError, MB_OK, IDOK);
+    Result := False;
+    Exit;
+  end;
+  Dll := BinPath(WizardDirValue) + '\version.dll';
+  if FileExists(Dll) and not IsOurDll(Dll) then
+    Result := SuppressibleMsgBox('The game folder already has a version.dll that isn''t Painted Access, probably from another mod. Replace it?',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+end;
+
+procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
+begin
+  { After Uninstall there is nothing to confirm. }
+  if Removed then Confirm := False;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssDone) and not WizardSilent then
+    MsgBox('Painted Access {#MyVersion} is installed. Start the game as usual.', mbInformation, MB_OK);
+end;

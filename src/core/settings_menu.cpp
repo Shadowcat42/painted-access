@@ -63,6 +63,7 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
     Category glossary{std::string(strings::cat_glossary), {}};
     for (size_t i = 0; i < strings::cue_names.size(); ++i) glossary.items.push_back({Id::GlossaryCue, Command::Count, i});
     cats_.push_back(std::move(glossary));
+    cats_.push_back({std::string(strings::cat_updates), {{Id::UpdateCheck}}});
 }
 
 std::string SettingsMenu::label(const Item& it) const {
@@ -99,6 +100,7 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::StrikePing: return std::string(strings::set_strike_ping);
         case Id::EnemiesStay: return std::string(strings::set_enemies_stay);
         case Id::Awareness: return std::string(strings::set_awareness);
+        case Id::UpdateCheck: return std::string(strings::set_update_check);
         case Id::PadCommand:
         case Id::KeyCommand: return command_label(it.cmd);
     }
@@ -143,6 +145,7 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::StrikePing: return onoff(cfg_.assists.strike_ping);
         case Id::EnemiesStay: return onoff(cfg_.assists.enemies_stay);
         case Id::Awareness: return std::string(strings::awareness_values[static_cast<size_t>(cfg_.assists.awareness)]);
+        case Id::UpdateCheck: return onoff(cfg_.update_check);
         case Id::PadCommand: {
             const auto& b = cfg_.pad[static_cast<size_t>(it.cmd)];
             return b ? std::string(cfg_.button_name(*b)) : std::string(strings::unbound);
@@ -296,6 +299,7 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
         case Id::AutoMoves: cfg_.nav.auto_moves = !cfg_.nav.auto_moves; break;
         case Id::LedgeGuard: cfg_.nav.ledge_guard = !cfg_.nav.ledge_guard; break;
         case Id::Beacon: cfg_.nav.beacon = !cfg_.nav.beacon; break;
+        case Id::UpdateCheck: cfg_.update_check = !cfg_.update_check; break;
         case Id::Explore: cfg_.nav.explore = !cfg_.nav.explore; break;
         case Id::ExploreWalls: cfg_.nav.explore_walls = !cfg_.nav.explore_walls; break;
         case Id::ExploreThings: cfg_.nav.explore_things = !cfg_.nav.explore_things; break;

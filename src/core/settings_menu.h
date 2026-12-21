@@ -56,7 +56,8 @@ private:
         AutoMoves, LedgeGuard, Beacon, CueVolume, Directions, ClimbGuide, PadCommand, KeyCommand,
         Dialogue, Subtitles, GlossaryCue,
         Explore, ExploreWalls, ExploreThings, ExplorePeople, ExploreExits, ExploreTraversal, ExploreBreakables,
-        WiderWindows, PressCue, PressLead, StrikeReach, StrikePing, EnemiesStay, Awareness
+        WiderWindows, PressCue, PressLead, StrikeReach, StrikePing, EnemiesStay, Awareness,
+        UpdateCheck
     };
     struct Item {
         Id id;

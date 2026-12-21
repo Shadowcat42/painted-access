@@ -433,6 +433,13 @@ Config parse_config(std::string_view text) {
                 else bad(l, "use normal, reduced or none");
             }
             else bad(l, "unknown setting");
+        } else if (l.section == "updates") {
+            if (key == "check") {
+                if (auto v = parse_bool(l.value)) c.update_check = *v;
+                else bad(l, "use true or false");
+            } else {
+                bad(l, "unknown setting");
+            }
         } else if (l.section == "buttonnames") {
             auto b = parse_button(l.key);
             if (!b) bad(l, "unknown button");
@@ -577,6 +584,11 @@ std::string config_text(const Config& d) {
         "# and take twice as long to notice you. none: they never notice you; walking into one, or\n"
         "# striking it, still starts the battle.\n"
         "enemy_awareness = " + std::string(awareness_id(d.assists.awareness)) + "\n"
+        "\n"
+        "[updates]\n"
+        "# When the game starts, ask GitHub whether a newer Painted Access is out, and if so show its\n"
+        "# changes and offer to install it. Nothing about you or your game is sent.\n"
+        "check = " + flag(d.update_check) + "\n"
         "\n"
         "[button_names]\n"
         "# Your own name for any button, for example:\n"

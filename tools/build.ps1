@@ -1,6 +1,7 @@
 # Builds the mod and runs the core unit tests.
-# Usage: tools\build.ps1 [-Config Release|Debug]
-param([ValidateSet('Release', 'Debug')][string]$Config = 'Release')
+# Usage: tools\build.ps1 [-Config Release|Debug] [-Version 1.2.3]
+# Without -Version the build is a dev build (0.0.0-dev), which never updates itself.
+param([ValidateSet('Release', 'Debug')][string]$Config = 'Release', [string]$Version = '0.0.0-dev')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -15,7 +16,7 @@ if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
 }
 
 $build = Join-Path $root "build\$Config"
-cmake -S $root -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$Config"
+cmake -S $root -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$Config" "-DPA_VERSION=$Version"
 if ($LASTEXITCODE) { throw 'CMake configure failed.' }
 cmake --build $build
 if ($LASTEXITCODE) { throw 'Build failed.' }

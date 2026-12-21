@@ -37,16 +37,16 @@ TEST_CASE("settings menu: command categories hold groups") {
     CHECK(m.press(MenuKey::Down).speech == "Explore and marks, 2 of 4");
     CHECK(m.press(MenuKey::Confirm).speech == "Explore and marks, Explore sounds, right stick down, 1 of 4");
     CHECK(m.press(MenuKey::Back).speech == "Explore and marks, 2 of 4");
-    CHECK(m.press(MenuKey::Back).speech == "Controller commands, 6 of 9");
+    CHECK(m.press(MenuKey::Back).speech == "Controller commands, 6 of 10");
 }
 
 TEST_CASE("settings menu: opening and moving through categories") {
     SettingsMenu m;
-    CHECK(m.open().speech == "Settings, Speech, 1 of 9");
-    CHECK(m.press(MenuKey::Up).speech == "Speech, 1 of 9");  // stays at the top
-    CHECK(m.press(MenuKey::Down).speech == "Controller, 2 of 9");
+    CHECK(m.open().speech == "Settings, Speech, 1 of 10");
+    CHECK(m.press(MenuKey::Up).speech == "Speech, 1 of 10");  // stays at the top
+    CHECK(m.press(MenuKey::Down).speech == "Controller, 2 of 10");
     for (int i = 0; i < 10; ++i) m.press(MenuKey::Down);
-    CHECK(m.press(MenuKey::Down).speech == "Help, 9 of 9");
+    CHECK(m.press(MenuKey::Down).speech == "Help, 10 of 10");
     CHECK(m.press(MenuKey::Confirm).help);
     const auto back = m.press(MenuKey::Back);
     CHECK(back.closed);
@@ -60,7 +60,7 @@ TEST_CASE("settings menu: a switch flips and says its new value") {
     CHECK(r.changed);
     CHECK(r.speech == "off");
     CHECK_FALSE(m.config().nav.ledge_guard);
-    CHECK(m.press(MenuKey::Back).speech == "Navigation, 4 of 9");
+    CHECK(m.press(MenuKey::Back).speech == "Navigation, 4 of 10");
 }
 
 TEST_CASE("settings menu: direction words switch between camera and compass") {
@@ -275,4 +275,14 @@ TEST_CASE("config text: assists read back the same") {
     const Config bad = parse_config("[assists]\nenemy_awareness = sleepy\n");
     CHECK(bad.assists.awareness == Awareness::Normal);
     CHECK(bad.problems.size() == 1);
+}
+
+TEST_CASE("settings menu: update check") {
+    auto m = in_category(8);  // Updates
+    CHECK(m.press(MenuKey::Up).speech == "Check for updates when the game starts, on, 1 of 1");
+    const auto r = m.press(MenuKey::Confirm);
+    CHECK(r.changed);
+    CHECK_FALSE(m.config().update_check);
+    CHECK_FALSE(parse_config(config_text(m.config())).update_check);
+    CHECK(parse_config("[updates]\ncheck = true\n").update_check);
 }

@@ -16,6 +16,7 @@
 #include "log.h"
 #include "speech/speech.h"
 #include "ui/ui.h"
+#include "update/update.h"
 
 namespace {
 
@@ -178,18 +179,22 @@ DWORD WINAPI main_thread(LPVOID) {
     const auto dir = module_dir(g_self);
     log::init(dir / L"paintedaccess.log");
     log::info("Painted Access starting; mod folder {}", dir.string());
+    const core::Config config = load_config(dir);
+    // Before anything else: an update is offered before the game opens its window, and also on a
+    // game build the mod doesn't know (that's when a mod update matters most).
+    update::start(dir, config.update_check);
 
     const ExeId id = read_exe_id();
     log::info("game exe: timestamp 0x{:08X}, image size 0x{:X}", id.timestamp, id.size_of_image);
 
     speech::init(dir);
-    const core::Config config = load_config(dir);
     audio::init(dir, config.nav.cue_volume / 100.0);
 
     const auto build = core::find_build(id.timestamp, id.size_of_image);
     if (!build) {
         log::error("unknown game build; no hooks installed");
         speech::speak(strings::unsupported_build, speech::Kind::Urgent);
+        if (const auto m = update::startup_message(); !m.empty()) speech::speak(m, speech::Kind::Event);
         // A new build is exactly when Dumper-7 is needed, so it still loads (once the game is up).
         wait_for_game_window();
         load_dev_tools(dir);
@@ -199,6 +204,7 @@ DWORD WINAPI main_thread(LPVOID) {
     const DWORD window_thread = wait_for_game_window();
     log::info("main thread {}, first window's thread {}", g_main_thread, window_thread);
     speech::speak(strings::mod_loaded, speech::Kind::Event);
+    if (const auto m = update::startup_message(); !m.empty()) speech::speak(m, speech::Kind::Event);
 
     // Attach once the engine has loaded its classes: retry every half second for up to 3 minutes.
     input::install(config);

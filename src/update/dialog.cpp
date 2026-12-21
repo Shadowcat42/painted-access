@@ -1,0 +1,174 @@
+#include "update/dialog.h"
+
+#include <windows.h>
+
+#include <memory>
+#include <thread>
+#include <vector>
+
+#include "core/strings.h"
+#include "log.h"
+
+namespace e33::update::dialog {
+
+namespace {
+
+constexpr WORD kInfo = 100;
+constexpr WORD kChangesLabel = 101;
+constexpr WORD kChanges = 102;
+constexpr WORD kSkip = 103;
+constexpr UINT kInstallDone = WM_APP + 1;
+
+std::wstring widen(std::string_view s) {
+    if (s.empty()) return {};
+    std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), static_cast<int>(w.size()));
+    return w;
+}
+
+// An in-memory DLGTEMPLATE: the header, then each control, every one DWORD-aligned.
+class Template {
+public:
+    Template(DWORD style, short cx, short cy, std::wstring_view title) {
+        dword(style);
+        dword(0);          // extended style
+        count_at_ = words_.size();
+        words_.push_back(0);  // control count, filled in by add()
+        coords(0, 0, cx, cy);
+        words_.push_back(0);  // no menu
+        words_.push_back(0);  // standard dialog class
+        text(title);
+        words_.push_back(9);  // font size (DS_SETFONT)
+        text(L"Segoe UI");
+    }
+    void add(WORD cls_atom, WORD id, DWORD style, short x, short y, short cx, short cy, std::wstring_view title) {
+        if (words_.size() % 2) words_.push_back(0);  // DWORD alignment
+        dword(style | WS_CHILD | WS_VISIBLE);
+        dword(0);
+        coords(x, y, cx, cy);
+        words_.push_back(id);
+        words_.push_back(0xFFFF);
+        words_.push_back(cls_atom);
+        text(title);
+        words_.push_back(0);  // no creation data
+        ++words_[count_at_];
+    }
+    const DLGTEMPLATE* get() const { return reinterpret_cast<const DLGTEMPLATE*>(words_.data()); }
+
+private:
+    void dword(DWORD v) {
+        words_.push_back(LOWORD(v));
+        words_.push_back(HIWORD(v));
+    }
+    void coords(short x, short y, short cx, short cy) {
+        for (short v : {x, y, cx, cy}) words_.push_back(static_cast<WORD>(v));
+    }
+    void text(std::wstring_view s) {
+        words_.insert(words_.end(), s.begin(), s.end());
+        words_.push_back(0);
+    }
+    std::vector<WORD> words_;
+    size_t count_at_ = 0;
+};
+
+constexpr WORD kButton = 0x0080, kEdit = 0x0081, kStatic = 0x0082;
+
+struct Context {
+    std::wstring info, changelog;
+    std::function<std::string()> install;
+    bool busy = false;
+};
+
+// The game was started in the background by the launcher, so Windows' foreground lock may keep
+// this dialog behind; borrow the foreground thread's input state, as bring_game_to_front does.
+void come_to_front(HWND hwnd) {
+    const HWND fg = GetForegroundWindow();
+    const DWORD fg_thread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    const DWORD me = GetCurrentThreadId();
+    const bool attached = fg_thread && fg_thread != me && AttachThreadInput(me, fg_thread, TRUE);
+    SetForegroundWindow(hwnd);
+    BringWindowToTop(hwnd);
+    if (attached) AttachThreadInput(me, fg_thread, FALSE);
+    log::info("updates: dialog in front: {}", GetForegroundWindow() == hwnd ? "yes" : "no");
+}
+
+INT_PTR CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* ctx = reinterpret_cast<Context*>(GetWindowLongPtrW(hwnd, DWLP_USER));
+    switch (msg) {
+        case WM_INITDIALOG: {
+            ctx = reinterpret_cast<Context*>(lp);
+            SetWindowLongPtrW(hwnd, DWLP_USER, lp);
+            SetDlgItemTextW(hwnd, kInfo, ctx->info.c_str());
+            SetDlgItemTextW(hwnd, kChanges, ctx->changelog.c_str());
+            const HWND changes = GetDlgItem(hwnd, kChanges);
+            come_to_front(hwnd);
+            SetFocus(changes);
+            SendMessageW(changes, EM_SETSEL, 0, 0);
+            return FALSE;  // focus was set here
+        }
+        case WM_COMMAND:
+            switch (LOWORD(wp)) {
+                case IDOK: {
+                    if (ctx->busy) return TRUE;
+                    ctx->busy = true;
+                    // Focus onto the button, then rename it, so the screen reader says "Downloading".
+                    const HWND button = GetDlgItem(hwnd, IDOK);
+                    SendMessageW(hwnd, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(button), TRUE);
+                    SetWindowTextW(button, widen(strings::update_downloading).c_str());
+                    EnableWindow(GetDlgItem(hwnd, kSkip), FALSE);
+                    EnableWindow(GetDlgItem(hwnd, IDCANCEL), FALSE);
+                    std::thread([hwnd, install = ctx->install] {
+                        auto* error = new std::string(install());
+                        if (!PostMessageW(hwnd, kInstallDone, 0, reinterpret_cast<LPARAM>(error))) delete error;
+                    }).detach();
+                    return TRUE;
+                }
+                case kSkip:
+                    if (!ctx->busy) EndDialog(hwnd, static_cast<INT_PTR>(Choice::Skip));
+                    return TRUE;
+                case IDCANCEL:  // Not now, Escape, or the close button
+                    if (!ctx->busy) EndDialog(hwnd, static_cast<INT_PTR>(Choice::Later));
+                    return TRUE;
+            }
+            break;
+        case kInstallDone: {
+            std::unique_ptr<std::string> error(reinterpret_cast<std::string*>(lp));
+            if (error->empty()) {
+                EndDialog(hwnd, static_cast<INT_PTR>(Choice::Install));
+            } else {
+                log::warn("updates: {}", *error);
+                MessageBoxW(hwnd, widen(strings::update_download_failed(*error)).c_str(), widen(strings::update_title).c_str(),
+                            MB_OK | MB_ICONWARNING);
+                EndDialog(hwnd, static_cast<INT_PTR>(Choice::Later));
+            }
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+}  // namespace
+
+Choice show(const std::string& info, const std::string& changelog, std::function<std::string()> install) {
+    Context ctx{widen(info), widen(changelog), std::move(install)};
+    Template t(DS_SETFONT | DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND | WS_POPUP | WS_CAPTION | WS_SYSMENU, 320, 230,
+               widen(strings::update_title));
+    t.add(kStatic, kInfo, SS_LEFT | SS_NOPREFIX, 7, 7, 306, 16, L"");
+    // The label right before the text box names it for the screen reader.
+    t.add(kStatic, kChangesLabel, SS_LEFT, 7, 26, 306, 9, widen(strings::update_changes_label));
+    t.add(kEdit, kChanges, WS_BORDER | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 7, 37, 306, 160, L"");
+    t.add(kButton, IDOK, BS_DEFPUSHBUTTON | WS_TABSTOP, 7, 205, 100, 16, widen(strings::update_install));
+    t.add(kButton, kSkip, BS_PUSHBUTTON | WS_TABSTOP, 112, 205, 100, 16, widen(strings::update_skip));
+    t.add(kButton, IDCANCEL, BS_PUSHBUTTON | WS_TABSTOP, 217, 205, 96, 16, widen(strings::update_later));
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&show), &self);
+    const INT_PTR r = DialogBoxIndirectParamW(self, t.get(), nullptr, proc, reinterpret_cast<LPARAM>(&ctx));
+    if (r == -1) {
+        log::error("updates: the dialog could not open (error {})", GetLastError());
+        return Choice::Later;
+    }
+    return static_cast<Choice>(r);
+}
+
+}  // namespace e33::update::dialog

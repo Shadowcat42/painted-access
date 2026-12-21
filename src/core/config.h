@@ -106,6 +106,7 @@ struct Config {
     bool read_subtitles = true;  // [speech] subtitles: lines spoken with no box (in battle, cutscenes)
     NavConfig nav;
     AssistConfig assists;
+    bool update_check = true;    // [updates] check: look for a new version when the game starts
     std::array<std::string, kButtonCount> button_names;      // what speech calls each button
     std::array<std::optional<Button>, kCommandCount> pad{};  // chord button, pressed while the mod button is held
     std::array<int, kCommandCount> keys{};                   // virtual-key code, 0 = none
