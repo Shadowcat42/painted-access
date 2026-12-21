@@ -37,8 +37,11 @@ parries feel wider; that the perfect dodge still shows.
 
 Status: built 2026-12-19. Two play logs that day: all 10 known attacks had one cue, and the real hits
 came 0 to 21 ms from the predicted time. In the second, at 350 ms, all 4 were avoided; three of the
-presses came 35 to 70 ms before the hit. **Untested in play**: jump and gradient cues, script-timed
-attacks, and every attack timed by battle keyframes (below).
+presses came 35 to 70 ms before the hit. Play log of 2026-12-20: 66 cues over 11 attacks (Luster,
+Bruler, Cruler, Giant Bruler, Troubadour), each hit 17 ms early to 33 ms late; Cruler's jump attack
+was jumped 3 times of 5. Its one keyframe-timed attack (Cruler_JumpAOE) worked. The Mime's two
+attacks had no cue then; traced afterwards, they predict its logged hits to within 32 ms.
+**Untested in play**: gradient cues, script-timed attacks, and most keyframe-timed attacks.
 
 The game has no "parry now" signal. A press starts a short window on the party member, and the hit
 (`ReceiveDamage` on the target) checks whether it's still open when it lands. The cue plays
@@ -49,12 +52,14 @@ The game has no "parry now" signal. A press starts a short window on the party m
   follows its event keys through the director and the enemy's script to the damage call, with
   Delays added and the hit's kind read from PerformStandardHit's arguments. `attack_table.py`
   writes them, with the sequence's slow-motion curve, to `src/core/attack_table.inc`, along with the
-  two kinds below: 573 entries, 1933 hits.
+  two kinds below: 594 entries, 1993 hits. Enemy files are extracted from
+  `Characters/Enemies` and, for the Mime and Golgra, `Characters/Gestrals`.
 - **Battle keyframes.** Most sequences mark their hits with `BattleKeyframes` tracks (value 2, "action
   effect"). The game counts them as it reaches them, on the sequence's own clock, and calls the
   handler the enemy bound with `BindActionEffectEvent`, passing the count; the handler decides what
   each does. `tools/assetdump/effect_hits.py` runs each handler once per keyframe and follows it to
-  the damage call: 429 of the 586 sequences with keyframes hit. The rest are buffs, or hit through a
+  the damage call: 450 of the 611 sequences with keyframes hit. A sequence's clock starts where its
+  playback range does, which can be before zero (Golgra): key times are kept as they are. The rest are buffs, or hit through a
   projectile or trail. Conditions that follow from the number, the enemy's defaults or the flag that
   chose the sequence are decided. A hit that depends on the battle's state (Simon's following swords)
   is left out when within 0.6 s of a sure one. Renoir's versions share sequences but hit

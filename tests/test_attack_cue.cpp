@@ -38,6 +38,18 @@ TEST_CASE("attack table: hits from battle keyframes") {
     CHECK((monolith ? monolith : shared)->hits.size() == 7);
 }
 
+TEST_CASE("attack table: the Mime, whose files sit with the Gestrals") {
+    // Hits seen in play on 2026-12-20 came at 2.53, 3.10, 4.00 and 5.04 s.
+    const Attack* punches = find_attack("SEQ_Mime_Skill4_PunchCombo");
+    REQUIRE(punches);
+    REQUIRE(punches->hits.size() == 4);
+    CHECK(punches->hits[0].time == doctest::Approx(2.5005).epsilon(0.001));
+    // Golgra's sequence starts before zero, like its first hit: the player's clock does too.
+    const Attack* golgra = find_attack("SEQ_Golgra_Skill7_Combo2ExtendedP2");
+    REQUIRE(golgra);
+    CHECK(golgra->hits[0].time < 0);
+}
+
 TEST_CASE("real seconds: slow motion stretches the wait") {
     const SpeedPoint half[] = {{1.0f, 0.5f}};
     CHECK(real_seconds({}, 1, 1.5) == doctest::Approx(0.5));

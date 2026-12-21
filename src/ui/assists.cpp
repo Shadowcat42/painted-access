@@ -360,7 +360,7 @@ std::string nearest_enemy_text(Obj pawn) {
     if (!c || !f) return "position unknown";
     const double yaw = std::atan2(f->y, f->x) * 180.0 / std::numbers::pi;
     double best = 1e18;
-    std::string text = "no enemy loaded";
+    std::string text = "no strikable enemy loaded";
     for (const auto& r : g_enemies) {
         Obj e = engine::resolve(r);
         if (!e || !strikable(e)) continue;
@@ -371,7 +371,7 @@ std::string nearest_enemy_text(Obj pawn) {
         const double across = std::hypot(p->x - c->x, p->y - c->y);
         if (across >= best) continue;
         best = across;
-        text = std::format("nearest enemy {:.1f} m, {:+.1f} m up, {:.0f} degrees off", across / 100, (p->z - c->z) / 100,
+        text = std::format("nearest strikable enemy {:.1f} m, {:+.1f} m up, {:.0f} degrees off", across / 100, (p->z - c->z) / 100,
                            core::relative_bearing(p->x - c->x, p->y - c->y, yaw));
     }
     return text;
