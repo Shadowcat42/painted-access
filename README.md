@@ -66,3 +66,14 @@ Everything the mod speaks is written to `paintedaccess.log` next to the DLL, in
 
 The mod checks the game exe on startup. On a build it doesn't know, it says so once and stays off.
 See `src/loader/game_versions.h`.
+
+## License
+
+Painted Access is free software under the [GNU General Public License, version 3](LICENSE), with
+[an additional permission](LICENSE-EXCEPTION.md) to combine it with the game. You may use, change
+and share it; if you share your own version, share its source under the same license too.
+
+The source is at https://github.com/Shadowcat42/painted-access. Bundled libraries keep their own
+licenses: [Prism](https://github.com/ethindp/prism) (MPL-2.0) and
+[MinHook](https://github.com/TsudaKageyu/minhook) (BSD 2-Clause). Painted Access is a fan project,
+not made or endorsed by the game's developer or publisher.

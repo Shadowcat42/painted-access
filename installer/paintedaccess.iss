@@ -65,6 +65,8 @@ Source: "{#BuildDir}\version.pdb"; DestDir: "{app}\{#BinDir}"; Flags: ignorevers
 Source: "..\third_party\prism\prism.dll"; DestDir: "{app}\{#BinDir}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
 Source: "..\CHANGES.md"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
+Source: "..\LICENSE-EXCEPTION.md"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
 Source: "..\third_party\prism\NOTICE"; DestDir: "{app}\{#BinDir}\paintedaccess\licenses\prism"; Flags: ignoreversion
 Source: "..\third_party\prism\LICENSES\*"; DestDir: "{app}\{#BinDir}\paintedaccess\licenses\prism"; Flags: ignoreversion recursesubdirs
 Source: "..\third_party\minhook\LICENSE.txt"; DestDir: "{app}\{#BinDir}\paintedaccess\licenses\minhook"; Flags: ignoreversion

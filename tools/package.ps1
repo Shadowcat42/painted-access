@@ -32,7 +32,7 @@ $stage = Join-Path $out 'zip'
 $docs = Join-Path $stage 'paintedaccess'
 New-Item -ItemType Directory "$docs\licenses\prism", "$docs\licenses\minhook" -Force | Out-Null
 Copy-Item $dll, (Join-Path $build 'version.pdb'), (Join-Path $root 'third_party\prism\prism.dll') $stage
-Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'CHANGES.md') $docs
+Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'CHANGES.md'), (Join-Path $root 'LICENSE'), (Join-Path $root 'LICENSE-EXCEPTION.md') $docs
 Copy-Item (Join-Path $root 'third_party\prism\NOTICE') "$docs\licenses\prism"
 Copy-Item (Join-Path $root 'third_party\prism\LICENSES\*') "$docs\licenses\prism" -Recurse
 Copy-Item (Join-Path $root 'third_party\minhook\LICENSE.txt') "$docs\licenses\minhook"
