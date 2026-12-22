@@ -29,6 +29,11 @@ edges.
 What changed during development, newest first. **Spoilers:** it names characters, places and enemies.
 Some of it was changed again later, so older entries may no longer be true.
 
+- Choosing a target says the new one at once. It could take seconds, say nothing, or name the wrong
+  enemy, because the mod followed the mouse pointer rather than the game's selection.
+- Targets are numbered from left to right, the order the D-pad moves through them. With three
+  enemies they used to run 3, 1, 2. The enemies in the battle buffers are in the same order.
+- Skills that hit everyone say "All enemies" or "All allies" instead of naming one of them.
 - Releases come with an installer: one window that finds the game through Steam (or lets you type
   or browse to it), with Install and Uninstall. Uninstall asks whether to keep your settings and marks.
 - Updates: when the game starts, Painted Access checks for a newer version. If there is one, a window

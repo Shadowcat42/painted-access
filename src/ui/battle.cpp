@@ -1,7 +1,7 @@
 // Combat, first pass. The battle manager component (AC_jRPG_BattleManager_C) holds the state we
 // need, so we poll it on the tick rather than relying on Blueprint events:
 //   - CurrentCharacter + TurnCount: whose turn it is
-//   - CurrentHoveredCharacter: the target under selection
+//   - the player controller's AC_jRPG_TargetingManager: the target under selection
 //   - PlayerCharacters / Enemies: everyone's HP, through each actor's stats component
 // The manager is found once per battle, when the battle HUD activates.
 //
@@ -34,10 +34,11 @@ engine::Ref g_hud;
 
 engine::Ref g_turn_char;
 int32_t g_turn_count = -1;
-engine::Ref g_hovered;
-// Noise control: the target last spoken this turn (the game clears and re-sets the hovered target
-// as you confirm, which read the same enemy again), and the action wheel last read this battle.
-engine::Ref g_target_spoken;
+// Noise control: the target (everyone in it, for a skill that hits a group) last spoken in this
+// targeting, and the action wheel last read this battle.
+std::vector<engine::Ref> g_target_spoken;
+Clock::time_point g_targeting_since{};  // when this targeting was first seen; zero outside one
+std::string g_tooltip_name;             // the chosen skill's name, once its tooltip shows
 std::string g_wheel_spoken;
 std::vector<engine::Ref> g_enemies;
 
@@ -149,19 +150,41 @@ std::string hp_words(Obj character, double hp, const std::string& max_hp, Obj ma
     return max ? strings::hp_bar(core::bar_percent(hp, *max)) : std::string();
 }
 
-std::string describe_target(Obj target, Obj manager) {
-    const CharInfo i = info_of(target);
+// The targeted fighters. `groups` is the game's own list of what left and right step through, in
+// screen order from the left, so the position is where the player is along it.
+std::string describe_target(const std::vector<Obj>& targets, const std::vector<Obj>& groups, int type, Obj manager) {
     core::MessageBuilder mb;
-    mb.add(i.name).add(hp_words(target, i.hp, i.max_hp, manager));
-    // Position among the living enemies (or allies), in spot order.
-    for (const char* list : {"AllEnemyCharactersBySpotIndex", "AllPlayerCharactersBySpotIndex"}) {
-        std::vector<Obj> all = engine::obj_array_prop(manager, list);
-        std::erase_if(all, [](Obj c) { return !c; });
-        for (size_t k = 0; k < all.size(); ++k) {
-            if (all[k] == target && all.size() > 1) mb.add(strings::position(static_cast<int>(k), static_cast<int>(all.size())));
+    if (targets.size() > 1) {
+        // E_jRPG_TargetingType: 3 AllEnemies, 10 AllEnemiesAlive, 4 AllAllies. 6, the fallen allies, is named.
+        if (type == 3 || type == 10) return std::string(strings::all_enemies);
+        if (type == 4) return std::string(strings::all_allies);
+        for (Obj c : targets) mb.add(info_of(c).name);
+        return mb.build();
+    }
+    const CharInfo i = info_of(targets[0]);
+    mb.add(i.name).add(hp_words(targets[0], i.hp, i.max_hp, manager));
+    for (size_t k = 0; k < groups.size() && groups.size() > 1; ++k) {
+        if (contains(engine::obj_array_prop(groups[k], "Characters"), targets[0])) {
+            mb.add(strings::position(static_cast<int>(k), static_cast<int>(groups.size())));
+            break;
         }
     }
     return mb.build();
+}
+
+// Enemies as they stand on screen, from the left. The battle spots are numbered from the middle
+// (0 middle, 1 right of it, 2 left, 3 far right), and the game sorts targets with this function.
+std::vector<Obj> enemies_left_to_right(Obj manager) {
+    std::vector<std::pair<double, Obj>> placed;
+    for (Obj c : engine::obj_array_prop(manager, "AllEnemyCharactersBySpotIndex")) {
+        if (!c) continue;
+        const auto place = engine::call_number(c, "GetBattleSpotIndexLeftToRight_(WhenFacingCharacters)", "ReturnValue");
+        placed.emplace_back(place.value_or(0), c);
+    }
+    std::stable_sort(placed.begin(), placed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<Obj> out;
+    for (const auto& [place, c] : placed) out.push_back(c);
+    return out;
 }
 
 Obj wheels_container() { return engine::obj_prop(engine::resolve(g_hud), "WBP_HUD_WheelsContainer"); }
@@ -387,7 +410,7 @@ void check_turn(Obj manager) {
     const engine::Ref r = engine::ref(current);
     if (r == g_turn_char && turn == g_turn_count) return;
     g_turn_char = r;
-    g_target_spoken = {};
+    g_target_spoken.clear();
     g_turn_count = turn;
     if (!current) return;
     // Damage still waiting is spoken first; the turn queues behind it (automatic lines never interrupt).
@@ -406,28 +429,41 @@ void check_turn(Obj manager) {
     }
 }
 
-// The hovered character also moves during enemy turns and attack animations (the camera's
-// subject), so it's spoken only while the player is choosing a target: the targeting controls
-// ("Select Target, Back") are active.
+// Targeting: the targeting controls ("Select Target, Back") are active.
 bool targeting() {
     Obj controls = engine::obj_prop(engine::resolve(g_hud), "WBP_HUD_TargetingControls");
     return engine::bool_prop(controls, "bIsActive").value_or(false);
 }
 
+// The target comes from the targeting manager, which changes the moment left or right is pressed and
+// is what the action is sent to. Not from the battle manager's CurrentHoveredCharacter: that is
+// whoever the mouse pointer's trace hits (UpdateMouseTargeting, every tick, on a controller too), so
+// it followed only once the camera brought the target under the pointer, seconds late or never.
 void check_target(Obj manager) {
     if (!targeting()) {
-        g_target_spoken = {};  // the next targeting reads its first target
+        g_target_spoken.clear();  // the next targeting reads its first target
+        g_targeting_since = {};
         return;
     }
-    Obj hovered = engine::obj_prop(manager, "CurrentHoveredCharacter");
-    const engine::Ref r = engine::ref(hovered);
-    g_hovered = r;
-    if (!hovered || r == g_target_spoken) return;
-    // A targeting's first target follows the chosen skill's name (check_skill_tooltip), so it
-    // queues behind it; moving to another target answers the press and cuts off the last one.
-    const bool first = !g_target_spoken.p;
-    g_target_spoken = r;
-    const std::string text = describe_target(hovered, manager);
+    const auto now = Clock::now();
+    if (g_targeting_since == Clock::time_point{}) g_targeting_since = now;
+    Obj tm = engine::obj_prop(engine::player_controller(), "AC_jRPG_TargetingManager");
+    if (!engine::bool_prop(tm, "TargetingEnabled?").value_or(false) || engine::bool_prop(tm, "IsPretargeting").value_or(false)) return;
+    std::vector<Obj> targets = engine::obj_array_prop(tm, "TargetedCharacters");
+    std::erase_if(targets, [](Obj c) { return !c; });
+    if (targets.empty()) return;
+    std::vector<engine::Ref> refs;
+    for (Obj c : targets) refs.push_back(engine::ref(c));
+    if (refs == g_target_spoken) return;
+    // A targeting's first target follows the chosen skill's name (check_skill_tooltip), so it queues
+    // behind it; moving to another target answers the press and cuts off the last one. The name's
+    // tooltip appears up to 0.22 s after targeting starts (logs, 2026-12-19 to 21) and would cut the
+    // target off, so the target waits for it, though not for long in case none comes.
+    const bool first = g_target_spoken.empty();
+    if (first && g_tooltip_name.empty() && now - g_targeting_since < std::chrono::milliseconds(400)) return;
+    g_target_spoken = std::move(refs);
+    const std::string text = describe_target(targets, engine::obj_array_prop(tm, "TargetGroups"),
+                                             engine::byte_prop(tm, "SelectedTargetingType").value_or(0), manager);
     log::write("battle", std::format("target -> \"{}\"", text));
     speech::speak(text, first ? speech::Kind::Event : speech::Kind::Answer);
 }
@@ -511,7 +547,6 @@ void speak_action(const std::string& text, const char* how) {
 }
 
 // The chosen skill's name, once, as its tooltip appears for targeting.
-std::string g_tooltip_name;
 void check_skill_tooltip() {
     Obj tip = shown_skill_tooltip();
     const std::string name = tip ? text_of_prop(tip, "TooltipName") : std::string();
@@ -682,7 +717,7 @@ bool check_hp(Obj manager, bool flush) {
 // Rebuilt from live data on every press. Only what the HUD shows (see docs/combat-reader.md).
 
 
-// Party first, then enemies, each in screen (spot) order; the defeated left out.
+// Party first (in spot order), then enemies from left to right; the defeated left out.
 std::vector<std::string> review_lines(Obj fighter, Obj manager);
 std::vector<std::string> timeline_lines(Obj manager);
 std::vector<std::string> buffer_lines(Obj o, Obj manager) {
@@ -768,8 +803,8 @@ std::vector<Obj> review_fighters(Obj manager) {
     // In free aim the lists are for picking a target: the living enemies, nothing else.
     if (cues::battle_aiming()) {
         std::vector<Obj> enemies;
-        for (Obj c : engine::obj_array_prop(manager, "AllEnemyCharactersBySpotIndex")) {
-            if (c && info_of(c).hp > 0) enemies.push_back(c);
+        for (Obj c : enemies_left_to_right(manager)) {
+            if (info_of(c).hp > 0) enemies.push_back(c);
         }
         return enemies;
     }
@@ -777,10 +812,11 @@ std::vector<Obj> review_fighters(Obj manager) {
     if (!out.empty()) return out;
     if (Obj tip = shown_skill_tooltip()) out.push_back(tip);
     out.push_back(manager);
-    for (const char* list : {"AllPlayerCharactersBySpotIndex", "AllEnemyCharactersBySpotIndex"}) {
-        for (Obj c : engine::obj_array_prop(manager, list)) {
-            if (c && info_of(c).hp > 0) out.push_back(c);
-        }
+    for (Obj c : engine::obj_array_prop(manager, "AllPlayerCharactersBySpotIndex")) {
+        if (c && info_of(c).hp > 0) out.push_back(c);
+    }
+    for (Obj c : enemies_left_to_right(manager)) {
+        if (info_of(c).hp > 0) out.push_back(c);
     }
     // The damage log last, so one step back from the first entry reaches it; the HUD stands for it.
     if (Obj hud = engine::resolve(g_hud); hud && !g_damage_log.empty()) out.push_back(hud);
@@ -975,8 +1011,8 @@ void reset_battle() {
     }
     g_turn_char = {};
     g_turn_count = -1;
-    g_hovered = {};
-    g_target_spoken = {};
+    g_target_spoken.clear();
+    g_targeting_since = {};
     g_wheel_spoken.clear();
     g_review = {};
     g_enemies.clear();

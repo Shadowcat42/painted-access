@@ -121,6 +121,8 @@ inline constexpr std::string_view tint_strong = "Strong";
 inline constexpr std::string_view cant_afford = "can't afford";
 inline std::string skill_points(std::string_view n) { return std::format("{} {}", n, n == "1" ? "point" : "points"); }
 inline constexpr std::string_view enemy = "enemy";
+inline constexpr std::string_view all_enemies = "All enemies";  // a skill's target, when it hits them all
+inline constexpr std::string_view all_allies = "All allies";
 inline constexpr std::string_view timeline = "Timeline";
 inline constexpr std::string_view damage_log = "Damage log";  // the last review list: every hit, newest first
 // A critical hit (its number is gold): after its number, "35 critical"; in a total, how many were.

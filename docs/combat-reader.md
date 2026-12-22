@@ -142,6 +142,18 @@ Lines: name + HP; AP (party); shield if above 0; mechanic widget text through `g
 Not yet: details command (status descriptions), break bar (64-bit fields), enemy HP parity check,
 whether every active buff (passives from pictos?) is actually shown on the HUD.
 
+## Targets (read from the game's scripts, 2026-12-21)
+
+- The selection is the player controller's AC_jRPG_TargetingManager: `TargetedCharacters` (one, or a
+  whole group), and `TargetGroups`, what left and right step through (ShiftTargetingGroup; it stops at
+  the ends). RequestActionExecution gets TargetedCharacters.
+- `CurrentHoveredCharacter` on the battle manager is not it: UpdateMouseTargeting sets it every tick
+  from a trace under the mouse pointer, whatever the input device. The mod read it until 2026-12-21,
+  and changes were announced up to 3.7 s late, or not at all.
+- TargetGroups is sorted by GetBattleSpotIndexLeftToRight: enemy spots 0, 1, 2, 3 stand at places
+  1, 2, 0, 3 from the left, party spots 0, 1, 2 at 1, 0, 2. So spot 0, the first target, is in the
+  middle, and numbering by spot read 3, 1, 2.
+
 ## HP on screen (checked in the SDK, 2026-12-08)
 
 - **Party:** the portrait's WBP_HUD_CharacterStatusBar has text blocks txt_life, txt_Slash and
