@@ -9,8 +9,6 @@ Releases are built by GitHub Actions from a version tag. Nothing is tagged witho
    For the first release, `## Unreleased` holds a short summary of what the mod does, and the
    changes made on the way are under `## Before the first release`, which stays out of the release
    notes. Bring the summary up to date first. After that release, changes go under `## Unreleased`.
-   For the first release, also remove `move_old_files` (`src/loader/dllmain.cpp`): only test builds
-   need it.
 2. If a game patch came out, make sure its build is in `src/core/game_versions.h`.
 3. Commit, then tag and push the tag:
 

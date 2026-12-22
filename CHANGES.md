@@ -31,8 +31,7 @@ What changed during development, newest first. **Spoilers:** it names characters
 Some of it was changed again later, so older entries may no longer be true.
 
 - Only `version.dll` still lies among the game's files. The rest is in a `paintedaccess` folder next
-  to it: settings, marks, log, sounds and the other files. Settings, marks and saved spots move there
-  by themselves.
+  to it: settings, marks, log, sounds and the other files.
 - The mod's sounds come as files, in `paintedaccess\sounds`. Swap any for your own (WAV, FLAC, MP3,
   M4A, AAC or WMA); the readme there says what each one is for. Installing or updating keeps
   the ones you changed. A missing or broken file plays the mod's own version, as before.

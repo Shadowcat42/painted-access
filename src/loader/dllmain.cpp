@@ -135,19 +135,6 @@ DWORD WINAPI watch_foreground(LPVOID) {
     return 0;
 }
 
-// The player's files from when they lay beside version.dll, among the game's own.
-// Only test builds before the first release put them there: remove this before that release.
-void move_old_files(const std::filesystem::path& dir) {
-    for (const wchar_t* name : {L"paintedaccess.ini", L"paintedaccess_marks.txt", L"paintedaccess_spots.txt"}) {
-        const auto from = dir.parent_path() / name, to = dir / name;
-        std::error_code ec;
-        if (!std::filesystem::exists(from, ec) || std::filesystem::exists(to, ec)) continue;
-        std::filesystem::rename(from, to, ec);
-        if (ec) e33::log::error("files: could not move {} into the mod's folder: {}", from.string(), ec.message());
-        else e33::log::info("files: moved {} into the mod's folder", from.string());
-    }
-}
-
 // paintedaccess.ini in the mod's folder. A missing file is written with the defaults, so players can
 // find and edit it; a broken line is skipped and logged, never fatal.
 e33::core::Config load_config(const std::filesystem::path& dir) {
@@ -190,7 +177,6 @@ DWORD WINAPI main_thread(LPVOID) {
     std::filesystem::create_directories(dir, ec);  // someone may have copied only the DLL
     log::init(dir / L"paintedaccess.log");
     log::info("Painted Access starting; mod folder {}", dir.string());
-    move_old_files(dir);
     const core::Config config = load_config(dir);
     // Before anything else: an update is offered before the game opens its window, and also on a
     // game build the mod doesn't know (that's when a mod update matters most).
