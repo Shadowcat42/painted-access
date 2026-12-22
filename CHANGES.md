@@ -45,6 +45,12 @@ Some of it was changed again later, so older entries may no longer be true.
   game shows on the screen and what it does: "hold X, Buy Item. hold Square, Fight Merchant. Circle,
   Back". It says when a button has to be held, and when it's unavailable. It's also the last buffer
   on the menu pages.
+- The Curator, upgrading weapons: each weapon says which Chroma Catalyst it needs, how many, and how
+  many you have. Picking one says what the upgrade changes, such as "Level 2 to 3, Power 83 to 110",
+  and that X has to be held. After an upgrade you hear the next one.
+- The Curator, expedition resources: how much Colour of Lumina you have, each character's Lumina
+  Points, what each tint needs and how many you have, and what changed after an upgrade. This screen
+  now has buffers.
 - Shops: your Chroma is said as the shop opens and after you buy something. Items read their price,
   stock, how many you own, and why you can't buy them, followed by their description.
 - Shops have buffers: the focused item, your Chroma, and the buttons.

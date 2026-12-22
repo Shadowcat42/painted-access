@@ -66,8 +66,8 @@ std::string textual_label(Obj prompt) {
     return label;
 }
 
-// An icon with no words: named by what it's part of.
-std::string icon_label(Obj input) {
+// An icon with no words: named by the button it's drawn on ("Edit Pictos"), else by what it's part of.
+std::string icon_label(Obj input, Obj button) {
     std::string name = engine::name(input);
     Obj holder = owning_user_widget(input);
     if (engine::is_a(holder, "WBP_ButtonBinding_C")) {
@@ -77,7 +77,8 @@ std::string icon_label(Obj input) {
     if (!holder) return {};
     const std::string cls = engine::class_name(holder);
     if (const auto known = strings::icon_prompt(cls, name); !known.empty()) return std::string(known);
-    const auto parts = text_parts(holder);
+    auto parts = text_parts(button);
+    if (parts.empty() || parts.size() > 4) parts = text_parts(holder);
     // A whole panel's text is no name.
     if (parts.empty() || parts.size() > 4) {
         log::write("prompts", std::format("unnamed prompt {} in {}", name, cls));
@@ -96,7 +97,7 @@ struct Walk {
         if (!s.empty() && std::find(lines.begin(), lines.end(), s) == lines.end()) lines.push_back(std::move(s));
     }
 
-    void visit(Obj w, int depth, double opacity, bool enabled, bool hold) {
+    void visit(Obj w, int depth, double opacity, bool enabled, bool hold, Obj button = {}) {
         if (!w || depth > 48 || seen > 20000 || hidden(w)) return;
         ++seen;
         opacity *= engine::number_prop(w, "RenderOpacity").value_or(1);
@@ -112,11 +113,14 @@ struct Walk {
             return;
         }
         if (engine::is_a(w, "WBP_InputActionBinding_C")) {
-            add(line(w, icon_label(w), hold, usable));
+            add(line(w, icon_label(w, button), hold, usable));
             return;
         }
-        if (engine::is_a(w, "CommonButtonBase")) hold = engine::bool_prop(w, "bRequiresHold").value_or(false);
-        const auto into = [&](Obj c) { visit(c, depth + 1, opacity, enabled, hold); };
+        if (engine::is_a(w, "CommonButtonBase")) {
+            hold = engine::bool_prop(w, "bRequiresHold").value_or(false);
+            button = w;
+        }
+        const auto into = [&](Obj c) { visit(c, depth + 1, opacity, enabled, hold, button); };
         if (engine::is_a(w, "UserWidget")) {
             // A page kept behind the one that's up.
             if (depth > 0 && engine::is_a(w, "CommonActivatableWidget") && !engine::bool_prop(w, "bIsActive").value_or(true)) return;

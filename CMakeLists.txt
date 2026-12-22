@@ -106,6 +106,7 @@ add_library(paintedaccess SHARED
     src/ui/review.cpp
     src/ui/rest_point.cpp
     src/ui/merchant.cpp
+    src/ui/curator.cpp
     src/ui/prompts.cpp
     src/ui/world_map.cpp
     src/ui/lumina.cpp

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cctype>
 #include <format>
 #include "core/strings.h"
@@ -249,6 +250,34 @@ std::optional<long long> shown_number(std::string_view in) {
     for (const char c : in)
         if (c >= '0' && c <= '9') n = n.value_or(0) * 10 + (c - '0');
     return n;
+}
+
+std::vector<std::string> changed_lines(const std::vector<std::string>& before, const std::vector<std::string>& after) {
+    std::vector<std::string> out;
+    if (before.size() != after.size()) {
+        for (const auto& l : after)
+            if (std::find(before.begin(), before.end(), l) == before.end()) out.push_back(l);
+        return out;
+    }
+    const std::string lock = std::string(strings::locked) + ", ";
+    for (size_t i = 0; i < after.size(); ++i) {
+        const std::string& a = before[i];
+        const std::string& b = after[i];
+        if (a == b) continue;
+        if (a == lock + b) {
+            out.push_back(strings::unlocks(b));
+            continue;
+        }
+        // Up to the last word both begin with.
+        size_t same = 0;
+        for (size_t k = 0; k < a.size() && k < b.size() && a[k] == b[k]; ++k)
+            if (a[k] == ' ') same = k + 1;
+        std::string old = a.substr(same);
+        while (!old.empty() && (old.back() == ',' || old.back() == ' ')) old.pop_back();
+        // "Vitality, C" gaining a bonus, "Vitality, C, (+1)": nothing changed, something was added.
+        out.push_back(same == 0 || b.starts_with(a) ? b : a.substr(0, same) + strings::value_to(old, b.substr(same)));
+    }
+    return out;
 }
 
 std::vector<std::string> sentences(std::string_view in) {

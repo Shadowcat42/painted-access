@@ -224,9 +224,13 @@ std::string read_weapon_tooltip(Obj t) {
             if (Obj grid = engine::obj_prop(o, "TooltipGrid"); grid && hidden(grid)) return {};
             break;
         }
+    // At the Curator's: what the upgrade needs comes first. Once a weapon is picked, its two cards are
+    // read instead (curator.cpp).
+    if (curator::upgrading(t)) return {};
     auto s = review::weapon_section(t);
     if (!s) return {};
     core::MessageBuilder mb;
+    mb.add(curator::cost_beside(t));
     for (size_t i = 1; i < s->lines.size(); ++i) mb.add(s->lines[i]);
     return mb.build();
 }
@@ -310,6 +314,8 @@ const std::vector<Spec>& specs() {
         {"WBP_GM_LuminaHeader_C", {}, Mode::Queue, read_lumina_points, 300},
         // The shop's card for the focused item, started by focus on its row.
         {"WBP_ItemDetailsPanel_C", {}, Mode::Queue, merchant::read_details, 200},
+        // The Curator's upgrade of the picked weapon; its cards refill for a moment after each upgrade.
+        {"WBP_BS_WeaponUpgrade_C", {}, Mode::Queue, curator::read_upgrade, 400},
         {"WBP_CharacterSelectorPanel_C", {"TextBlock_Title"}, Mode::Context, nullptr, 0, true},
         {"WBP_AttributesStatsPanel_C", {}, Mode::Context, read_attribute_points, 300},
         {"WBP_CharacterSelector_C", {}, Mode::Context, read_selected_character},
@@ -436,6 +442,7 @@ void on_activated(Obj screen) {
     review::on_activated(screen);
     rest_point::on_activated(screen);
     merchant::on_activated(screen);
+    curator::on_activated(screen);
     prompts::on_activated(screen);
     world_map::on_activated(screen);
     if (engine::is_a(screen, "WBP_GameMenu_v3_C")) g_sheet_said.clear();
@@ -492,6 +499,7 @@ void tick() {
     subtitle_frame();
     rest_point::tick();
     merchant::tick();
+    curator::tick();
     world_map::tick();
     for (size_t i = 0; i < g_watches.size();) {
         Obj o = engine::resolve(g_watches[i].ref);

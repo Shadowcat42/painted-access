@@ -190,3 +190,20 @@ TEST_CASE("prompts drawn as an icon alone are named by what holds them") {
     CHECK(icon_prompt("WBP_SortDropdown_C", "ToggleInputActionBinding") == "sort");
     CHECK(icon_prompt("WBP_BattleWheel_Button_C", "Binding").empty());
 }
+
+TEST_CASE("an upgrade says what it changes") {
+    using V = std::vector<std::string>;
+    CHECK(changed_lines({"Level 2", "Power 83", "Element, Physical", "Vitality, C, (+1)", "Agility, D"},
+                        {"Level 3", "Power 110", "Element, Physical", "Vitality, C, (+2)", "Agility, D, (+1)"}) ==
+          V{"Level 2 to 3", "Power 83 to 110", "Vitality, C, (+1) to (+2)", "Agility, D, (+1)"});
+    CHECK(changed_lines({"Luck, D, (+1)"}, {"Luck, C, (+3)"}) == V{"Luck, D, (+1) to C, (+3)"});
+    CHECK(changed_lines({"locked, Level 4, Critical hits apply Burn."}, {"Level 4, Critical hits apply Burn."}) ==
+          V{"unlocks Level 4, Critical hits apply Burn."});
+    CHECK(changed_lines({"Level 2"}, {"Level 3", "Power 5"}) == V{"Level 3", "Power 5"});
+    CHECK(changed_lines({"Level 2"}, {"Level 2"}).empty());
+}
+
+TEST_CASE("what an upgrade needs") {
+    CHECK(e33::strings::needs("2", "Chroma Catalyst", "44") == "needs 2 Chroma Catalyst, 44 owned");
+    CHECK(e33::strings::left("4", "Colour of Lumina") == "4 Colour of Lumina left");
+}

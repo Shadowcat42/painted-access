@@ -14,7 +14,7 @@
 //   LuminasList.NavigatedLuminaTooltip's description (lumina.cpp).
 // Page details: the skill tree's points and Rest Point notice; the weapons page's equipped weapon
 // card (EquippedWeaponTooltip); the expedition flag's menu (rest_point.cpp); the shop
-// (merchant.cpp); the player's Chroma on the game menu's first page. Last on every page: the
+// (merchant.cpp); the Curator (curator.cpp); the player's Chroma on the game menu's first page. Last on every page: the
 // buttons the game shows there (prompts.cpp). The character sheet
 // (WBP_GM_CharacterSheet, on every page here) is in sheet.cpp.
 #include <algorithm>
@@ -37,10 +37,10 @@ namespace e33::ui::review {
 
 namespace {
 
-constexpr std::array<std::string_view, 9> kPages = {"WBP_GM_CharacterOverview_C", "WBP_GM_SkillsPanel_C", "WBP_Panel_SkillTree_C",
+constexpr std::array<std::string_view, 10> kPages = {"WBP_GM_CharacterOverview_C", "WBP_GM_SkillsPanel_C", "WBP_Panel_SkillTree_C",
                                                     "WBP_Panel_Pictos_C",         "WBP_Panel_Weapon_C",   "WBP_Panel_Stats_C",
                                                     "WBP_GM_Luminas_Panel_C",     "WBP_SavePointMenu_C",
-                                                    "WBP_Merchant_Panel_C"};
+                                                    "WBP_Merchant_Panel_C",       "WBP_Panel_Blacksmith_Consumables_C"};
 
 engine::Ref g_page;
 engine::Ref g_owner, g_button;  // what has focus: its buffer comes first
@@ -94,8 +94,13 @@ std::optional<Section> focused_section(Obj page) {
         // The list's card for the focused weapon; the player can hide it (TooltipGrid).
         Obj list = engine::obj_prop(page, "WeaponsList");
         Obj grid = engine::obj_prop(list, "TooltipGrid");
-        if (grid && !hidden(grid)) return weapon_section(engine::obj_prop(list, "NavigatedWeaponTooltip"));
-        return std::nullopt;
+        if (!grid || hidden(grid)) return std::nullopt;
+        Obj tip = engine::obj_prop(list, "NavigatedWeaponTooltip");
+        auto s = weapon_section(tip);
+        // At the Curator's, what its upgrade needs, after the level.
+        if (std::string cost = curator::cost_beside(tip); s && !cost.empty())
+            s->lines.insert(s->lines.begin() + std::min<size_t>(1, s->lines.size()), std::move(cost));
+        return s;
     }
     if (owner && engine::is_a(owner, "WBP_GM_LuminaElementShort_C") && engine::is_a(page, "WBP_GM_Luminas_Panel_C")) {
         Section s{text_of_prop(owner, "LuminaName"), {}};
@@ -180,6 +185,10 @@ std::vector<Section> sections_of(Obj page) {
         Obj row = engine::resolve(g_owner);
         for (auto& s : merchant::sections(page, engine::is_a(row, "WBP_Merchant_Item_Row_C") ? row : Obj{})) out.push_back(std::move(s));
     }
+    if (engine::is_a(page, "WBP_Panel_Weapon_C"))
+        for (auto& s : curator::upgrade_sections(page)) out.push_back(std::move(s));
+    if (engine::is_a(page, "WBP_Panel_Blacksmith_Consumables_C"))
+        for (auto& s : curator::resource_sections(page, engine::resolve(g_owner))) out.push_back(std::move(s));
     if (engine::is_a(page, "WBP_GM_MainMenuContainer_C"))
         if (std::string n = merchant::chroma(engine::obj_prop(engine::obj_prop(page, "WBP_GM_TeamOverview3D_Page"), "WBP_GoldAmount")); !n.empty())
             out.push_back({"", {strings::chroma(n)}});

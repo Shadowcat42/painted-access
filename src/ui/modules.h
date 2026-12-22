@@ -323,6 +323,19 @@ std::vector<review::Section> sections(Obj panel, Obj row);  // row: the focused 
 std::string chroma(Obj gold);              // a WBP_GoldAmount's number, as shown; empty while hidden
 }  // namespace merchant
 
+// The Curator's weapon upgrades and expedition resources. (curator.cpp)
+namespace curator {
+std::string cost_beside(Obj tooltip);  // the focused weapon's materials; empty outside the Curator's list
+bool upgrading(Obj inside);            // a weapon was picked: its card is shown before and after
+std::string describe_upgrade_button(Obj upgrade);  // WBP_BS_WeaponUpgrade
+std::string read_upgrade(Obj upgrade);             // what the upgrade changes and needs
+std::vector<review::Section> upgrade_sections(Obj page);  // empty unless upgrading
+void on_activated(Obj screen);
+std::string describe_card(Obj entry);  // a character's or tint's card on the resources screen
+void tick();                           // says what an upgrade there changed
+std::vector<review::Section> resource_sections(Obj panel, Obj entry);  // entry: the focused card's widget, or null
+}  // namespace curator
+
 // Which button does what on the screen that's up, from the game's own prompts. (prompts.cpp)
 namespace prompts {
 void on_activated(Obj screen);

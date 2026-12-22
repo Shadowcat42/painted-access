@@ -306,6 +306,14 @@ Description describe(Obj button) {
         d.text = merchant::describe_row(owner);
         return d;
     }
+    if (owner && engine::is_a(owner, "WBP_BS_WeaponUpgrade_C")) {
+        d.text = curator::describe_upgrade_button(owner);
+        if (!d.text.empty()) return d;
+    }
+    if (owner && (engine::is_a(owner, "WBP_LuminaConsumableEntry_C") || engine::is_a(owner, "WBP_TintUpgradeEntry_C"))) {
+        d.text = curator::describe_card(owner);
+        return d;
+    }
     if (owner && engine::is_a(owner, "WBP_CharacterCardButton_C")) {
         d.text = merchant::describe_character(owner);
         return d;

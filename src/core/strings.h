@@ -265,6 +265,17 @@ inline std::string in_stock(std::string_view n) { return std::format("{} in stoc
 inline constexpr std::string_view unlimited_stock = "unlimited stock";  // the game shows an infinity sign
 inline constexpr std::string_view sold_out = "sold out";                // the game shows "x0"
 
+// ---- Curator ----
+inline std::string needs(std::string_view needed, std::string_view what, std::string_view owned) {
+    return std::format("needs {} {}, {} owned", needed, what, owned);
+}
+inline std::string left(std::string_view n, std::string_view what) { return std::format("{} {} left", n, what); }
+inline std::string lumina_points(std::string_view n) { return std::format("{} Lumina Points", n); }  // the game shows an icon
+inline constexpr std::string_view fully_upgraded = "fully upgraded";  // the game stops showing a cost
+inline std::string unlocks(std::string_view what) { return std::format("unlocks {}", what); }
+inline constexpr std::string_view after_upgrade = "After upgrade";
+inline constexpr std::string_view before_upgrade = "Before upgrade";
+
 // ---- Button prompts ----
 inline constexpr std::string_view prompts_title = "Buttons";
 inline constexpr std::string_view no_prompts = "No buttons shown.";

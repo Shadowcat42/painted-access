@@ -52,6 +52,11 @@ std::string tint_from_texture(std::string_view texture);
 // the thousands is skipped. Nothing if it has no digits ("?", an infinity sign).
 std::optional<long long> shown_number(std::string_view in);
 
+// What differs between a card's lines before and after an upgrade: "Power 83" and "Power 110" ->
+// "Power 83 to 110"; "locked, Level 4, ..." and "Level 4, ..." -> "unlocks Level 4, ...". Lines that
+// stay the same are left out. If the cards don't line up, the new lines as they are.
+std::vector<std::string> changed_lines(const std::vector<std::string>& before, const std::vector<std::string>& after);
+
 // ASCII case-insensitive equality; enough for de-duplicating label parts.
 bool iequals(std::string_view a, std::string_view b);
 
