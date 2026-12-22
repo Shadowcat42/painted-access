@@ -104,6 +104,16 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 
 The settings menu also has a sound glossary, which plays each of the mod's sounds by name.
 
+## Changing the sounds
+
+The mod's sounds are files in `Sandfall\Binaries\Win64\sounds` in the game folder. Swap any of them
+for your own sound with the same name, then restart the game. WAV, FLAC, MP3, M4A, AAC and WMA work,
+and `readme.txt` in that folder says what each sound is for.
+
+The installer and updates keep the sounds you changed, and replace the others when there's a better
+one. To get a default sound back, delete your file. **If you update from the zip instead**, keep a
+copy of your sounds: unzipping over them replaces them.
+
 ## What to expect
 
 - Some screens and features were built from the game's data and haven't been met in play yet.
@@ -111,7 +121,7 @@ The settings menu also has a sound glossary, which plays each of the mod's sound
   [bug report](https://github.com/Shadowcat42/painted-access/issues) with the log helps a lot.
 - The sound shortly before a hit (an assist) doesn't know every attack, so silence doesn't mean
   you're safe.
-- Many of the mod's sounds are placeholders.
+- Many of the mod's sounds are placeholders. You can [use your own](#changing-the-sounds).
 
 ## Updating
 
@@ -131,9 +141,9 @@ The check at the start holds the game for at most about 5 seconds (30 after Chec
 
 ## Uninstalling
 
-Run the installer again and choose Uninstall. It asks whether to delete your settings, marks and
-log too. By hand: delete `version.dll`, `version.pdb`, `prism.dll`, the `paintedaccess` folder
-and the `paintedaccess*` files from `Sandfall\Binaries\Win64\`. A `version.dll` that isn't
+Run the installer again and choose Uninstall. It asks whether to delete your settings, marks,
+log and changed sounds too. By hand: delete `version.dll`, `version.pdb`, `prism.dll`, the
+`paintedaccess` and `sounds` folders and the `paintedaccess*` files from `Sandfall\Binaries\Win64\`. A `version.dll` that isn't
 Painted Access (another mod's) is never replaced without asking, nor removed.
 
 ## Reporting a problem

@@ -22,4 +22,21 @@ Copy-Item (Join-Path $build 'version.dll') $gameBin -Force
 $pdb = Join-Path $build 'version.pdb'
 if (Test-Path $pdb) { Copy-Item $pdb $gameBin -Force }
 Copy-Item (Join-Path $root 'third_party\prism\prism.dll') $gameBin -Force
-Write-Output "Deployed version.dll, version.pdb and prism.dll to $gameBin"
+
+# The sounds, as the installer does it: one that's no longer as it came is the player's, and stays.
+& (Join-Path $PSScriptRoot 'sound-list.ps1') -Build $build
+$sounds = Join-Path $gameBin 'sounds'
+$docs = Join-Path $gameBin 'paintedaccess'
+$list = Join-Path $docs 'sounds.txt'
+New-Item -ItemType Directory -Force $sounds, $docs | Out-Null
+$shipped = if (Test-Path $list) { @(Get-Content $list) } else { @() }
+foreach ($f in Get-ChildItem (Join-Path $build 'sounds') -File) {
+    $there = Join-Path $sounds $f.Name
+    if ($f.Extension -eq '.wav' -and (Test-Path $there)) {
+        $line = '{0}  {1}' -f (Get-FileHash $there -Algorithm SHA256).Hash.ToLowerInvariant(), $f.Name
+        if ($shipped -notcontains $line) { Write-Output "Kept your $($f.Name)"; continue }
+    }
+    Copy-Item $f.FullName $there -Force
+}
+Copy-Item (Join-Path $build 'sounds.txt') $list -Force
+Write-Output "Deployed version.dll, version.pdb, prism.dll and the sounds to $gameBin"

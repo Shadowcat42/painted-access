@@ -16,6 +16,8 @@ if ($built -ne $Version) { throw "version.dll is $built, not $Version. Run tools
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory $out | Out-Null
 
+& (Join-Path $PSScriptRoot 'sound-list.ps1') -Build $build
+
 # The installer.
 $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
 if (-not $iscc) {
@@ -36,6 +38,8 @@ Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'CHANGES.md'), (Join-P
 Copy-Item (Join-Path $root 'third_party\prism\NOTICE') "$docs\licenses\prism"
 Copy-Item (Join-Path $root 'third_party\prism\LICENSES\*') "$docs\licenses\prism" -Recurse
 Copy-Item (Join-Path $root 'third_party\minhook\LICENSE.txt') "$docs\licenses\minhook"
+Copy-Item (Join-Path $build 'sounds') $stage -Recurse
+Copy-Item (Join-Path $build 'sounds.txt') $docs
 $zip = Join-Path $out "PaintedAccess-$Version.zip"
 Compress-Archive -Path "$stage\*" -DestinationPath $zip
 Remove-Item $stage -Recurse -Force

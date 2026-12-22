@@ -1,0 +1,44 @@
+Painted Access sounds
+
+Swap any of these files for your own sound with the same name, then restart the game. Updates keep the sounds you changed. To get a default sound back, delete your file: the mod then plays its own version at once, and the next install or update puts the file back.
+
+Formats: WAV, FLAC, MP3, M4A, AAC or WMA, mono or stereo, up to 10 seconds. If you add a file of another kind, such as edge.mp3, it's played instead of edge.wav.
+
+Tips:
+Leave no silence at the start, or the sound comes late.
+WAV and FLAC start at once. MP3, M4A and AAC usually add 20 to 40 milliseconds of silence, which matters most for the dodge, parry and jump sounds.
+Mono is best for sounds that come from a direction. The mod does the panning and pitch changes itself.
+wall.wav plays in a loop, so its end has to run smoothly into its start. Use WAV or FLAC for it: the others can leave a gap.
+You can hear each sound in the mod's settings, under Sound glossary.
+If a sound can't be used, the mod plays its own version, and paintedaccess.log says why.
+
+Finding your way
+edge.wav: a drop ahead. Played lower when the fall sends you back to a checkpoint.
+jump.wav: a jump coming up, or a jump spot nearby.
+action.wav: a ladder, rope, grapple or climbing wall coming up, or nearby.
+beacon.wav: the direction of the next turn, while guiding.
+arrived.wav: you've arrived.
+climb_hold.wav: on a climbing wall, a way on from your handhold. Panned left or right, and higher for up.
+
+Exploring
+wall.wav: the hum of a wall close by. Its pitch and side say where the wall is.
+loot.wav: something to pick up or open.
+thing.wav: something else to use.
+person.wav: a person.
+exit.wav: an exit.
+breakable.wav: a crate, barrel or lamp to smash.
+
+Battle and free aim
+parry_only.wav: this attack can only be parried.
+dodge_only.wav: this attack can only be dodged.
+gradient.wav: a gradient attack.
+jump_counter.wav: jump counter, press now.
+qte_window.wav: quick time event, press now.
+qte_perfect.wav: quick time event, press now for a perfect.
+aim_tone.wav: the direction of the nearest target. Higher when it's above, quicker when you're close.
+aim_on.wav: on target.
+
+Assists
+strike.wav: an enemy within strike reach.
+defend.wav: dodge or parry now.
+defend_jump.wav: jump now.

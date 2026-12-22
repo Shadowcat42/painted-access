@@ -55,6 +55,7 @@ add_library(e33core STATIC
     src/core/text_entry.cpp
     src/core/json.cpp
     src/core/update.cpp
+    src/core/wav.cpp
 )
 target_include_directories(e33core PUBLIC src)
 
@@ -72,6 +73,7 @@ add_executable(e33core_tests
     tests/test_settings_menu.cpp
     tests/test_explore.cpp
     tests/test_update.cpp
+    tests/test_wav.cpp
 )
 target_include_directories(e33core_tests PRIVATE third_party/doctest)
 target_link_libraries(e33core_tests PRIVATE e33core)
@@ -118,6 +120,8 @@ add_library(paintedaccess SHARED
     src/ui/assists.cpp
     src/ui/press_cue.cpp
     src/audio/audio.cpp
+    src/audio/decode.cpp
+    src/audio/tones.cpp
     src/ui/bindings.cpp
     src/input/input.cpp
     src/update/update.cpp
@@ -134,3 +138,13 @@ target_link_options(paintedaccess PRIVATE "$<$<CONFIG:Release>:/DEBUG;/OPT:REF;/
 # ---- Dev tool: speech without the game ----
 add_executable(speech_test tools/speech_test.cpp src/log.cpp src/speech/speech.cpp)
 target_include_directories(speech_test PRIVATE src)
+
+# ---- The shipped sounds: the mod's own tones as WAV files in <build>/sounds, with their readme.
+# It stops the build if the readme doesn't name every sound. ----
+add_executable(write_sounds tools/write_sounds.cpp src/audio/tones.cpp)
+target_link_libraries(write_sounds PRIVATE e33core)
+set(PA_SOUNDS_README ${CMAKE_SOURCE_DIR}/installer/sounds-readme.txt)
+add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/sounds/readme.txt
+    COMMAND write_sounds ${PA_SOUNDS_README} ${CMAKE_BINARY_DIR}/sounds
+    DEPENDS write_sounds ${PA_SOUNDS_README})
+add_custom_target(sounds ALL DEPENDS ${CMAKE_BINARY_DIR}/sounds/readme.txt)

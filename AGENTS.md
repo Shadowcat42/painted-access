@@ -25,7 +25,7 @@
 | `src/input/` | Win32, MinHook, core, speech | the mod's own input: XInputGetState hook (mod button and chords, hidden from the game), keyboard polling; commands queued for the game thread |
 | `src/engine/` | Win32, MinHook | **the only code that knows Unreal's memory layout** |
 | `src/update/` | Win32, WinHTTP, MinHook, core | the updater: checks GitHub releases before the game window opens, shows the changelog dialog, starts the installer (docs/releasing.md) |
-| `src/audio/` | Win32, XAudio2 | navigation cue sounds: placeholder tones or `sounds/<cue>.wav`, pan and pitch |
+| `src/audio/` | Win32, XAudio2 | navigation cue sounds: files from `sounds/`, or the same tones generated (`tones.cpp`; a new cue also needs a line in `installer/sounds-readme.txt`), pan and pitch |
 | `src/speech/` | Win32, Prism | `speech::speak(utf8, kind)`: Answer, Event or Urgent |
 | `src/core/` | the standard library only | pure logic, unit-tested in `tests/` |
 | `src/log.*` | the standard library only | the log file; usable from every layer |
@@ -121,7 +121,7 @@ the game belongs there and gets a doctest.
 - MSVC (VS 2022 17.13+), CMake and Ninja, with the static CRT (`/MT`).
 - `tools/build.ps1` builds everything and runs the unit tests. `-Version 1.2.3` sets the version;
   without it the build is `0.0.0-dev`, which never checks for updates.
-  `tools/deploy.ps1` copies the DLL and `prism.dll` into the game folder.
+  `tools/deploy.ps1` copies the DLL, `prism.dll` and the sounds into the game folder.
 - Releases come from GitHub Actions when a `v*` tag is pushed: see docs/releasing.md. Never tag a
   version without the user's word.
 - Player-facing changes go in `CHANGES.md`. Until the first release, add them at the top of `## Before

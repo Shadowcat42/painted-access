@@ -24,6 +24,10 @@ Releases are built by GitHub Actions from a version tag. Nothing is tagged witho
    no such section stops it);
 3. packages with `tools/package.ps1` into `out/`:
    - `PaintedAccess-Setup-0.2.0.exe`: the installer (`installer/paintedaccess.iss`, Inno Setup 6);
+   - both hold the `sounds` folder. The build writes it from the mod's own tones
+     (`tools/write_sounds.cpp`, `installer/sounds-readme.txt`), and `paintedaccess\sounds.txt` lists
+     the hashes as shipped. The installer replaces a sound that still matches the list from the last
+     install and keeps any other: that one is the player's. `tools/deploy.ps1` does the same;
    - `PaintedAccess-0.2.0.zip`: the same files for installing by hand;
    - `SHA256SUMS.txt`: checksums; the in-game updater refuses an installer that doesn't match;
 4. publishes a GitHub release with those three files and the notes.

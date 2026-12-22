@@ -1,9 +1,8 @@
 // Non-speech sound cues for navigation and battle. Navigation's are as in The Last of Us Part II's traversal audio cues: an
 // edge warning, a jump spot, a traversal point, a beacon towards the route, arrival.
 //
-// Each cue plays sounds\<cue id>.wav from the mod's folder when that file exists (16-bit PCM, mono
-// or stereo, any rate), and a generated placeholder tone otherwise, so real sounds can be dropped
-// in later without a code change. Output through XAudio2 (part of Windows). Callable from any
+// Each cue plays sounds\<cue id> from the mod's folder: .flac, .mp3, .m4a, .aac or .wma if there is
+// one, else .wav (the kind the mod ships), else the mod's own generated tone (tones.h). Output through XAudio2 (part of Windows). Callable from any
 // thread; play() never blocks.
 #pragma once
 
@@ -28,9 +27,9 @@ enum class Cue : uint8_t {
     Count
 };
 inline constexpr size_t kCueCount = static_cast<size_t>(Cue::Count);
-std::string_view cue_id(Cue c);  // the WAV file's name, without .wav
+std::string_view cue_id(Cue c);  // the sound file's name, without the extension
 
-// Where the sounds folder is, and the volume (0..1). The audio device opens at the first cue, so a
+// Reads the sounds folder next to the DLL, and sets the volume (0..1). The audio device opens at the first cue, so a
 // player who never uses the cues never has it opened; if it can't open, play() does nothing.
 void init(const std::filesystem::path& dll_dir, double volume);
 void set_volume(double volume);  // 0..1, from the next cue on

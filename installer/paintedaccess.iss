@@ -63,6 +63,11 @@ SetupWindowTitle=Painted Access {#MyVersion}
 Source: "{#BuildDir}\version.dll"; DestDir: "{app}\{#BinDir}"; Flags: ignoreversion
 Source: "{#BuildDir}\version.pdb"; DestDir: "{app}\{#BinDir}"; Flags: ignoreversion
 Source: "..\third_party\prism\prism.dll"; DestDir: "{app}\{#BinDir}"; Flags: ignoreversion
+; The sounds: a player may swap any of them, and a changed one is kept (SoundIsOurs). sounds.txt lists
+; them as shipped (tools\sound-list.ps1), for the next install to compare with.
+Source: "{#BuildDir}\sounds\*.wav"; DestDir: "{app}\{#BinDir}\sounds"; Flags: ignoreversion; Check: SoundIsOurs
+Source: "{#BuildDir}\sounds\readme.txt"; DestDir: "{app}\{#BinDir}\sounds"; Flags: ignoreversion
+Source: "{#BuildDir}\sounds.txt"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
 Source: "..\CHANGES.md"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
@@ -75,6 +80,7 @@ Source: "..\third_party\minhook\LICENSE.txt"; DestDir: "{app}\{#BinDir}\painteda
 var
   UninstallButton: TNewButton;
   Removed: Boolean;
+  ChangedSounds: String;  { "|edge.wav|jump.wav|": the ones the player changed, set as installing starts }
 
 function BinPath(Dir: String): String;
 begin
@@ -88,6 +94,42 @@ var
   Bytes: AnsiString;
 begin
   Result := FileExists(Path) and LoadStringFromFile(Path, Bytes) and (Pos('Painted Access starting', Bytes) > 0);
+end;
+
+{ The WAVs in the sounds folder that aren't as the mod shipped them, as "|edge.wav|jump.wav|". Without
+  a list of what was shipped, every one counts as changed. }
+function FindChangedSounds(Bin: String): String;
+var
+  Shipped: TArrayOfString;
+  Rec: TFindRec;
+  Line: String;
+  I: Integer;
+  Ours: Boolean;
+begin
+  Result := '|';
+  if not LoadStringsFromFile(Bin + '\paintedaccess\sounds.txt', Shipped) then SetArrayLength(Shipped, 0);
+  if not FindFirst(Bin + '\sounds\*.wav', Rec) then Exit;
+  try
+    repeat
+      Ours := False;
+      try
+        Line := Lowercase(GetSHA256OfFile(Bin + '\sounds\' + Rec.Name) + '  ' + Rec.Name);
+        for I := 0 to GetArrayLength(Shipped) - 1 do
+          if Lowercase(Trim(Shipped[I])) = Line then Ours := True;
+      except
+        Log('Could not read the sound ' + Rec.Name + ', so it is kept.');
+      end;
+      if not Ours then Result := Result + Lowercase(Rec.Name) + '|';
+    until not FindNext(Rec);
+  finally
+    FindClose(Rec);
+  end;
+end;
+
+{ For each sound being installed: False keeps the player's. }
+function SoundIsOurs(): Boolean;
+begin
+  Result := Pos('|' + Lowercase(ExtractFileName(CurrentFileName)) + '|', ChangedSounds) = 0;
 end;
 
 function HasGame(Dir: String): Boolean;
@@ -184,9 +226,26 @@ begin
   if FileExists(Path) and not DeleteFile(Path) then Failed := True;
 end;
 
+{ Removes the sounds that are as shipped, and the folder if nothing else is in it. }
+procedure RemoveOurSounds(Bin, Changed: String; var Failed: Boolean);
+var
+  Shipped: TArrayOfString;
+  Name: String;
+  I: Integer;
+begin
+  if LoadStringsFromFile(Bin + '\paintedaccess\sounds.txt', Shipped) then
+    for I := 0 to GetArrayLength(Shipped) - 1 do begin
+      Name := ExtractFileName(Copy(Trim(Shipped[I]), 67, MaxInt));  { after the 64-digit hash and two spaces }
+      if (Name <> '') and (Pos('|' + Lowercase(Name) + '|', Changed) = 0) then
+        DeleteIfThere(Bin + '\sounds\' + Name, Failed);
+    end;
+  DeleteIfThere(Bin + '\sounds\readme.txt', Failed);
+  RemoveDir(Bin + '\sounds');
+end;
+
 procedure UninstallButtonClick(Sender: TObject);
 var
-  Bin: String;
+  Bin, Question: String;
   Failed: Boolean;
 begin
   Bin := BinPath(WizardForm.DirEdit.Text);
@@ -201,17 +260,22 @@ begin
   DeleteIfThere(Bin + '\prism.dll', Failed);
   DeleteIfThere(Bin + '\paintedaccess-update.txt', Failed);
   DeleteIfThere(Bin + '\paintedaccess-install.log', Failed);
+  RemoveOurSounds(Bin, FindChangedSounds(Bin), Failed);
   if DirExists(Bin + '\paintedaccess') then DelTree(Bin + '\paintedaccess', True, True, True);
   if Failed then begin
     MsgBox('Some files could not be removed. Close the game and try again.', mbError, MB_OK);
     UpdateUninstallButton();
     Exit;
   end;
-  if MsgBox('Also delete your Painted Access settings, marks and log?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
+  Question := 'Also delete your Painted Access settings, marks and log?';
+  if DirExists(Bin + '\sounds') then
+    Question := 'Also delete your Painted Access settings, marks and log, and the sounds you changed or added?';
+  if MsgBox(Question, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
     DeleteIfThere(Bin + '\paintedaccess.ini', Failed);
     DeleteIfThere(Bin + '\paintedaccess.log', Failed);
     DeleteIfThere(Bin + '\paintedaccess_marks.txt', Failed);
     DeleteIfThere(Bin + '\paintedaccess_spots.txt', Failed);
+    if DirExists(Bin + '\sounds') then DelTree(Bin + '\sounds', True, True, True);
   end;
   MsgBox('Painted Access is removed.', mbInformation, MB_OK);
   Removed := True;
@@ -274,6 +338,8 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  { Before any file is copied, while the list from the last install is still there. }
+  if CurStep = ssInstall then ChangedSounds := FindChangedSounds(BinPath(WizardDirValue));
   if (CurStep = ssDone) and not WizardSilent then
     MsgBox('Painted Access {#MyVersion} is installed. Have fun!', mbInformation, MB_OK);
 end;

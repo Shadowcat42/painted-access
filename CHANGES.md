@@ -22,6 +22,7 @@ edges.
   lands, longer strike reach, and enemies that stay put or don't notice you.
 - Hold Select and press Start, or press F2, for the mod's settings, where every command can be
   changed. F1 while exploring says every command.
+- The mod's sounds are files you can swap for your own, and updates keep the ones you changed.
 - An installer that finds the game through Steam, and updates offered when the game starts.
 
 ## Before the first release
@@ -29,6 +30,9 @@ edges.
 What changed during development, newest first. **Spoilers:** it names characters, places and enemies.
 Some of it was changed again later, so older entries may no longer be true.
 
+- The mod's sounds come as files, in a `sounds` folder next to the mod. Swap any for your own (WAV,
+  FLAC, MP3, M4A, AAC or WMA); its readme says what each one is for. Installing or updating keeps
+  the ones you changed. A missing or broken file plays the mod's own version, as before.
 - Choosing a target says the new one at once. It could take seconds, say nothing, or name the wrong
   enemy, because the mod followed the mouse pointer rather than the game's selection.
 - Targets are numbered from left to right, the order the D-pad moves through them. With three
