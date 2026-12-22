@@ -1,4 +1,4 @@
-// Line-oriented log file next to the mod DLL (never AppData). Thread-safe; each line is flushed
+// Line-oriented log file in the mod's folder (never AppData). Thread-safe; each line is flushed
 // immediately so the log survives a game crash.
 #pragma once
 

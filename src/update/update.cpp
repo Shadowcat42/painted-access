@@ -40,7 +40,7 @@ ULONGLONG g_deadline = 0;
 HANDLE g_done = nullptr;
 std::atomic<bool> g_held_logged{false};
 
-std::filesystem::path g_dir;
+std::filesystem::path g_dir;  // the mod's folder
 cu::Version g_current;
 cu::State g_saved;
 std::mutex g_state_mutex;  // g_saved and its file
@@ -197,8 +197,8 @@ std::string install(const cu::Release& release, const std::string& url, const st
     cu::HelperPlan plan;
     plan.pid = GetCurrentProcessId();
     plan.installer = utf8(path.wstring());
-    // The DLL sits in <game>\Sandfall\Binaries\Win64.
-    plan.game_root = utf8(g_dir.parent_path().parent_path().parent_path().wstring());
+    // The mod's folder is <game>\Sandfall\Binaries\Win64\paintedaccess.
+    plan.game_root = utf8(g_dir.parent_path().parent_path().parent_path().parent_path().wstring());
     plan.install_log = utf8((g_dir / L"paintedaccess-install.log").wstring());
     relaunch_target(plan);
     log::info("updates: will install into {} and start {} {}", plan.game_root, plan.relaunch, plan.relaunch_args);
@@ -211,8 +211,8 @@ std::string install(const cu::Release& release, const std::string& url, const st
     return {};
 }
 
-// The releases address: GitHub, or for testing a URL in paintedaccess-update-source.txt beside
-// the mod (developers only; players never have the file).
+// The releases address: GitHub, or for testing a URL in paintedaccess-update-source.txt in
+// the mod's folder (developers only; players never have the file).
 std::string releases_url() {
     const auto override_path = g_dir / L"paintedaccess-update-source.txt";
     std::string text = read_file(override_path);
@@ -331,8 +331,8 @@ DWORD WINAPI check_thread(LPVOID) {
 
 }  // namespace
 
-void start(const std::filesystem::path& dll_dir, bool check_enabled) {
-    g_dir = dll_dir;
+void start(const std::filesystem::path& mod_dir, bool check_enabled) {
+    g_dir = mod_dir;
     g_current = cu::parse_version(kVersion).value_or(cu::Version{0, 0, 0, "dev"});
     log::info("Painted Access version {}", g_current.str());
     bool requested = false;

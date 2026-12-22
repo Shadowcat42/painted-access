@@ -10,7 +10,7 @@ WAV and FLAC start at once. MP3, M4A and AAC usually add 20 to 40 milliseconds o
 Mono is best for sounds that come from a direction. The mod does the panning and pitch changes itself.
 wall.wav plays in a loop, so its end has to run smoothly into its start. Use WAV or FLAC for it: the others can leave a gap.
 You can hear each sound in the mod's settings, under Sound glossary.
-If a sound can't be used, the mod plays its own version, and paintedaccess.log says why.
+If a sound can't be used, the mod plays its own version, and paintedaccess.log, in the folder above this one, says why.
 
 Finding your way
 edge.wav: a drop ahead. Played lower when the fall sends you back to a checkpoint.

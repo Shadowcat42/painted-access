@@ -25,7 +25,7 @@
 | `src/input/` | Win32, MinHook, core, speech | the mod's own input: XInputGetState hook (mod button and chords, hidden from the game), keyboard polling; commands queued for the game thread |
 | `src/engine/` | Win32, MinHook | **the only code that knows Unreal's memory layout** |
 | `src/update/` | Win32, WinHTTP, MinHook, core | the updater: checks GitHub releases before the game window opens, shows the changelog dialog, starts the installer (docs/releasing.md) |
-| `src/audio/` | Win32, XAudio2 | navigation cue sounds: files from `sounds/`, or the same tones generated (`tones.cpp`; a new cue also needs a line in `installer/sounds-readme.txt`), pan and pitch |
+| `src/audio/` | Win32, XAudio2 | navigation cue sounds: files from `sounds/` in the mod's folder, or the same tones generated (`tones.cpp`; a new cue also needs a line in `installer/sounds-readme.txt`), pan and pitch |
 | `src/speech/` | Win32, Prism | `speech::speak(utf8, kind)`: Answer, Event or Urgent |
 | `src/core/` | the standard library only | pure logic, unit-tested in `tests/` |
 | `src/log.*` | the standard library only | the log file; usable from every layer |
@@ -106,14 +106,16 @@ the game belongs there and gets a doctest.
 - **Read a fault from its log lines.** The `[error] engine:` line gives the access (e.g. "reading
   0x10"), the faulting instruction as module+offset, and for the mod's own code its function and
   source line; `[fault] called from` lines give the stack. Names come from `version.pdb`, which the
-  release build writes and deploy copies beside the DLL: without a matching PDB only module+offset
+  release build writes and deploy copies into the mod's folder: without a matching PDB only module+offset
   is shown (look it up against the PDB of that exact build).
 
 ## Files and paths
 
 - The game is the Steam install. `tools/game-dir.ps1` finds it (from Steam's library list, or
   `E33_GAME_DIR` if set); every tool that touches the game asks it. The repo can be anywhere.
-- Logs and settings live **next to the DLL** in the game folder, never in AppData.
+- **Only `version.dll` lies among the game's files** (the user's call, 2026-12-22). Everything else,
+  what the mod ships and what it writes (settings, log, marks), goes in the `paintedaccess` folder
+  beside it, never in AppData. A new file there also needs a line in the installer's Uninstall.
   `tools/deploy.ps1` also copies the last log into `logs/`, which is gitignored.
 
 ## Build

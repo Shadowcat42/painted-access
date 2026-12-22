@@ -29,16 +29,17 @@ if (-not $iscc) { throw 'Inno Setup 6 (ISCC.exe) not found. Install it from jrso
 & $iscc /Qp "/DMyVersion=$Version" "/DBuildDir=$build" "/DOutputDir=$out" (Join-Path $root 'installer\paintedaccess.iss')
 if ($LASTEXITCODE) { throw 'The installer failed to build.' }
 
-# The zip: the files go straight into Sandfall\Binaries\Win64.
+# The zip: version.dll and the mod's folder go straight into Sandfall\Binaries\Win64.
 $stage = Join-Path $out 'zip'
 $docs = Join-Path $stage 'paintedaccess'
 New-Item -ItemType Directory "$docs\licenses\prism", "$docs\licenses\minhook" -Force | Out-Null
-Copy-Item $dll, (Join-Path $build 'version.pdb'), (Join-Path $root 'third_party\prism\prism.dll') $stage
+Copy-Item $dll $stage
+Copy-Item (Join-Path $build 'version.pdb'), (Join-Path $root 'third_party\prism\prism.dll') $docs
 Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'CHANGES.md'), (Join-Path $root 'LICENSE'), (Join-Path $root 'LICENSE-EXCEPTION.md') $docs
 Copy-Item (Join-Path $root 'third_party\prism\NOTICE') "$docs\licenses\prism"
 Copy-Item (Join-Path $root 'third_party\prism\LICENSES\*') "$docs\licenses\prism" -Recurse
 Copy-Item (Join-Path $root 'third_party\minhook\LICENSE.txt') "$docs\licenses\minhook"
-Copy-Item (Join-Path $build 'sounds') $stage -Recurse
+Copy-Item (Join-Path $build 'sounds') $docs -Recurse
 Copy-Item (Join-Path $build 'sounds.txt') $docs
 $zip = Join-Path $out "PaintedAccess-$Version.zip"
 Compress-Archive -Path "$stage\*" -DestinationPath $zip

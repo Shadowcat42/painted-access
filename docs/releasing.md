@@ -9,6 +9,8 @@ Releases are built by GitHub Actions from a version tag. Nothing is tagged witho
    For the first release, `## Unreleased` holds a short summary of what the mod does, and the
    changes made on the way are under `## Before the first release`, which stays out of the release
    notes. Bring the summary up to date first. After that release, changes go under `## Unreleased`.
+   For the first release, also remove `move_old_files` (`src/loader/dllmain.cpp`): only test builds
+   need it.
 2. If a game patch came out, make sure its build is in `src/core/game_versions.h`.
 3. Commit, then tag and push the tag:
 
@@ -24,7 +26,8 @@ Releases are built by GitHub Actions from a version tag. Nothing is tagged witho
    no such section stops it);
 3. packages with `tools/package.ps1` into `out/`:
    - `PaintedAccess-Setup-0.2.0.exe`: the installer (`installer/paintedaccess.iss`, Inno Setup 6);
-   - both hold the `sounds` folder. The build writes it from the mod's own tones
+   - both put only `version.dll` next to the game's exe, and the rest in `paintedaccess`;
+   - both hold the sounds, in `paintedaccess\sounds`. The build writes them from the mod's own tones
      (`tools/write_sounds.cpp`, `installer/sounds-readme.txt`), and `paintedaccess\sounds.txt` lists
      the hashes as shipped. The installer replaces a sound that still matches the list from the last
      install and keeps any other: that one is the player's. `tools/deploy.ps1` does the same;
@@ -74,6 +77,6 @@ tools\package.ps1 -Version 0.2.0
   didn't install.
 - While the repository is private, GitHub answers 404, which the log records as "no releases visible".
 
-Testing without GitHub: put a URL in `paintedaccess-update-source.txt` beside the DLL (plain http
+Testing without GitHub: put a URL in `paintedaccess-update-source.txt` in the mod's folder (plain http
 is allowed for localhost only), serving a releases list in GitHub's format. Players never have
 this file.

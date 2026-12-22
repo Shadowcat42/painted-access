@@ -10,9 +10,9 @@
 
 namespace e33::speech {
 
-// Loads prism.dll from `dll_dir` and picks the best backend (the running screen reader, else SAPI).
+// Loads prism.dll from `mod_dir` and picks the best backend (the running screen reader, else SAPI).
 // Returns false if speech is unavailable; speak() then only logs.
-bool init(const std::filesystem::path& dll_dir);
+bool init(const std::filesystem::path& mod_dir);
 
 // What a line is, which decides whether it cuts off current speech. Every call names one: there is
 // no default, so each new line is a deliberate choice (the user's design, 2026-12-16, after the

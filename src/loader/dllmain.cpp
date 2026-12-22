@@ -135,15 +135,23 @@ DWORD WINAPI watch_foreground(LPVOID) {
     return 0;
 }
 
-// paintedaccess.ini next to the mod. A missing file is written with the defaults, so players can
+// The player's files from when they lay beside version.dll, among the game's own.
+// Only test builds before the first release put them there: remove this before that release.
+void move_old_files(const std::filesystem::path& dir) {
+    for (const wchar_t* name : {L"paintedaccess.ini", L"paintedaccess_marks.txt", L"paintedaccess_spots.txt"}) {
+        const auto from = dir.parent_path() / name, to = dir / name;
+        std::error_code ec;
+        if (!std::filesystem::exists(from, ec) || std::filesystem::exists(to, ec)) continue;
+        std::filesystem::rename(from, to, ec);
+        if (ec) e33::log::error("files: could not move {} into the mod's folder: {}", from.string(), ec.message());
+        else e33::log::info("files: moved {} into the mod's folder", from.string());
+    }
+}
+
+// paintedaccess.ini in the mod's folder. A missing file is written with the defaults, so players can
 // find and edit it; a broken line is skipped and logged, never fatal.
 e33::core::Config load_config(const std::filesystem::path& dir) {
     const auto path = dir / L"paintedaccess.ini";
-    // Settings from before the rename (the mod was called E33 Access) carry over.
-    if (std::error_code ec; !std::filesystem::exists(path, ec)) {
-        const auto old_path = dir / L"e33access.ini";
-        if (std::filesystem::exists(old_path, ec)) std::filesystem::rename(old_path, path, ec);
-    }
     std::string text;
     if (std::ifstream in{path, std::ios::binary}) {
         std::stringstream ss;
@@ -160,7 +168,7 @@ e33::core::Config load_config(const std::filesystem::path& dir) {
     return config;
 }
 
-// Developer tools: if Dumper-7.dll sits next to the mod, load it so it can generate the SDK for
+// Developer tools: if Dumper-7.dll sits in the mod's folder, load it so it can generate the SDK for
 // this game build (see tools/dumper7/README.md). Players never have this file.
 void load_dev_tools(const std::filesystem::path& dir) {
     const auto dumper = dir / L"Dumper-7.dll";
@@ -176,9 +184,13 @@ void load_dev_tools(const std::filesystem::path& dir) {
 
 DWORD WINAPI main_thread(LPVOID) {
     using namespace e33;
-    const auto dir = module_dir(g_self);
+    // Only version.dll lies among the game's files; everything else of the mod's is in this folder.
+    const auto dir = module_dir(g_self) / L"paintedaccess";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);  // someone may have copied only the DLL
     log::init(dir / L"paintedaccess.log");
     log::info("Painted Access starting; mod folder {}", dir.string());
+    move_old_files(dir);
     const core::Config config = load_config(dir);
     // Before anything else: an update is offered before the game opens its window, and also on a
     // game build the mod doesn't know (that's when a mod update matters most).

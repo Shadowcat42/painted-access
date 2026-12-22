@@ -71,7 +71,7 @@ std::optional<Pingable> pingable(Obj actor, const engine::Vec3& from, bool inter
 // The classes whose actors can be pinged (each listed through GetAllActorsOfClass); actors with the
 // interaction interface (BPI_Interaction_C) are gathered too.
 const std::vector<const char*>& pingable_classes();
-// Where the marks file lives (next to the DLL); read at once.
+// Where the marks file lives (in the mod's folder); read at once.
 void set_marks_path(const std::filesystem::path& path);
 void frame();                          // every engine tick (~5 ms): routes, auto-moves, ledge guard
 void on_entrance(Obj entrance);        // something walked into a level entrance's box

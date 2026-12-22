@@ -45,5 +45,5 @@ body:
     attributes:
       label: The log
       description: |
-        Attach paintedaccess.log from Sandfall\Binaries\Win64 in the game folder. In Steam: the game's Properties, Installed Files, Browse. It starts over each time the game starts, so copy it before you play again. It holds what the mod said, the buttons you pressed and the folder the game is in.
+        Attach paintedaccess.log from Sandfall\Binaries\Win64\paintedaccess in the game folder. In Steam: the game's Properties, Installed Files, Browse. It starts over each time the game starts, so copy it before you play again. It holds what the mod said, the buttons you pressed and the folder the game is in.
         If installing or updating failed, paintedaccess-install.log from the same folder helps too. That one contains your Windows user name, so remove it first if you don't want it public.

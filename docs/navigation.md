@@ -38,7 +38,7 @@ animation?). A deliberate long fall in play would settle it.
 | Ledge guard | `src/core/ledge_guard.*` | TLOU-style: warning cue, stick held back at the edge, let through after `ledge_guard_delay_ms` of continued pushing |
 | Game side | `src/ui/nav_route.cpp` | reads the player's movement limits, samples the world with traces (`Probe`), turns the game's traversal actors into links, runs guide / auto-walk / ledge guard, writes `[navprobe]` measurements |
 | Input | `src/input/input.cpp` | button injection (timed press / hold) after the mod's own filter; ledge-guard stick block |
-| Sounds | `src/audio/` | XAudio2 cue player: pan and pitch; placeholder tones, or `sounds/<cue>.wav` next to the DLL |
+| Sounds | `src/audio/` | XAudio2 cue player: pan and pitch; placeholder tones, or files from `sounds/` in the mod's folder |
 
 World sampling: a line trace down per column finds the floor (pawns and floors steeper than
 `WalkableFloorZ` skipped), then a capsule fit (0.9 × radius) checks the player stands there; if it
@@ -615,7 +615,7 @@ the Climbable channel, as in the game.
     (ALS sets 20; read from the movement component) that the body may stand over an edge, plus
     `takeoff_early` (30 cm: autowalk presses jump once the floor ends that close ahead; it was 45).
     The rocks: 500 cm by the centres, 420 cm edge to edge, 463 cm of reach.
-- **The probe** (`paintedaccess_spots.txt` next to the mod, lines "x y label"): once per game, each spot within
+- **The probe** (`paintedaccess_spots.txt` in the mod's folder, lines "x y label"): once per game, each spot within
   80 m gets the game's own collision logged, every surface down from 20 m above the feet, with what it
   belongs to and whether it's climbable. The copy's view of the same spots (`sim.exe 31`) and
   `spots_compare.py` check one against the other. A trace starting inside something hits it again every
@@ -959,7 +959,7 @@ settings menu. Marks are the scanner's last category, Marks (this level's, neare
 Everything), so next/previous item, where is it, guide and autowalk work on them. Autowalk arriving
 at a mark turns the camera to the yaw it was dropped with (`faced the mark: yaw N`). Rename mark (H)
 and delete mark (J, press twice within 2 s) act on the selected mark. Saved to
-`paintedaccess_marks.txt` next to the DLL, one tab-separated line per mark (level, x, y, z, yaw,
+`paintedaccess_marks.txt` in the mod's folder, one tab-separated line per mark (level, x, y, z, yaw,
 name), rewritten on each change; `[marks] added / renamed / deleted` in the log.
 
 Settings (`[navigation]`): `explore` (on at start; off by default until tested), and one switch per

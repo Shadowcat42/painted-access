@@ -357,9 +357,9 @@ const SymApi& sym_api() {
     api.from_addr = reinterpret_cast<SymApi::FromAddr>(GetProcAddress(dbghelp, "SymFromAddr"));
     api.line_from_addr = reinterpret_cast<SymApi::LineFromAddr>(GetProcAddress(dbghelp, "SymGetLineFromAddr64"));
     if (!set_options || !init || !load || !api.from_addr || !api.line_from_addr) return api;
-    // The PDB is looked for beside the DLL (deploy copies it there), then at its build path.
+    // The PDB is looked for in the mod's folder beside the DLL (deploy copies it there), then at its build path.
     const std::wstring dll = module_path(self_module());
-    const std::wstring dir = dll.substr(0, dll.find_last_of(L"\\/"));
+    const std::wstring dir = dll.substr(0, dll.find_last_of(L"\\/")) + L"\\paintedaccess";
     set_options(SYMOPT_UNDNAME | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS);
     if (!init(sym_session(), dir.c_str(), FALSE)) return api;
     api.ready = load(sym_session(), nullptr, dll.c_str(), nullptr, reinterpret_cast<DWORD64>(self_module()), 0, nullptr, 0) != 0;

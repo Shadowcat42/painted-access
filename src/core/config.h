@@ -1,4 +1,4 @@
-// The player's settings: paintedaccess.ini next to the mod. Which controller button opens the mod
+// The player's settings: paintedaccess.ini in the mod's folder. Which controller button opens the mod
 // layer, which button or key runs each mod command, and what the buttons are called when the mod
 // speaks them. Pure: no Windows, no engine. Key codes are Windows virtual-key numbers, which are
 // fixed values, so this file needs no Windows header.

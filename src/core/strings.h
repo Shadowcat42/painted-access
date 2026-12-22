@@ -637,7 +637,7 @@ inline constexpr std::string_view update_dev_build = "This is a development buil
 // Spoken at the next start when an update was started but the version didn't change.
 inline std::string update_install_failed(std::string_view wanted, std::string_view running) {
     return std::format(
-        "The update to Painted Access {} didn't install, so you're still on {}. paintedaccess-install.log next to the mod "
+        "The update to Painted Access {} didn't install, so you're still on {}. paintedaccess-install.log in the paintedaccess folder "
         "says why.",
         wanted, running);
 }

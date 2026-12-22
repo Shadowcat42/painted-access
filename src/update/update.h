@@ -18,7 +18,7 @@ inline constexpr std::string_view kRepository = "Shadowcat42/painted-access";
 // Call first thing on the mod's thread, before speech. Reads the updater's state file; then,
 // unless this is a dev build, or `check` is off and the player didn't ask for a check last time, starts the check and holds the game's first
 // window (at most about 5 seconds, unless the dialog is open) until it's done.
-void start(const std::filesystem::path& dll_dir, bool check);
+void start(const std::filesystem::path& mod_dir, bool check);
 
 // Returns once no update dialog is open or can still open. Call before looking for the game's
 // window: the dialog belongs to this process too, and would be taken for it.

@@ -16,7 +16,7 @@ string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/W4;/permissive-;/utf-8;/EHa>")
 add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 # Debug information in release builds too, so a fault's log names the function and line (the
-# engine layer reads version.pdb beside the DLL). /Z7 keeps it in each object file, which suits
+# engine layer reads version.pdb in the mod's folder). /Z7 keeps it in each object file, which suits
 # Ninja's parallel compiles; the linker gathers it into the PDB.
 add_compile_options("$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/Z7>")
 

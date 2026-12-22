@@ -30,8 +30,11 @@ edges.
 What changed during development, newest first. **Spoilers:** it names characters, places and enemies.
 Some of it was changed again later, so older entries may no longer be true.
 
-- The mod's sounds come as files, in a `sounds` folder next to the mod. Swap any for your own (WAV,
-  FLAC, MP3, M4A, AAC or WMA); its readme says what each one is for. Installing or updating keeps
+- Only `version.dll` still lies among the game's files. The rest is in a `paintedaccess` folder next
+  to it: settings, marks, log, sounds and the other files. Settings, marks and saved spots move there
+  by themselves.
+- The mod's sounds come as files, in `paintedaccess\sounds`. Swap any for your own (WAV, FLAC, MP3,
+  M4A, AAC or WMA); the readme there says what each one is for. Installing or updating keeps
   the ones you changed. A missing or broken file plays the mod's own version, as before.
 - Choosing a target says the new one at once. It could take seconds, say nothing, or name the wrong
   enemy, because the mod followed the mouse pointer rather than the game's selection.

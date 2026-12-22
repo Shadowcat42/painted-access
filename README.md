@@ -58,6 +58,9 @@ otherwise type it, or choose Browse. It's the folder that holds the `Sandfall` f
 To install by hand instead, unzip `PaintedAccess-<version>.zip` into
 `Sandfall\Binaries\Win64\` in the game folder.
 
+`version.dll` goes next to the game's exe, because Windows looks for it there. Everything else is in
+the `paintedaccess` folder beside it: your settings, marks and log, the sounds, and this readme.
+
 When you start the game, you should hear "Painted Access loaded."
 
 ## Controls
@@ -106,9 +109,9 @@ The settings menu also has a sound glossary, which plays each of the mod's sound
 
 ## Changing the sounds
 
-The mod's sounds are files in `Sandfall\Binaries\Win64\sounds` in the game folder. Swap any of them
-for your own sound with the same name, then restart the game. WAV, FLAC, MP3, M4A, AAC and WMA work,
-and `readme.txt` in that folder says what each sound is for.
+The mod's sounds are files in `Sandfall\Binaries\Win64\paintedaccess\sounds` in the game folder.
+Swap any of them for your own sound with the same name, then restart the game. WAV, FLAC, MP3, M4A,
+AAC and WMA work, and `readme.txt` in that folder says what each sound is for.
 
 The installer and updates keep the sounds you changed, and replace the others when there's a better
 one. To get a default sound back, delete your file. **If you update from the zip instead**, keep a
@@ -142,14 +145,14 @@ The check at the start holds the game for at most about 5 seconds (30 after Chec
 ## Uninstalling
 
 Run the installer again and choose Uninstall. It asks whether to delete your settings, marks,
-log and changed sounds too. By hand: delete `version.dll`, `version.pdb`, `prism.dll`, the
-`paintedaccess` and `sounds` folders and the `paintedaccess*` files from `Sandfall\Binaries\Win64\`. A `version.dll` that isn't
-Painted Access (another mod's) is never replaced without asking, nor removed.
+log and changed sounds too. By hand: delete `version.dll` and the `paintedaccess` folder from
+`Sandfall\Binaries\Win64\`. The folder holds your settings and sounds, so copy out any you want to
+keep. The installer never replaces a `version.dll` from another mod without asking, nor removes it.
 
 ## Reporting a problem
 
 [Open an issue](https://github.com/Shadowcat42/painted-access/issues/new/choose) and attach
-`paintedaccess.log` from `Sandfall\Binaries\Win64\` in the game folder. The log starts over each
+`paintedaccess.log` from `Sandfall\Binaries\Win64\paintedaccess` in the game folder. The log starts over each
 time the game starts, so copy it before you play again. It holds everything the mod said, the
 buttons you pressed and the folder the game is in, and nothing is sent anywhere unless you send it.
 

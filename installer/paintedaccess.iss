@@ -60,13 +60,14 @@ SelectDirBrowseLabel=The folder below was found through Steam. If it's empty or 
 SetupWindowTitle=Painted Access {#MyVersion}
 
 [Files]
+; Only version.dll lies among the game's files, where Windows looks for it.
 Source: "{#BuildDir}\version.dll"; DestDir: "{app}\{#BinDir}"; Flags: ignoreversion
-Source: "{#BuildDir}\version.pdb"; DestDir: "{app}\{#BinDir}"; Flags: ignoreversion
-Source: "..\third_party\prism\prism.dll"; DestDir: "{app}\{#BinDir}"; Flags: ignoreversion
+Source: "{#BuildDir}\version.pdb"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
+Source: "..\third_party\prism\prism.dll"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
 ; The sounds: a player may swap any of them, and a changed one is kept (SoundIsOurs). sounds.txt lists
 ; them as shipped (tools\sound-list.ps1), for the next install to compare with.
-Source: "{#BuildDir}\sounds\*.wav"; DestDir: "{app}\{#BinDir}\sounds"; Flags: ignoreversion; Check: SoundIsOurs
-Source: "{#BuildDir}\sounds\readme.txt"; DestDir: "{app}\{#BinDir}\sounds"; Flags: ignoreversion
+Source: "{#BuildDir}\sounds\*.wav"; DestDir: "{app}\{#BinDir}\paintedaccess\sounds"; Flags: ignoreversion; Check: SoundIsOurs
+Source: "{#BuildDir}\sounds\readme.txt"; DestDir: "{app}\{#BinDir}\paintedaccess\sounds"; Flags: ignoreversion
 Source: "{#BuildDir}\sounds.txt"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
 Source: "..\CHANGES.md"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
@@ -108,12 +109,12 @@ var
 begin
   Result := '|';
   if not LoadStringsFromFile(Bin + '\paintedaccess\sounds.txt', Shipped) then SetArrayLength(Shipped, 0);
-  if not FindFirst(Bin + '\sounds\*.wav', Rec) then Exit;
+  if not FindFirst(Bin + '\paintedaccess\sounds\*.wav', Rec) then Exit;
   try
     repeat
       Ours := False;
       try
-        Line := Lowercase(GetSHA256OfFile(Bin + '\sounds\' + Rec.Name) + '  ' + Rec.Name);
+        Line := Lowercase(GetSHA256OfFile(Bin + '\paintedaccess\sounds\' + Rec.Name) + '  ' + Rec.Name);
         for I := 0 to GetArrayLength(Shipped) - 1 do
           if Lowercase(Trim(Shipped[I])) = Line then Ours := True;
       except
@@ -237,46 +238,54 @@ begin
     for I := 0 to GetArrayLength(Shipped) - 1 do begin
       Name := ExtractFileName(Copy(Trim(Shipped[I]), 67, MaxInt));  { after the 64-digit hash and two spaces }
       if (Name <> '') and (Pos('|' + Lowercase(Name) + '|', Changed) = 0) then
-        DeleteIfThere(Bin + '\sounds\' + Name, Failed);
+        DeleteIfThere(Bin + '\paintedaccess\sounds\' + Name, Failed);
     end;
-  DeleteIfThere(Bin + '\sounds\readme.txt', Failed);
-  RemoveDir(Bin + '\sounds');
+  DeleteIfThere(Bin + '\paintedaccess\sounds\readme.txt', Failed);
+  RemoveDir(Bin + '\paintedaccess\sounds');
 end;
 
 procedure UninstallButtonClick(Sender: TObject);
 var
-  Bin, Question: String;
+  Bin, Folder, Question: String;
   Failed: Boolean;
 begin
   Bin := BinPath(WizardForm.DirEdit.Text);
+  Folder := Bin + '\paintedaccess';
   if not IsOurDll(Bin + '\version.dll') then begin
     MsgBox('Painted Access isn''t installed in that folder.', mbInformation, MB_OK);
     Exit;
   end;
   if MsgBox('Remove Painted Access from this game folder?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then Exit;
   Failed := False;
+  { By name, not the whole folder: the player's settings, marks and changed sounds are in it. }
   DeleteIfThere(Bin + '\version.dll', Failed);
-  DeleteIfThere(Bin + '\version.pdb', Failed);
-  DeleteIfThere(Bin + '\prism.dll', Failed);
-  DeleteIfThere(Bin + '\paintedaccess-update.txt', Failed);
-  DeleteIfThere(Bin + '\paintedaccess-install.log', Failed);
+  DeleteIfThere(Folder + '\version.pdb', Failed);
+  DeleteIfThere(Folder + '\prism.dll', Failed);
+  DeleteIfThere(Folder + '\paintedaccess-update.txt', Failed);
+  DeleteIfThere(Folder + '\paintedaccess-install.log', Failed);
   RemoveOurSounds(Bin, FindChangedSounds(Bin), Failed);
-  if DirExists(Bin + '\paintedaccess') then DelTree(Bin + '\paintedaccess', True, True, True);
+  DeleteIfThere(Folder + '\sounds.txt', Failed);
+  DeleteIfThere(Folder + '\README.md', Failed);
+  DeleteIfThere(Folder + '\CHANGES.md', Failed);
+  DeleteIfThere(Folder + '\LICENSE', Failed);
+  DeleteIfThere(Folder + '\LICENSE-EXCEPTION.md', Failed);
+  if DirExists(Folder + '\licenses') then DelTree(Folder + '\licenses', True, True, True);
   if Failed then begin
     MsgBox('Some files could not be removed. Close the game and try again.', mbError, MB_OK);
     UpdateUninstallButton();
     Exit;
   end;
   Question := 'Also delete your Painted Access settings, marks and log?';
-  if DirExists(Bin + '\sounds') then
+  if DirExists(Folder + '\sounds') then
     Question := 'Also delete your Painted Access settings, marks and log, and the sounds you changed or added?';
   if MsgBox(Question, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
-    DeleteIfThere(Bin + '\paintedaccess.ini', Failed);
-    DeleteIfThere(Bin + '\paintedaccess.log', Failed);
-    DeleteIfThere(Bin + '\paintedaccess_marks.txt', Failed);
-    DeleteIfThere(Bin + '\paintedaccess_spots.txt', Failed);
-    if DirExists(Bin + '\sounds') then DelTree(Bin + '\sounds', True, True, True);
+    DeleteIfThere(Folder + '\paintedaccess.ini', Failed);
+    DeleteIfThere(Folder + '\paintedaccess.log', Failed);
+    DeleteIfThere(Folder + '\paintedaccess_marks.txt', Failed);
+    DeleteIfThere(Folder + '\paintedaccess_spots.txt', Failed);
+    if DirExists(Folder + '\sounds') then DelTree(Folder + '\sounds', True, True, True);
   end;
+  RemoveDir(Folder);  { only if it's empty }
   MsgBox('Painted Access is removed.', mbInformation, MB_OK);
   Removed := True;
   WizardForm.Close;

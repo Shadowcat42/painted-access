@@ -115,12 +115,12 @@ void set_pan(IXAudio2SourceVoice* v, UINT32 in_channels, float pan) {
 
 }  // namespace
 
-void init(const std::filesystem::path& dll_dir, double volume) {
+void init(const std::filesystem::path& mod_dir, double volume) {
     std::lock_guard lock(g_mutex);
     g_volume = static_cast<float>(std::clamp(volume, 0.0, 1.0));
     // Read here, on the loader's thread, so the first cue in play doesn't wait for files.
     int files = 0;
-    for (size_t i = 0; i < kCueCount; ++i) files += load_sound(dll_dir / "sounds", static_cast<Cue>(i), g_cues[i].sound);
+    for (size_t i = 0; i < kCueCount; ++i) files += load_sound(mod_dir / "sounds", static_cast<Cue>(i), g_cues[i].sound);
     log::info("audio: {} of {} cue sounds from files, the rest generated", files, kCueCount);
 }
 

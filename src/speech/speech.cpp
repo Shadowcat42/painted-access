@@ -147,10 +147,10 @@ void worker() {
 
 }  // namespace
 
-bool init(const std::filesystem::path& dll_dir) {
+bool init(const std::filesystem::path& mod_dir) {
     std::lock_guard lock(g_mutex);
     if (g_backend) return true;
-    const auto path = dll_dir / L"prism.dll";
+    const auto path = mod_dir / L"prism.dll";
     g_dll = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!g_dll) {
         log::error("could not load {} (error {})", path.string(), GetLastError());

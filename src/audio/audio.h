@@ -29,9 +29,9 @@ enum class Cue : uint8_t {
 inline constexpr size_t kCueCount = static_cast<size_t>(Cue::Count);
 std::string_view cue_id(Cue c);  // the sound file's name, without the extension
 
-// Reads the sounds folder next to the DLL, and sets the volume (0..1). The audio device opens at the first cue, so a
+// Reads the sounds folder in the mod's folder, and sets the volume (0..1). The audio device opens at the first cue, so a
 // player who never uses the cues never has it opened; if it can't open, play() does nothing.
-void init(const std::filesystem::path& dll_dir, double volume);
+void init(const std::filesystem::path& mod_dir, double volume);
 void set_volume(double volume);  // 0..1, from the next cue on
 
 // pan -1 (left) .. 1 (right); pitch is a frequency ratio (0.5 = an octave down, 0.25 two octaves);
