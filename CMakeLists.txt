@@ -64,6 +64,7 @@ add_executable(e33core_tests
     tests/test_main.cpp
     tests/test_text.cpp
     tests/test_settled_flag.cpp
+    tests/test_play_state.cpp
     tests/test_announce_gate.cpp
     tests/test_input.cpp
     tests/test_nav.cpp

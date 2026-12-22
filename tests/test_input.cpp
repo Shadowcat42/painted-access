@@ -32,7 +32,11 @@ TEST_CASE("defaults: Share is the mod button, PlayStation names, D-pad left free
     CHECK(c.commands_for_button(Button::RStickRight) == std::vector{Command::SnapCameraRight, Command::NextFighter});  // world and battle
     CHECK(c.commands_for_button(Button::RStickUp) == std::vector{Command::SnapCamera, Command::PreviousLine});  // world and battle
     CHECK_FALSE(c.announce_mod_layer);
-    CHECK(c.commands_for_button(Button::Cross) == std::vector{Command::WhereIsItem, Command::Mechanic});  // world and battle
+    // X, Square and Triangle: exploring, then menus and battle.
+    CHECK(c.commands_for_button(Button::Cross) == std::vector{Command::WhereIsItem, Command::Resource, Command::Hp});
+    CHECK(c.commands_for_button(Button::Square) == std::vector{Command::Guide, Command::Ap});
+    CHECK(c.commands_for_button(Button::Triangle) == std::vector{Command::AutoWalk, Command::Mechanic});
+    CHECK(c.commands_for_key(0xDC) == std::vector{Command::WhereIsItem, Command::Resource, Command::Hp});  // backslash
     CHECK(c.problems.empty());
 }
 
@@ -283,14 +287,22 @@ TEST_CASE("readable names") {
     CHECK(readable_name("BP_Character_Camp_Maelle_CivilianIntroSkin_C") == "Maelle Civilian Intro Skin");
 }
 
-TEST_CASE("a world command and a global one may not share; world and battle may") {
+TEST_CASE("commands share an input only if no context has both") {
     const Config c = parse_config("[controller_commands]\nhelp = r1\nnext_fighter = r2\n");
-    // help (global) took R1 from next_item; next_item is earlier in the list, so help loses it.
+    // help (works everywhere) took R1 from next_item; next_item is earlier in the list, so help loses it.
     CHECK(c.commands_for_button(Button::R1) == std::vector{Command::NextItem});
     CHECK_FALSE(c.pad[static_cast<size_t>(Command::Help)]);
     CHECK(c.commands_for_button(Button::R2) == std::vector{Command::NextCategory, Command::NextFighter});
     CHECK(c.problems.size() == 1);
-    CHECK(context_of(Command::NextFighter) == CommandContext::Battle);
+    CHECK(context_of(Command::NextFighter) == CommandContext::BattleAndMenu);
+    CHECK(context_of(Command::Mechanic) == CommandContext::Battle);
+    CHECK(context_of(Command::Help) == CommandContext::Everywhere);
+    CHECK_FALSE(contexts_clash(Command::Guide, Command::NextFighter));
+    CHECK_FALSE(contexts_clash(Command::WhereIsItem, Command::Mechanic));
+    CHECK(contexts_clash(Command::NextFighter, Command::Mechanic));  // both in battle
+    CHECK(contexts_clash(Command::Help, Command::Mechanic));
+    CHECK(contexts_clash(Command::Help, Command::Guide));
+    CHECK_FALSE(overlap(CommandContext::World, CommandContext::Menu));  // free for menu commands later
 }
 
 TEST_CASE("combat damage setting") {

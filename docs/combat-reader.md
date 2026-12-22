@@ -108,7 +108,7 @@ as "plus N" once HP settles; defeats as before. Planned for the mod's own in-gam
   - Monoco, WBP_MaskWidget: the icon of TransformMaskComponent.CurrentMask (1 Balanced, 2 Heavy,
     3 Caster, 4 Agile, 5 Almighty; the names match DT_UniqueMechanic_Transform_Masks).
   The mod reads each the way its script draws it (battle.cpp mechanic_line): a line in the party
-  member's review list, and mod + X in battle (the current character; on an enemy's turn, each
+  member's review list, and mod + Triangle in battle (the current character; on an enemy's turn, each
   party member's). Exports kept in assets/mechanics.
 - **Shield, overdrive:** 0 throughout (nothing gave a shield). **Break bar:** not read: the
   fields are 64-bit integers, which the engine layer doesn't read yet (logged -1). Fix needed.

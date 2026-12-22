@@ -10,6 +10,7 @@
 #include <string>
 
 #include "audio/audio.h"
+#include "core/play_state.h"
 #include "core/settings_menu.h"
 #include "core/strings.h"
 #include "core/text_entry.h"
@@ -138,21 +139,26 @@ void on_event(Obj self, int event_id) {
 core::Config g_config;
 std::filesystem::path g_ini_path;
 
-// Every binding, spoken: "Hold Select, then: R1, next item; ...". Keyboard keys follow, then the
-// battle commands, which share buttons with the world ones.
-void speak_help() {
-    std::string chords, keys, battle;
+// Bindings, spoken: "Hold Select, then: R1, next item; ...". Keyboard keys follow. With `now`, only the
+// commands that work right now; else all, those that don't work while exploring after the rest, by
+// where they do.
+void speak_help(const std::function<bool(core::Command)>& now = nullptr) {
+    std::string chords, keys, battle, menus, both;
     auto append = [](std::string& list, const std::string& item) {
         if (!list.empty()) list += "; ";
         list += item;
     };
     for (size_t i = 0; i < core::kCommandCount; ++i) {
+        const auto c = static_cast<core::Command>(i);
         const auto name = strings::command_names[i];
-        if (core::context_of(static_cast<core::Command>(i)) == core::CommandContext::Battle) {
+        const auto where = core::context_of(c);
+        if (now && !now(c)) continue;
+        if (!now && !core::overlap(where, core::CommandContext::World)) {
             std::string inputs;
             if (g_config.pad[i]) inputs = std::string(g_config.button_name(*g_config.pad[i]));
             if (g_config.keys[i]) inputs += (inputs.empty() ? "" : " or ") + core::key_spoken_name(g_config.keys[i]);
-            if (!inputs.empty()) append(battle, strings::binding(inputs, name));
+            auto& list = where == core::CommandContext::Battle ? battle : where == core::CommandContext::Menu ? menus : both;
+            if (!inputs.empty()) append(list, strings::binding(inputs, name));
             continue;
         }
         if (g_config.pad[i]) append(chords, strings::binding(g_config.button_name(*g_config.pad[i]), name));
@@ -160,7 +166,9 @@ void speak_help() {
     }
     std::string text = strings::help_controller(g_config.button_name(g_config.mod_button), chords);
     if (!keys.empty()) text += " " + strings::help_keyboard(keys);
+    if (!both.empty()) text += " " + strings::help_battle_and_menus(both);
     if (!battle.empty()) text += " " + strings::help_battle(battle);
+    if (!menus.empty()) text += " " + strings::help_menus(menus);
     speech::speak(text, speech::Kind::Answer);
 }
 
@@ -313,24 +321,47 @@ void menu_frame() {
     }
 }
 
-// A shared input queues one command per context; keep the one that applies now.
-bool applies_now(core::Command c) {
-    // The victory screen and the character page take the battle commands, to review them.
-    const bool battle = battle::active() || results::open() || review::open();
-    switch (core::context_of(c)) {
-        case core::CommandContext::World: return !battle;
-        case core::CommandContext::Battle: return battle;
+core::CommandContext context_now() {
+    core::Situation s;
+    s.buffers = results::open() || review::open();
+    s.battle = battle::active();
+    s.map_screen = world_map::open();
+    if (!s.buffers && !s.battle && !s.map_screen) {
+        const auto b = route::body();
+        s.held = !b || !route::held_reason(*b).empty();
+    }
+    return core::context_now(s);
+}
+
+// A shared input queues a command for each context; only the one that applies now runs. In a menu the
+// review commands and the resource need a page the mod reads: in a conversation, or a menu with no
+// buffers, they rest.
+bool applies_in(core::Command c, core::CommandContext now) {
+    if (!core::overlap(core::context_of(c), now)) return false;
+    switch (c) {
+        case core::Command::NextFighter:
+        case core::Command::PreviousFighter:
+        case core::Command::NextLine:
+        case core::Command::PreviousLine: return now == core::CommandContext::Battle || results::open() || review::open();
+        case core::Command::Resource: return review::open();
         default: return true;
     }
 }
 
 void run_commands() {
+    std::string unused;  // logged only if the press did nothing at all
+    bool ran = false;
     for (core::Command c : input::take_commands()) {
-        if (!applies_now(c)) continue;
+        const auto now = context_now();  // each time: the command before may have changed it
+        if (!applies_in(c, now)) {
+            unused += std::format("{}{} ({})", unused.empty() ? "" : ", ", core::command_id(c), core::context_id(now));
+            continue;
+        }
+        ran = true;
         log::write("input", std::format("command {}", core::command_id(c)));
         switch (c) {
             case core::Command::Help:
-                speak_help();
+                speak_help([now](core::Command other) { return applies_in(other, now); });
                 break;
             case core::Command::RepeatLast: {
                 const std::string last = speech::last_line();
@@ -359,6 +390,15 @@ void run_commands() {
             case core::Command::Mechanic:
                 battle::speak_mechanic();
                 break;
+            case core::Command::Hp:
+                battle::speak_hp();
+                break;
+            case core::Command::Ap:
+                battle::speak_ap();
+                break;
+            case core::Command::Resource:
+                review::speak_resource();
+                break;
             case core::Command::NextItem:
             case core::Command::PreviousItem:
                 if (cues::world_aiming()) cues::select_world_target(c == core::Command::NextItem ? 1 : -1);
@@ -373,6 +413,7 @@ void run_commands() {
                 break;
         }
     }
+    if (!ran && !unused.empty()) log::write("input", "nothing to do here for " + unused);
 }
 
 // Never leave the game without its controller, or a sound playing, when part of the mod stops.

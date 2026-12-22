@@ -68,6 +68,12 @@ std::string lines_of(const std::vector<Material>& ms) {
     return mb.build();
 }
 
+std::string owned_of(const std::vector<Material>& ms) {
+    core::MessageBuilder mb;
+    for (const auto& m : ms) mb.add(strings::amount(m.owned, m.name));
+    return mb.build();
+}
+
 // The materials the panel shows, or that the weapon is at its highest level.
 std::string weapon_cost(Obj upgrade) {
     if (!upgrade || hidden(upgrade)) return {};
@@ -137,6 +143,24 @@ std::string place(Obj panel, Obj entry) {
 }  // namespace
 
 // ---- Weapons ----
+
+std::string in_hand(Obj box) { return !box || hidden(box) ? std::string() : owned_of(materials(box)); }
+
+// The materials in hand for what's focused; where the game shows none, why (it's fully upgraded).
+std::string to_spend(Obj page, Obj entry) {
+    if (Obj panel = blacksmith(page); panel && engine::is_a(page, "WBP_Panel_Weapon_C")) {
+        Obj upgrade = engine::obj_prop(panel, "WBP_BS_WeaponUpgrade");
+        const std::string cost = weapon_cost(upgrade);
+        const bool highest = engine::int_prop(engine::obj_prop(upgrade, "WidgetSwitcher_UpgradeWindowContent"), "ActiveWidgetIndex").value_or(0) == 1;
+        return cost.empty() || highest ? cost : in_hand(engine::obj_prop(upgrade, "DynamicEntryBox_ResourceCost"));
+    }
+    if (!engine::is_a(page, "WBP_Panel_Blacksmith_Consumables_C")) return {};
+    if (entry && is_tint(entry)) {
+        const std::string owned = in_hand(engine::obj_prop(entry, "ResourcesEntryBox"));
+        return owned.empty() ? std::string(strings::fully_upgraded) : owned;
+    }
+    return owned_of(lumina_cost(page));
+}
 
 // For the weapon list's card: what upgrading the focused weapon needs. Empty outside the Curator's.
 std::string cost_beside(Obj tooltip) {

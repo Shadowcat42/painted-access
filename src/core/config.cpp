@@ -39,19 +39,18 @@ constexpr std::array<CommandDefault, kCommandCount> kCommands{{
     {"snap_camera_right", Button::RStickRight, "none", CommandContext::World},
     {"ledge_guard", Button::DpadUp, "f6", CommandContext::World},
     {"objective", Button::DpadRight, "f8", CommandContext::World},
-    // Help in the world only; in battle it's the settings menu's last entry. No default chord: the
-    // settings menu has it.
-    {"help", std::nullopt, "f1", CommandContext::World},
-    {"settings", Button::Options, "f2", CommandContext::Global},
-    {"repeat_last", Button::Circle, "f3", CommandContext::Global},
-    {"reset_speech", Button::L3, "f9", CommandContext::Global},
-    // Battle review lists: right stick left/right between fighters, up/down through a fighter's lines.
-    {"next_fighter", Button::RStickRight, "]", CommandContext::Battle},
-    {"previous_fighter", Button::RStickLeft, "[", CommandContext::Battle},
-    {"next_line", Button::RStickDown, "page_down", CommandContext::Battle},
-    {"previous_line", Button::RStickUp, "page_up", CommandContext::Battle},
-    // The current character's gauge (Overcharge, Stains, Stance...); X does "where is it" outside battle.
-    {"mechanic", Button::Cross, "\\", CommandContext::Battle},
+    // Reads the commands that work right now. No default chord: the settings menu's Help reads them all.
+    {"help", std::nullopt, "f1", CommandContext::Everywhere},
+    {"settings", Button::Options, "f2", CommandContext::Everywhere},
+    {"repeat_last", Button::Circle, "f3", CommandContext::Everywhere},
+    {"reset_speech", Button::L3, "f9", CommandContext::Everywhere},
+    // Review lists, in battle and on pages with buffers: right stick left/right between fighters, up/down through a fighter's lines.
+    {"next_fighter", Button::RStickRight, "]", CommandContext::BattleAndMenu},
+    {"previous_fighter", Button::RStickLeft, "[", CommandContext::BattleAndMenu},
+    {"next_line", Button::RStickDown, "page_down", CommandContext::BattleAndMenu},
+    {"previous_line", Button::RStickUp, "page_up", CommandContext::BattleAndMenu},
+    // The current character's gauge (Overcharge, Stains, Stance...). HP and AP are at the end.
+    {"mechanic", Button::Triangle, "end", CommandContext::Battle},
     // Explore mode. Right stick down is the last free world chord; marks are named by typing, so
     // their commands are on the keyboard (bind a button in the settings menu if wanted).
     {"explore", Button::RStickDown, "l", CommandContext::World},
@@ -59,12 +58,13 @@ constexpr std::array<CommandDefault, kCommandCount> kCommands{{
     {"delete_mark", std::nullopt, "j", CommandContext::World},
     {"rename_mark", std::nullopt, "h", CommandContext::World},
     // The prompts the game draws on the screen that's up (prompts.cpp).
-    {"screen_buttons", Button::DpadDown, "f7", CommandContext::Global},
+    {"screen_buttons", Button::DpadDown, "f7", CommandContext::Everywhere},
+    // How much the player has of what the open page spends (review.cpp).
+    {"resource", Button::Cross, "\\", CommandContext::Menu},
+    // The current character's, in battle.
+    {"hp", Button::Cross, "\\", CommandContext::Battle},
+    {"ap", Button::Square, "home", CommandContext::Battle},
 }};
-
-bool contexts_clash(CommandContext a, CommandContext b) {
-    return a == b || a == CommandContext::Global || b == CommandContext::Global;
-}
 
 // Ini ids. Xbox names are accepted as aliases for the same positions.
 constexpr std::array<std::string_view, kButtonCount> kButtonIds = {
@@ -143,7 +143,7 @@ void apply_button_names(Config& c, ButtonNames preset) {
 }
 
 bool contexts_clash(Command a, Command b) {
-    return contexts_clash(kCommands[static_cast<size_t>(a)].context, kCommands[static_cast<size_t>(b)].context);
+    return overlap(context_of(a), context_of(b));
 }
 
 bool bindable_key(int vk) {
@@ -252,6 +252,15 @@ std::string key_spoken_name(int vk) {
 }
 
 CommandContext context_of(Command c) { return kCommands[static_cast<size_t>(c)].context; }
+
+std::string_view context_id(CommandContext c) {
+    switch (c) {
+        case CommandContext::World: return "world";
+        case CommandContext::Battle: return "battle";
+        case CommandContext::Menu: return "menu";
+        default: return "several";
+    }
+}
 
 std::vector<Command> Config::commands_for_button(Button b) const {
     std::vector<Command> out;
@@ -474,7 +483,7 @@ Config parse_config(std::string_view text) {
             c.pad[i].reset();
         }
         for (size_t j = 0; j < i; ++j) {
-            if (!contexts_clash(kCommands[i].context, kCommands[j].context)) continue;
+            if (!overlap(kCommands[i].context, kCommands[j].context)) continue;
             if (c.pad[i] && c.pad[i] == c.pad[j]) {
                 c.problems.push_back(std::format("{} and {} share {}; {} is unbound", kCommands[j].id, kCommands[i].id,
                                                  button_id(*c.pad[i]), kCommands[i].id));
@@ -601,7 +610,8 @@ std::string config_text(const Config& d) {
     s += "\n"
         "[controller_commands]\n"
         "# Hold the mod button and press one of these. none = unbound.\n"
-        "# A battle command (fighter review) may share a button with one used outside battle.\n";
+        "# Commands that never work at the same time may share a button: one for exploring, and one for\n"
+        "# battles or menus (from next_fighter to mechanic, resource, hp and ap).\n";
     for (size_t i = 0; i < kCommandCount; ++i) {
         s += std::format("{} = {}\n", kCommands[i].id, d.pad[i] ? button_id(*d.pad[i]) : "none");
     }

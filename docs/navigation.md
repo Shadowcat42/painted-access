@@ -87,8 +87,14 @@ battle or its start (the mod's battle state, the controller's `IsInBattle` and
 `IsInBattleBeginTransition`), in a conversation (the controller's `BP_DialogueSystemComponent`
 has an `ActiveDialogue`: set when one starts, cleared after `OnDialogueFinished`, from its script),
 in a cutscene (`BP_CinematicSystem.IsPlayingCinematic`, which the game's grapple script checks before
-rumbling), or with movement held by the game (`IsMoveInputIgnored`). `IsMoveInputIgnored` alone
-missed conversations: explore kept sounding through one (Lumiere, 2026-12-16). In-world lines
+rumbling), or while the game holds the controls (`BP_InputLockComponent.IsMovementInputLocked` on the
+controller: its scripts take that lock for the flag, the game menu, shops, the Curator, journals,
+full-screen notices, map changes and checkpoint resets). The lock doesn't count in a traversal move:
+ropes and grapples take it too. The engine's `IsMoveInputIgnored`, used before, was never true in any
+log, and explore sounded all through a visit to a flag (2026-12-19). Sounds stop at once and come back
+after 0.3 s of being free (`core::QuietGate`). Everything but the window and that wait is
+`route::held_reason`, which also decides when the exploration commands work (docs/input-bindings.md).
+In-world lines
 (party chatter while walking) aren't conversations and don't silence anything. The log says
 "[nav] sounds: quiet, <reason>" and "sounds: playing" when it changes.
 Looted chests are left out of the scanner: `GetObjectInteractionState` on the chest (the game's
@@ -507,7 +513,15 @@ straight distance, so the player tried one after another and never picked the re
 - `survey_frame` runs it while no route is being searched for: 2 ms, at most every 10 ms. It starts
   again when the ground changes, a link appears or goes, the player is 5 m (or 2 m of height) from
   where it began, or they stand somewhere it didn't reach. The last finished one keeps answering, but
-  "no way" is only said while nothing has changed since. Not on the world map.
+  "no way" is only said while nothing has changed since.
+- **The world map too** (2026-12-21; the user reports it works, 2026-12-22). It was left out, so standing there
+  mapped nothing, and each search began from bare ground: an entrance 45 m off with a long way round
+  took the full 15 s (12,435 columns; 67 world queries per ms against 183 in The Small Bourgeon). Once
+  mapped, the same route took 0.4 s. Standing still there it gets 4 ms a frame. At that log's pace,
+  the 60,000 places should take about two minutes; a new visit starts over.
+- **Big enemies**: a target's height is its body's middle, and a route has to end within 1.9 m under
+  it. A Luster's is 1.93 m up, so no floor under it counted and three searches (15, 15 and 8 s) went
+  through everything in range. `at_person_height` lowers bodies taller than a person's.
 - `reach_of`: Yes (with the walking cost), Unknown, Shut (with the door), No. The scanner sorts by
   that, then by walking cost or distance. Nothing is hidden: the map can be wrong. Guide and
   autowalk say what's in the way first; asked again within 15 s they go as far as they can.
@@ -1110,6 +1124,21 @@ a locked or remapped stick would have needed the keyboard handled separately.
 
 Not checked in game yet: the snap, the north values against what a sighted player's compass shows,
 and whether any game turn is missed or any player turn announced (a mouse that the hook misses).
+
+## Level exits (2026-12-21)
+
+`BP_jRPG_MapTeleportPoint` changes the map as soon as the player touches its `TeleportBox`
+(`OnPlayerBeginOverlapTeleportBox` -> `ProcessChangeMap`); the world map's `_Interactible` ones ask
+first. The planner took the box for open ground. At The Small Bourgeon (SmallLevel_GL_Zone_01) the
+reward chest waits at -9619 6039, outside the play area, and `LS_BourgeonReward` slides it to
+-6988 at the end of the quest; the route to it went through the exit (a 7 m box) and round the
+outside, so autowalk left the level.
+
+Now `NavGrid::set_exits` holds those boxes: a route stays out of them, grown by the body and 30 cm,
+unless the target is inside; a survey reaches an exit and goes no further. Logged as `level exits
+kept out of routes`. The user reports it works in game (2026-12-22). Not checked separately: whether
+the area has another gap to the outside (then the chest still gets a route). `ConditionToEnterLevel` isn't read: an exit that isn't open yet
+is kept out of too.
 
 ## Far targets, curbs and drops onto hollows (2026-12-12)
 

@@ -71,6 +71,7 @@ bool has_words(const std::string& s) {
 }
 
 std::optional<Section> attribute_section(Obj row);
+std::string attribute_points(Obj panel);
 
 std::optional<Section> focused_section(Obj page) {
     Obj owner = engine::resolve(g_owner);
@@ -156,10 +157,66 @@ std::optional<Section> attribute_section(Obj row) {
         sec.lines.push_back(std::move(line));
         for (auto& l : description(named_widget(panel, st.desc))) sec.lines.push_back(std::move(l));
     }
-    if (std::string pts = shown(engine::obj_prop(panel, "AttributePointsText")); !pts.empty())
-        sec.lines.push_back(std::format("{} {}", pts, shown(named_widget(panel, "CommonTextBlock"))));
+    if (std::string pts = attribute_points(panel); !pts.empty()) sec.lines.push_back(std::move(pts));
     if (sec.lines.empty()) sec.lines.push_back(sec.name);
     return sec;
+}
+
+// What the item that resets skills or attributes says is owned, while the game offers the reset.
+std::string reset_item(Obj panel) {
+    for (const char* part : {"ResetOverlay", "ResetButton"})
+        if (Obj w = engine::obj_prop(panel, part); w && hidden(w)) return {};
+    return curator::in_hand(engine::obj_prop(panel, "DynamicEntryBox_ResourceCost"));
+}
+
+std::string skill_points(Obj tree) {
+    const std::string n = shown(engine::obj_prop(tree, "AvailableSkillPoints"));
+    return n.empty() ? n : strings::amount(n, shown(engine::obj_prop(tree, "AvailableSkillPointsTitle")));
+}
+
+std::string attribute_points(Obj panel) {
+    const std::string n = shown(engine::obj_prop(panel, "AttributePointsText"));
+    return n.empty() ? n : strings::amount(n, shown(named_widget(panel, "CommonTextBlock")));
+}
+
+std::string lumina_points(Obj page) {
+    Obj h = engine::obj_prop(page, "LuminaPoints");
+    const std::string n = shown(engine::obj_prop(h, "TextBlock_AvailablePoint"));
+    return n.empty() ? n : std::format("{} {}", shown(engine::obj_prop(h, "CommonTextBlock_34")), n);
+}
+
+// What the page spends, and how much of it the player has, as the page shows it. Empty if it spends nothing.
+std::string resource_of(Obj page) {
+    Obj owner = engine::resolve(g_owner);
+    if (engine::is_a(page, "WBP_Merchant_Panel_C")) {
+        const std::string n = merchant::chroma(engine::obj_prop(page, "WBP_GoldAmount"));
+        return n.empty() ? n : strings::chroma(n);
+    }
+    if (engine::is_a(page, "WBP_SavePointMenu_C")) return rest_point::to_spend(page);
+    if (engine::is_a(page, "WBP_Panel_SkillTree_C"))
+        return core::MessageBuilder().add(skill_points(page)).add(reset_item(page)).build();
+    if (engine::is_a(page, "WBP_Panel_Stats_C")) {
+        Obj panel = engine::obj_prop(page, "WBP_CenterList_Stats");
+        return core::MessageBuilder().add(attribute_points(panel)).add(reset_item(panel)).build();
+    }
+    if (engine::is_a(page, "WBP_GM_Luminas_Panel_C")) return lumina_points(page);
+    if (engine::is_a(page, "WBP_GM_CharacterOverview_C") || engine::is_a(page, "WBP_Panel_Pictos_C")) {
+        Obj panel = engine::obj_prop(page, "WBP_GM_COV_LuminaPanel");
+        Obj points = engine::obj_prop(panel, "WBP_GM_LuminaPoints");
+        if (!panel || hidden(panel) || !points || hidden(points)) return {};
+        const std::string used = shown(engine::obj_prop(points, "UsedPoints")), all = shown(engine::obj_prop(points, "MaxPoints"));
+        return used.empty() || all.empty() ? std::string() : strings::lumina_used(used, all);
+    }
+    // The game menu: its first page and the inventory each show the Chroma, one of them at a time.
+    if (engine::is_a(page, "WBP_GM_MainMenuContainer_C")) {
+        for (const char* part : {"WBP_GM_TeamOverview3D_Page", "WBP_Items_Panel"}) {
+            Obj gold = engine::obj_prop(engine::obj_prop(page, part), "WBP_GoldAmount");
+            if (!prompts::live(gold)) continue;
+            if (const std::string n = merchant::chroma(gold); !n.empty()) return strings::chroma(n);
+        }
+        return {};
+    }
+    return curator::to_spend(page, owner);
 }
 
 std::vector<Section> sections_of(Obj page) {
@@ -167,17 +224,12 @@ std::vector<Section> sections_of(Obj page) {
     if (auto s = focused_section(page)) out.push_back(std::move(*s));
     if (engine::is_a(page, "WBP_Panel_SkillTree_C")) {
         Section head{"", {}};
-        if (std::string pts = shown(engine::obj_prop(page, "AvailableSkillPoints")); !pts.empty())
-            head.lines.push_back(std::format("{} {}", pts, shown(engine::obj_prop(page, "AvailableSkillPointsTitle"))));
+        if (std::string pts = skill_points(page); !pts.empty()) head.lines.push_back(std::move(pts));
         if (std::string ro = shown(engine::obj_prop(page, "ReadOnlyText")); !ro.empty()) head.lines.push_back(ro);
         out.push_back(std::move(head));
     }
     // The Lumina page's points left.
-    if (engine::is_a(page, "WBP_GM_Luminas_Panel_C")) {
-        Obj h = engine::obj_prop(page, "LuminaPoints");
-        if (std::string n = shown(engine::obj_prop(h, "TextBlock_AvailablePoint")); !n.empty())
-            out.push_back({"", {std::format("{} {}", shown(engine::obj_prop(h, "CommonTextBlock_34")), n)}});
-    }
+    if (engine::is_a(page, "WBP_GM_Luminas_Panel_C")) out.push_back({"", {lumina_points(page)}});
     // The expedition flag's menu: health, elixirs and tints, where you are (rest_point.cpp).
     if (engine::is_a(page, "WBP_SavePointMenu_C"))
         for (auto& s : rest_point::sections(page)) out.push_back(std::move(s));
@@ -328,6 +380,15 @@ void on_activated(Obj screen) {
 }
 
 bool open() { return static_cast<bool>(live_page()); }
+
+void speak_resource() {
+    Obj page = live_page();
+    if (!page) return;
+    std::string text = resource_of(page);
+    if (text.empty()) text = strings::nothing_to_spend;
+    log::write("review", std::format("to spend on {} -> \"{}\"", engine::class_name(page), text));
+    speech::speak(text, speech::Kind::Answer);
+}
 
 // Next/previous fighter: the next section, said with its first line; next/previous line: the
 // lines within it, stopping at the ends.

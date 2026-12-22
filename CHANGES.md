@@ -21,7 +21,7 @@ edges.
 - Assists, all off until you turn them on: wider dodge and parry windows, a sound shortly before a hit
   lands, longer strike reach, and enemies that stay put or don't notice you.
 - Hold Select and press Start, or press F2, for the mod's settings, where every command can be
-  changed. F1 while exploring says every command.
+  changed. F1 says the commands that work where you are.
 - The mod's sounds are files you can swap for your own, and updates keep the ones you changed.
 - An installer that finds the game through Steam, and updates offered when the game starts.
 
@@ -30,6 +30,22 @@ edges.
 What changed during development, newest first. **Spoilers:** it names characters, places and enemies.
 Some of it was changed again later, so older entries may no longer be true.
 
+- New command in menus: hold Select and press X, or backslash, to hear how much you have of what you
+  can spend there: Chroma in a shop, skill or attribute points, Lumina points, Chroma Elixirs at a flag,
+  and at the Curator the catalysts, Colours of Lumina or tint materials.
+- In battle, hold Select and press X for the current character's HP, Square for their AP, and Triangle
+  for their own gauge, which used to be on X. On an enemy's turn, each says the whole party's. On the
+  keyboard: backslash, Home and End.
+- Guide and explore sounds stop whenever you can't move: at an expedition flag, in the game menu,
+  shops, the Curator, journals, conversations, cutscenes and battles. They come back shortly after.
+- Exploration commands work only while you're exploring (and on the world map screen). In menus and
+  conversations those buttons and keys do nothing, instead of running the scanner or guide behind them.
+- F1 works everywhere and says only the commands that work where you are. Help in the settings menu
+  still says them all.
+- Routes no longer lead through a level's exit to something beyond it, so autowalk doesn't leave the
+  level by accident.
+- The world map is mapped around you while you stand or walk, so routes there are found sooner. Routes
+  to very big enemies are found too.
 - Only `version.dll` still lies among the game's files. The rest is in a `paintedaccess` folder next
   to it: settings, marks, log, sounds and the other files.
 - The mod's sounds come as files, in `paintedaccess\sounds`. Swap any for your own (WAV, FLAC, MP3,

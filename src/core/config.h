@@ -33,13 +33,18 @@ enum class Command : uint8_t {
     NextFighter, PreviousFighter, NextLine, PreviousLine, Mechanic,
     Explore, DropMark, DeleteMark, RenameMark,
     ScreenButtons,
+    Resource, Hp, Ap,
     Count
 };
 
-// Where a command works. A world command and a battle command may share a button or key, since
-// only one of them can apply at a time; global commands share with nothing.
-enum class CommandContext : uint8_t { Global, World, Battle };
+// Where a command works: one or more of these. Only one is on at a time (core/play_state.h), so
+// commands with none in common may share a button or key.
+//   World: walking freely, and the world map screen. Battle. Menu: every other time, that is menus,
+//   shops, conversations, cutscenes, the title screen.
+enum class CommandContext : uint8_t { World = 1, Battle = 2, Menu = 4, BattleAndMenu = Battle | Menu, Everywhere = World | Battle | Menu };
+constexpr bool overlap(CommandContext a, CommandContext b) { return (static_cast<uint8_t>(a) & static_cast<uint8_t>(b)) != 0; }
 CommandContext context_of(Command c);
+std::string_view context_id(CommandContext c);  // for the log
 inline constexpr size_t kCommandCount = static_cast<size_t>(Command::Count);
 
 enum class ButtonNames : uint8_t { PlayStation, Xbox };
@@ -113,7 +118,7 @@ struct Config {
     std::vector<std::string> problems;                       // lines that could not be used, for the log
 
     std::string_view button_name(Button b) const { return button_names[static_cast<size_t>(b)]; }
-    // Every command on this input; at most one per context.
+    // Every command on this input; no two work in the same context.
     std::vector<Command> commands_for_button(Button b) const;
     std::vector<Command> commands_for_key(int vk) const;
 };
@@ -130,7 +135,7 @@ std::string config_text(const Config& c);
 std::string default_config_text();
 // Button names from a preset (the per-button names in [button_names] are set over it).
 void apply_button_names(Config& c, ButtonNames preset);
-// True if commands a and b can't share an input (same context, or either is global).
+// True if commands a and b can't share an input: some context has both.
 bool contexts_clash(Command a, Command b);
 // True if the key can be bound: letters, digits, F1-F24, numpad digits, and the named keys.
 bool bindable_key(int vk);

@@ -135,6 +135,10 @@ public:
     void set_people(const std::vector<P3>& feet, double radius);
     bool person_at(const P3& p) const;
     void set_links(std::vector<Link> links);
+    // Level exits: touching the box leaves the level, so nothing lies beyond one. A route goes into one
+    // only to reach a target in it; a survey goes in and no further.
+    void set_exits(std::vector<CrouchZone> exits) { exits_ = std::move(exits); }
+    const std::vector<CrouchZone>& exits() const { return exits_; }
     // Ground the player has walked: from a to b on foot, so it can be walked, both ways, whatever the
     // traces say. Kept through clear(); clear_trail() for another level.
     void add_trail(const P3& a, const P3& b);
@@ -190,6 +194,7 @@ private:
     size_t edge_count_ = 0;
     std::vector<Link> links_;
     std::vector<Penalty> penalties_;
+    std::vector<CrouchZone> exits_;
     std::unordered_map<uint64_t, std::vector<Trod>> trail_;  // column -> steps from it
     std::unordered_map<uint64_t, std::vector<double>> people_;  // column -> feet heights
 };
@@ -350,6 +355,8 @@ private:
     void jump_climb(WorldOracle& o, uint64_t key, const Node& n, int dx, int dy, int k, double ledge);
     void finish(uint64_t last, PlanStatus s);
     bool smooth_step(WorldOracle& o);
+    int exit_at(const P3& feet) const;  // the exit the body would touch there, of exits_, or -1
+    std::vector<CrouchZone> exits_;     // those this search keeps out of, grown by the body
     bool line_walkable(WorldOracle& o, const Waypoint& a, const Waypoint& b);
 
     NavGrid* grid_ = nullptr;

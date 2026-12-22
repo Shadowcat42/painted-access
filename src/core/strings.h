@@ -220,6 +220,10 @@ inline std::string charge(std::string_view kind, std::string_view count) { retur
 // Verso's rank and how far its gauge has filled towards the next: "B, 40%".
 inline std::string rank_gauge(std::string_view rank, int percent) { return std::format("{}, {}%", rank, percent); }
 inline constexpr std::string_view no_mechanic = "No gauge";
+inline constexpr std::string_view nothing_to_spend = "Nothing to spend here";
+inline std::string amount(std::string_view n, std::string_view what) { return std::format("{} {}", n, what); }
+// The character and Pictos pages show "12 / 30" beside the Lumina icon.
+inline std::string lumina_used(std::string_view used, std::string_view all) { return std::format("{} of {} Lumina Points used", used, all); }
 inline std::string of(std::string_view a, std::string_view b) { return std::format("{} of {}", a, b); }
 inline std::string statuses(std::string_view list) { return std::format("Status: {}", list); }
 inline constexpr std::string_view no_statuses = "No status effects";
@@ -240,12 +244,12 @@ inline constexpr std::array<std::string_view, 20> xbox_buttons = {
     "right stick up", "right stick down", "right stick left", "right stick right"};
 
 // In core::Command order.
-inline constexpr std::array<std::string_view, 27> command_names = {
+inline constexpr std::array<std::string_view, 30> command_names = {
     "next item", "previous item", "next category", "previous category", "where is it",
     "guide me", "autowalk", "facing", "snap camera to compass", "snap camera left", "snap camera right", "ledge guard", "objective", "help", "settings", "repeat last line", "reset speech",
     "next fighter", "previous fighter", "next detail", "previous detail", "character gauge",
     "explore sounds", "drop mark", "delete mark", "rename mark",
-    "buttons on this screen"};
+    "buttons on this screen", "what you have to spend", "HP", "AP"};
 
 inline constexpr std::string_view mod_layer = "mod";
 
@@ -377,6 +381,8 @@ inline std::string help_controller(std::string_view mod_button, std::string_view
 }
 inline std::string help_keyboard(std::string_view keys) { return std::format("Keyboard: {}.", keys); }
 inline std::string help_battle(std::string_view bindings) { return std::format("In battle: {}.", bindings); }
+inline std::string help_battle_and_menus(std::string_view bindings) { return std::format("In battle and menus: {}.", bindings); }
+inline std::string help_menus(std::string_view bindings) { return std::format("In menus: {}.", bindings); }
 inline std::string binding(std::string_view input, std::string_view command) {
     return std::format("{}, {}", input, command);
 }

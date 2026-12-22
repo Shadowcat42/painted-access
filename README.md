@@ -78,6 +78,7 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 | Mod settings; every command can be changed there | Start | F2 |
 | Say the last line again | Circle | F3 |
 | Buttons the game shows on this screen | D-pad down | F7 |
+| Help: the commands that work where you are | none | F1 |
 | Reset speech | L3 | F9 |
 
 **Exploring**
@@ -95,7 +96,6 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 | Ledge guard on or off | D-pad up | F6 |
 | Explore sounds on or off | right stick down | L |
 | Make, rename or delete a mark | none | K, H or J |
-| Help: every command | none | F1 |
 
 **In battle, and for reviewing menu pages**
 
@@ -103,7 +103,10 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 |---|---|---|
 | Next or previous fighter, or section | right stick right or left | `]` or `[` |
 | Next or previous line | right stick down or up | Page Down or Page Up |
-| The character's own gauge, in battle | X | `\` |
+| In menus: how much you have to spend (Chroma, points, materials) | X | `\` |
+| In battle: the current character's HP | X | `\` |
+| In battle: their AP | Square | Home |
+| In battle: their own gauge | Triangle | End |
 
 The settings menu also has a sound glossary, which plays each of the mod's sounds by name.
 

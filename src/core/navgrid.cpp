@@ -398,6 +398,29 @@ void Planner::start(NavGrid& grid, const PlanRequest& r) {
     by_column_.clear();
     raw_.clear();
     route_.clear();
+    exits_.clear();
+    const auto& L = grid.settings().limits;
+    for (const auto& e : grid.exits()) {
+        // Feet from a body's height under the box to its top touch it.
+        auto grown = [&](double by, double up) {
+            CrouchZone z = e;
+            z.centre.z -= L.capsule_half_height;
+            z.extent = {e.extent.x + by, e.extent.y + by, e.extent.z + L.capsule_half_height + up};
+            return z;
+        };
+        if (!r.survey && inside(grown(L.capsule_radius, r.goal_height), r.goal)) continue;  // the target
+        CrouchZone z = grown(L.capsule_radius + 30, 0);  // room for a walk that isn't exact
+        if (inside(z, r.start)) z = grown(0, 0);
+        if (inside(z, r.start)) continue;  // stood in it, and still here
+        exits_.push_back(z);
+    }
+}
+
+int Planner::exit_at(const P3& feet) const {
+    for (size_t i = 0; i < exits_.size(); ++i) {
+        if (inside(exits_[i], feet)) return static_cast<int>(i);
+    }
+    return -1;
 }
 
 // The floor the player stands on, in their own column. The column's middle can be up to 35 cm from
@@ -480,6 +503,14 @@ void Planner::push(uint64_t from, int ix, int iy, double z, Move m, double cost,
     if (!req_.in_range(pos(cand))) {
         clipped_ = true;
         return;
+    }
+    if (!exits_.empty()) {
+        if (req_.survey) {
+            const int in = exit_at(pos(f));
+            if (in >= 0 && exit_at(pos(cand)) != in) return;
+        } else if (exit_at(pos(cand)) >= 0) {
+            return;
+        }
     }
     const bool shut = door && door->shut;
     const int behind = f.shut >= 0 ? f.shut : shut ? door->id : -1;
@@ -962,6 +993,7 @@ bool Planner::line_walkable(WorldOracle& o, const Waypoint& a, const Waypoint& b
         // A straight leg mustn't cut back through what the search went round: someone standing
         // there, or where auto-walk got stuck.
         if (grid_->penalty_at({x, y, z}) > 0) return false;
+        if (exit_at({x, y, z}) >= 0) return false;
     }
     if (std::fabs(z - b.pos.z) > step) return false;
     const uint64_t ka = node_key(grid_->cell_of(a.pos.x), grid_->cell_of(a.pos.y), a.pos.z);

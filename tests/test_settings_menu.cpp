@@ -131,9 +131,17 @@ TEST_CASE("settings menu: binding a chord swaps with the command that had it") {
 TEST_CASE("settings menu: a battle command may share a world command's button") {
     auto m = in_group(5, 2);  // battle: first is next fighter
     m.press(MenuKey::Confirm);
-    const auto r = m.pad_button(Button::Square);  // guide's, a world command
-    CHECK(r.speech == "Square");
-    CHECK(m.config().pad[idx(Command::Guide)] == Button::Square);
+    const auto r = m.pad_button(Button::R1);  // next item's, a world command
+    CHECK(r.speech == "R1");
+    CHECK(m.config().pad[idx(Command::NextItem)] == Button::R1);
+}
+
+TEST_CASE("settings menu: a command that works everywhere swaps with a battle command") {
+    auto m = in_group(5, 2);
+    m.press(MenuKey::Confirm);
+    m.pad_button(Button::Circle);  // repeat last line's
+    CHECK(m.config().pad[idx(Command::NextFighter)] == Button::Circle);
+    CHECK(m.config().pad[idx(Command::RepeatLast)] == Button::RStickRight);
 }
 
 TEST_CASE("settings menu: the mod button cancels a capture; Square or Backspace unbinds") {
@@ -177,7 +185,7 @@ TEST_CASE("config text: what the menu writes reads back the same") {
     c.nav.beacon = false;
     c.nav.cue_volume = 40;
     c.nav.directions = DirectionWords::Compass;
-    c.pad[idx(Command::Help)] = Button::RStickDown;
+    c.pad[idx(Command::DropMark)] = Button::RStickDown;
     c.pad[idx(Command::Explore)].reset();  // right stick down's default
     c.read_dialogue = false;
     c.keys[idx(Command::Settings)] = 'N';

@@ -146,6 +146,13 @@ void tick() {
     }
 }
 
+// The Chroma Elixirs, which healing the party there uses.
+std::string to_spend(Obj menu) {
+    core::MessageBuilder mb;
+    for (const Item& i : elixirs(menu)) mb.add(i.line());
+    return mb.build();
+}
+
 std::vector<review::Section> sections(Obj menu) {
     std::vector<review::Section> out;
     review::Section team{std::string(strings::health), {}};

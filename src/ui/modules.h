@@ -206,10 +206,14 @@ struct Body {
     double yaw = 0;  // movement_yaw: what the stick moves along
     double radius = 35, half_height = 90;
     bool airborne = false;  // falling, or in a traversal move (ladder, rope, climb, grapple, short jump)
+    bool custom = false;    // in a traversal move
 };
 std::optional<Body> body();
-// Why every navigation sound must be quiet now (game window not in front, paused, battle or its
-// start, a conversation, a cutscene, movement held by the game), or empty while the player plays.
+// Why the player isn't free to move (paused, battle or its start, a conversation, a cutscene, a
+// menu, anything else that makes the game hold the controls), or empty while they are.
+std::string held_reason(const Body& b);
+// Why every navigation sound must be quiet now: held_reason, the game window not in front, or either
+// of those only just over. Empty while the player plays.
 // The one rule for guide, the ledge guard and explore; logged as "[nav] sounds: ...".
 std::string quiet_reason(const Body& b);
 // How far from the body's edge the nearest wall is along a world yaw (degrees), up to `range` cm:
@@ -273,7 +277,10 @@ void on_activated(Obj screen);
 void tick();
 bool active();           // a battle is on
 void on_review(core::Command c);  // next/previous fighter or line in the review lists
-void speak_mechanic();            // mod + X: the current character's gauge (Overcharge, Stains...)
+// The current character's HP, AP or gauge (Overcharge, Stains...); on an enemy's turn, everyone's.
+void speak_hp();
+void speak_ap();
+void speak_mechanic();
 void set_config(const core::Config& config);
 void on_manager_event(Obj self);  // a battle manager function ran: that manager is the live one
 void on_damage_popup(Obj widget);  // a widget was constructed: a damage number's "Weakness!", "Resistant"...
@@ -301,6 +308,7 @@ std::string produced_stains(Obj root);  // a skill's stain icons as words, "" if
 std::string skill_extra(Obj entry);  // an entry of a skill's extra-effects row (stains, stance, rank...), "" if none
 bool open();                      // such a page is up
 void on_review(core::Command c);  // fighter: section; line: a line in it
+void speak_resource();            // how much the player has of what this page spends
 }  // namespace review
 
 // The expedition flag's menu: its title, the party's health, elixirs and tints. (rest_point.cpp)
@@ -308,6 +316,7 @@ namespace rest_point {
 void on_activated(Obj screen);
 void before_focus();  // focus is about to be read: the title comes first
 void tick();          // says what changed (resting, healing)
+std::string to_spend(Obj menu);  // "Chroma Elixirs 3 / 5"
 std::vector<review::Section> sections(Obj menu);
 }  // namespace rest_point
 
@@ -325,6 +334,8 @@ std::string chroma(Obj gold);              // a WBP_GoldAmount's number, as show
 
 // The Curator's weapon upgrades and expedition resources. (curator.cpp)
 namespace curator {
+std::string in_hand(Obj box);  // the owned counts of a box of WBP_ResourceQuantity: "3 Recoat"
+std::string to_spend(Obj page, Obj entry);  // the same for the Curator's pages; entry: the focused card's widget, or null
 std::string cost_beside(Obj tooltip);  // the focused weapon's materials; empty outside the Curator's list
 bool upgrading(Obj inside);            // a weapon was picked: its card is shown before and after
 std::string describe_upgrade_button(Obj upgrade);  // WBP_BS_WeaponUpgrade

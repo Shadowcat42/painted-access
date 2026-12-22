@@ -36,6 +36,23 @@ and autowalk stop when pressed again; repeat moved to Circle; help left to the s
 D-pad left is free. In the settings menu the commands are grouped: Navigation, Explore
 and marks, Battle and menu pages, General.
 
+Each command works in one or more situations (`CommandContext`, `src/core/config.h`), and only one
+situation is on at a time (`core::context_now`, `src/core/play_state.h`), so commands with none in
+common can share a button:
+
+- **Menu**: the victory screen and the pages with buffers, first of all; and whenever the player
+  isn't free to move (`route::held_reason`: menus, shops, conversations, cutscenes, pause) or has no
+  character (loading).
+- **Battle**: a battle is on.
+- **World**: walking freely, and on the world map screen, where next / previous item step through places.
+
+Scanner, guide, autowalk, camera, ledge guard, objective, explore and mark commands: World. Next /
+previous fighter and detail: Battle and Menu (one set for both, the user's call, 2026-12-22; in a
+menu without buffers they do nothing). HP, AP and character gauge: Battle. What you have to spend:
+Menu, on the same pages. The rest work everywhere. A press
+with nothing to do says nothing (also the user's call: those inputs are free for other commands
+there later); the log has "[input] nothing to do here for ...".
+
 | Command | Controller (hold Select, then) | Keyboard |
 |---|---|---|
 | next item / previous item (while aiming in the world: next / previous target in reach) | R1 / L1 | `]` / `[` |
@@ -49,19 +66,30 @@ and marks, Battle and menu pages, General.
 | ledge guard on/off | D-pad up | F6 |
 | objective (story point) | D-pad right | F8 |
 | settings menu (anywhere) | Start | F2 |
-| help (every binding), outside battle; also the settings menu's last entry | none | F1 |
+| help (anywhere): the commands that work right now; the settings menu's last entry reads them all | none | F1 |
 | repeat last line (anywhere); includes conversation and subtitle lines turned off in settings | Circle | F3 |
 | buttons on this screen (anywhere): every prompt the game shows there | D-pad down | F7 |
 | reset speech | L3 | F9 |
 | next / previous fighter, in battle (review lists); next / previous section on the victory screen and the menu pages (character, skills, skill tree, pictos) | right stick right / left | `]` / `[` |
 | next / previous detail of that fighter, or line of that section | right stick down / up | Page Down / Page Up |
-| character gauge, in battle: the current character's (Overcharge, Stains, Stance, Foretell, Rank, Mask); on an enemy's turn, each party member's | X | `\` |
+| HP, in battle: the current character's; on an enemy's turn, each party member's | X | `\` |
+| AP, in battle: the same way | Square | Home |
+| character gauge, in battle: the same way (Overcharge, Stains, Stance, Foretell, Rank, Mask) | Triangle | End |
+| what you have to spend, on the menu pages with buffers: see below | X | `\` |
 | explore sounds on/off (wall hum and pings; docs/navigation.md, Explore mode) | right stick down | L |
 | drop mark (then type its name; Enter saves, Escape cancels) | none | K |
 | delete the selected mark (press twice) | none | J |
 | rename the selected mark | none | H |
 
 Buttons pressed while Select is held never reach the game, even if Select is let go first.
+
+**What you have to spend** (`review::speak_resource`, the user's idea, 2026-12-22) says only what the
+page shows: Chroma in a shop, on the game menu's first page and in the inventory; Chroma Elixirs on
+the flag's menu; skill or attribute points on their pages, and the reset item while a reset is
+offered; the Lumina points left on the Lumina page, and used of all on the character and Pictos pages;
+at the Curator, the materials owned for the focused weapon, for Lumina, or for the focused tint. A
+page that spends nothing says "Nothing to spend here". A new page that spends something gets its line
+in `resource_of` (review.cpp).
 
 ## Settings menu
 

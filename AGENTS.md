@@ -179,6 +179,10 @@ the game belongs there and gets a doctest.
   explore mode that code ran only when a route started. A fault there (0xC0000005, after the
   handholds line, Spring Meadows 2026-12-16) is why per-module guards and fault locations exist.
   The exact pointer is still unknown: the next fault's stack lines will say.
+- **"Can the player move?" is the game's own input lock**, `BP_InputLockComponent.IsMovementInputLocked`
+  on the player controller, not the engine's `IsMoveInputIgnored`, which this game never sets. Ask
+  `route::held_reason` (docs/navigation.md), which knows the exceptions. A new exploration sound uses
+  `route::quiet_reason`; a new command gets its situations in `kCommands` (config.cpp).
 - **Never walk the object array in play.** find_object(s)_of_class and for_each_object visit
   every UObject (20-30 ms, a dropped frame, and lost parries). Reach objects by path from the
   world/player, or take them from the ProcessEvent hook (watch_function: e.g. the battle manager

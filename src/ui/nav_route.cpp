@@ -27,6 +27,7 @@
 #include "core/message.h"
 #include "core/nav_math.h"
 #include "core/navgrid.h"
+#include "core/play_state.h"
 #include "core/strings.h"
 #include "input/input.h"
 #include "log.h"
@@ -527,6 +528,34 @@ void collect_crouch_zones(const Me& m) {
     g_crouch = std::move(zones);
 }
 
+// The boxes that leave the level when touched (BP_jRPG_MapTeleportPoint: its overlap runs
+// ProcessChangeMap). Not the world map's entrances, which ask first. Routes went through one and out
+// round the level to a chest kept outside it (The Small Bourgeon, 2026-12-21).
+void collect_exits(const Me& m) {
+    std::vector<core::CrouchZone> exits;
+    std::string sig;
+    for (Obj a : engine::actors_of_class(m.pawn, "BP_jRPG_MapTeleportPoint_C")) {
+        if (engine::is_a(a, "BP_jRPG_MapTeleportPoint_Interactible_C")) continue;
+        Obj box = engine::obj_prop(a, "TeleportBox");
+        const auto centre = component_location(box);
+        engine::Call e(box, "GetScaledBoxExtent");
+        engine::Call r(box, "K2_GetComponentRotation");
+        if (!centre || !e || !e.invoke() || !r || !r.invoke()) continue;
+        const auto ext = e.vec();
+        const auto yaw = engine::number_field(r.struct_out("ReturnValue"), "Yaw");
+        if (!ext || !yaw) continue;
+        exits.push_back({p3(*centre), *yaw, p3(*ext)});
+        sig += std::format("; {:.0f} {:.0f} {:.0f}, yaw {:.0f}, half size {:.0f} {:.0f} {:.0f}", centre->x, centre->y, centre->z, *yaw, ext->x, ext->y, ext->z);
+    }
+    static std::string logged;
+    if (sig != logged) {
+        logged = sig;
+        g_links_changed = true;
+        log::write("nav", std::format("{} level exits kept out of routes{}", exits.size(), sig));
+    }
+    g_grid.set_exits(std::move(exits));
+}
+
 void collect_links(const Me& m) {
     std::vector<LinkInfo> out;
     engine::set_stage("links: short jumps");
@@ -647,6 +676,8 @@ void collect_links(const Me& m) {
     g_links = std::move(out);
     engine::set_stage("links: crouch zones");
     collect_crouch_zones(m);
+    engine::set_stage("links: exits");
+    collect_exits(m);
     engine::set_stage("links: log");
     // Logged when the set changes, not only its size: one link coming as another goes kept the count.
     std::string sig;
@@ -721,6 +752,8 @@ void keep_map(const Me& m) {
 // done. The scanner sorts by it, and guide and autowalk say what's in the way before setting off.
 
 constexpr int kSurveyBudgetMs = 2;
+// Standing on the world map: traces there take nearly three times as long, and nothing else is going on.
+constexpr int kSurveyStandingMs = 4;
 constexpr double kSurveyRange = 16000;  // the scanner lists 150 m
 core::Planner g_survey, g_known;        // the one under way, the last one finished
 std::vector<engine::Ref> g_survey_links, g_known_links;  // Link::id -> its actor, as they were then
@@ -743,7 +776,7 @@ uint64_t g_part_changed = 0;  // when the game last put in or took out a part of
 bool survey_running() { return g_surveying && !g_planning && !battle::active(); }
 
 void survey_frame(const Me& m) {
-    if (battle::active() || on_world_map(m.controller)) return;
+    if (battle::active()) return;
     static engine::Ref world;
     if (const auto w = engine::ref(engine::world()); !(w == world)) {
         world = w;
@@ -773,7 +806,8 @@ void survey_frame(const Me& m) {
         ran = now;
         engine::Tracer t = tracer(m);
         if (!t) return;
-        Probe probe(t, g_grid.settings().limits, Clock::now() + std::chrono::milliseconds(kSurveyBudgetMs));
+        const int budget = speed(m) < 10 && on_world_map(m.controller) ? kSurveyStandingMs : kSurveyBudgetMs;
+        Probe probe(t, g_grid.settings().limits, Clock::now() + std::chrono::milliseconds(budget));
         const bool open_before = g_survey.open_seen();
         const auto st = g_survey.run(probe);
         if (!open_before && g_survey.open_seen()) {
@@ -1033,10 +1067,21 @@ std::optional<nav::TargetShape> target_shape_now() {
     return t ? nav::target_shape(t) : std::nullopt;
 }
 
+// A character's place is its body's middle. A body taller than a person's puts that out of reach over
+// the very ground it stands on: a Luster (1.3 times the size, 1.93 m up) was searched for through
+// everything in range, 15 s at a time (world map, 2026-12-21). So: as high as a person's middle.
+Vec3 at_person_height(Obj a, Vec3 at) {
+    if (!a || !engine::is_a(a, "Character")) return at;
+    const double half = engine::call_number(engine::obj_prop(a, "CapsuleComponent"), "GetScaledCapsuleHalfHeight", "ReturnValue").value_or(0);
+    if (half > 90) at.z -= half - 90;
+    return at;
+}
+
 std::optional<Vec3> target_pos(const Me& m) {
     if (g_r.point) return g_r.point;
     Obj t = engine::resolve(g_r.target);
-    return t ? nav::target_point(t, m.pos) : std::nullopt;
+    const auto at = t ? nav::target_point(t, m.pos) : std::nullopt;
+    return at ? std::optional(at_person_height(t, *at)) : std::nullopt;
 }
 
 // Once per target that can't be reached: the ground as the map sees it within 4 m of the target,
@@ -1973,14 +2018,15 @@ void walk_frame(const Me& m) {
     if (now - g_r.custom_ended > 1500 && !m.falling) fail_move(m, "ended away from the landing");
 }
 
-// Why navigation sounds (guide, ledge guard, explore) must be quiet now, or empty while the player
-// is playing. One rule for all of them. Movement held by the game alone missed conversations: the
-// game doesn't hold it then (explore kept sounding through one, Lumiere 2026-12-16), so the game's
-// own states are read too, the ones its grapple script checks before rumbling (IsInBattle,
-// BP_CinematicSystem.IsPlayingCinematic) and the dialogue system's ActiveDialogue (set when a
-// conversation starts, cleared after OnDialogueFinished: BP_DialogueSystemComponent's script).
-std::string quiet_why(const Me& m) {
-    if (!input::game_in_front()) return "game window not in front";
+// Why the player isn't free to move, or empty while they are. The exploration commands and all
+// navigation sounds go by it. The states with a name come first (IsInBattle and IsPlayingCinematic,
+// which the game's grapple script checks before rumbling; the dialogue system's ActiveDialogue, set
+// when a conversation starts and cleared after OnDialogueFinished), then the game's own input lock,
+// which its scripts take for everything else: the flag, the game menu, shops, the Curator, journals,
+// full-screen notices, map changes, checkpoint resets. BP_InteractionSystem asks it before letting the player
+// interact. The engine's IsMoveInputIgnored was never true in any log: explore sounded all through a
+// visit to a flag (2026-12-19).
+std::string held_why(const Me& m) {
     engine::Call paused = engine::Call::on_class("GameplayStatics", "IsGamePaused");
     paused.obj_arg("WorldContextObject", m.pawn);
     if (paused.invoke() && paused.boolean().value_or(false)) return "game paused";
@@ -1994,20 +2040,35 @@ std::string quiet_why(const Me& m) {
     if (Obj c = engine::obj_prop(m.controller, "BP_CinematicSystem"); c && engine::bool_prop(c, "IsPlayingCinematic").value_or(false)) {
         return "a cutscene";
     }
-    if (call_bool(m.controller, "IsMoveInputIgnored").value_or(false)) return "movement held by the game";
+    // Ropes and grapples take the lock too, but there the player is still under way: guide's keys work.
+    if (!m.custom && call_bool(engine::obj_prop(m.controller, "BP_InputLockComponent"), "IsMovementInputLocked").value_or(false)) {
+        if (engine::bool_prop(m.controller, "IsSavePointMenuVisible").value_or(false)) return "the flag's menu";
+        if (engine::bool_prop(m.controller, "IsGameMenuVisible").value_or(false)) return "the game menu";
+        return "the game holds the controls";
+    }
     return {};
 }
 
-// The reason is logged when it changes.
-bool beacon_allowed(const Me& m) {
+// Why navigation sounds (guide, ledge guard, explore) must be quiet now, or empty while they may play.
+std::string quiet_why(const Me& m) {
+    static core::QuietGate gate(300);
+    std::string why = input::game_in_front() ? held_why(m) : "game window not in front";
+    if (gate.update(now_ms(), !why.empty()) && why.empty()) why = "only just free";
+    return why;
+}
+
+// The same, logged when it changes.
+std::string sounds_quiet(const Me& m) {
     static std::string last;
     const std::string why = quiet_why(m);
     if (why != last) {
         log::write("nav", why.empty() ? std::string("sounds: playing") : "sounds: quiet, " + why);
         last = why;
     }
-    return why.empty();
+    return why;
 }
+
+bool beacon_allowed(const Me& m) { return sounds_quiet(m).empty(); }
 
 void guide_frame(const Me& m, const Vec3& target) {
     if (!beacon_allowed(m)) return;  // no words or cues in a conversation, a battle, a cutscene
@@ -2517,6 +2578,7 @@ struct ClimbGuideState {
 void climb_guide_frame(const Me& m) {
     const uint64_t now = now_ms();
     // The sounds go one after another, a quarter second apart.
+    if (!g_cg.sounds.empty() && !beacon_allowed(m)) g_cg.sounds.clear();
     std::erase_if(g_cg.sounds, [&](const ClimbGuideState::Sound& sd) {
         if (sd.at > now) return false;
         cue(sd.cue, sd.pan, sd.pitch);
@@ -2992,7 +3054,7 @@ bool surveyed() { return saw_all() || saw_open(); }
 
 ReachInfo reach_of(Obj target, const engine::Vec3& at) {
     core::PlanRequest r;
-    set_goal(r, at, target ? nav::target_shape(target) : std::nullopt);
+    set_goal(r, at_person_height(target, at), target ? nav::target_shape(target) : std::nullopt);
     // Distances from where the player is now: the walk from a survey begun within 6 m of here, else the
     // straight distance. From where an older one began, a chest 12 m off was 13th in the list, after a
     // door 48 m off; worked back from there, 105 m came out as 267 m to walk (2026-12-20).
@@ -3028,15 +3090,24 @@ std::optional<Body> body() {
     b.radius = m->radius;
     b.half_height = m->half_height;
     b.airborne = m->falling || m->custom;
+    b.custom = m->custom;
     return b;
 }
 
-std::string quiet_reason(const Body& b) {
+namespace {
+// What the rules above read of the player.
+Me player_of(const Body& b) {
     Me m;
     m.pawn = b.pawn;
     m.controller = b.controller;
-    return beacon_allowed(m) ? std::string() : quiet_why(m);
+    m.custom = b.custom;
+    return m;
 }
+}  // namespace
+
+std::string held_reason(const Body& b) { return held_why(player_of(b)); }
+
+std::string quiet_reason(const Body& b) { return sounds_quiet(player_of(b)); }
 
 std::optional<double> wall_distance(const Body& b, double world_yaw, double range) {
     Me m;

@@ -358,6 +358,46 @@ TEST_CASE("takes the game's own traversal link to an island") {
     CHECK(it->link == 7);
 }
 
+TEST_CASE("a level exit is a way out, not a way through") {
+    // A corridor with an exit across it at x 1000-1400, turned a quarter: its long side is across.
+    TestWorld w;
+    w.floors_at = [](double x, double y) {
+        return x >= 0 && x < 3000 && y >= 0 && y < 600 ? std::vector<double>{0} : std::vector<double>{};
+    };
+    NavGrid g;
+    g.set_exits({{{1200, 300, 200}, 90, {400, 200, 200}}});
+    Planner p;
+    // Beyond it: no way, and the route that gets closest stops short of the box.
+    CHECK(plan(w, g, p, {100, 300, 0}, {2500, 300, 0}) == PlanStatus::Partial);
+    REQUIRE(!p.route().empty());
+    for (const auto& wp : p.route()) CHECK(wp.pos.x < 1000 - 35);
+    // To the exit itself.
+    CHECK(plan(w, g, p, {100, 300, 0}, {1200, 300, 0}) == PlanStatus::Found);
+    // Standing in it (arrived there), out either way.
+    CHECK(plan(w, g, p, {1100, 300, 0}, {2500, 300, 0}) == PlanStatus::Found);
+    // Beside it, in the margin routes keep: back away.
+    CHECK(plan(w, g, p, {950, 300, 0}, {200, 300, 0}) == PlanStatus::Found);
+    PlanRequest r;
+    r.start = {100, 300, 0};
+    r.survey = true;
+    p.start(g, r);
+    while (p.run(w) == PlanStatus::Searching) {
+    }
+    CHECK(p.exhausted());
+    CHECK(p.reached({1200, 300, 0}, 150, 150));
+    CHECK(!p.reached({2500, 300, 0}, 150, 150));
+    // One round the side of a wider hall is walked round, not cut through.
+    w.floors_at = [](double x, double y) {
+        return x >= 0 && x < 3000 && y >= 0 && y < 1600 ? std::vector<double>{0} : std::vector<double>{};
+    };
+    NavGrid h;
+    h.set_exits({{{1200, 300, 200}, 90, {400, 200, 200}}});
+    REQUIRE(plan(w, h, p, {100, 300, 0}, {2500, 300, 0}) == PlanStatus::Found);
+    double most = 0;
+    for (const auto& wp : p.route()) most = std::max(most, wp.pos.y);
+    CHECK(most > 735);
+}
+
 TEST_CASE("finds a way that goes out past the goal and comes back") {
     // A platform at x 3000-3400, 10 m up; the only way in is a link from 6000, beyond the 4 km
     // range round the start but within it of the goal.

@@ -915,9 +915,10 @@ std::vector<std::string> review_lines(Obj fighter, Obj manager) {
 namespace battle {
 
 void on_review_inner(core::Command c);
-// Mod + X: the gauge of whoever's turn it is; on an enemy's turn, every living party member's,
-// each with its name.
-void speak_mechanic() {
+// Something about whoever's turn it is; on an enemy's turn, about every living party member, each
+// with their name. `line` gives it for one fighter, or nothing.
+template <class Fn>
+void speak_current(std::string_view what, std::string_view none, Fn&& line) {
     Obj manager = engine::resolve(g_manager);
     if (!active()) {
         speech::speak(strings::not_in_battle, speech::Kind::Answer);
@@ -927,20 +928,34 @@ void speak_mechanic() {
     Obj current = engine::obj_prop(manager, "CurrentCharacter");
     std::string text;
     if (contains(party, current)) {
-        text = mechanic_line(current);
+        text = line(current);
     } else {
         for (Obj c : party) {
             const CharInfo i = info_of(c);
             if (i.hp <= 0) continue;
-            const std::string m = mechanic_line(c);
+            const std::string m = line(c);
             if (m.empty()) continue;
             if (!text.empty()) text += ". ";
             text += strings::mechanic(i.name, m);
         }
     }
-    if (text.empty()) text = strings::no_mechanic;
-    log::write("battle", std::format("gauge -> \"{}\"", text));
+    if (text.empty()) text = none;
+    log::write("battle", std::format("{} -> \"{}\"", what, text));
     speech::speak(text, speech::Kind::Answer);
+}
+
+void speak_mechanic() { speak_current("gauge", strings::no_mechanic, mechanic_line); }
+
+// Both as the party's portraits show them.
+void speak_hp() {
+    speak_current("hp key", strings::no_fighters, [](Obj c) {
+        const CharInfo i = info_of(c);
+        return strings::hp(format_number(i.hp), i.max_hp);
+    });
+}
+
+void speak_ap() {
+    speak_current("ap key", strings::no_fighters, [](Obj c) { return strings::ap_line(format_number(info_of(c).ap)); });
 }
 
 void on_review(core::Command c) {
