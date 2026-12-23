@@ -126,6 +126,50 @@ std::string read_loot_customization(Obj w) {
     return core::MessageBuilder().add(text_of_prop(w, "LootHeading")).add(who).add(customization_kind(icon)).build();
 }
 
+// A pop-up's fixed heading ("New Weapon"): its first text, where the Blueprint doesn't expose it.
+std::string loot_heading(Obj w) {
+    if (std::string h = text_of(named_widget(w, "LootHeading")); !h.empty()) return h;
+    const auto parts = text_parts(w);
+    return parts.empty() ? std::string() : parts.front();
+}
+
+// A weapon (WBP_Loot_Weapon): the portrait of whose it is (CharacterIcon, loaded in SetItemData and
+// SetBoughtItemData), and a card with the same fields as the weapons page's. It opens hidden behind
+// the victory screen and shows once that closes.
+std::string read_loot_weapon(Obj w) {
+    if (hidden(w)) return {};
+    auto s = review::weapon_section(w);
+    if (!s) return {};
+    core::MessageBuilder mb;
+    mb.add(loot_heading(w)).add(s->name);
+    const std::string who = character_name(engine::obj_prop(engine::obj_prop(w, "CharacterIcon"), "CharacterData"));
+    if (!who.empty()) mb.add(strings::for_character(who));
+    for (const auto& l : s->lines) mb.add(l);
+    return mb.build();
+}
+
+// A picto (WBP_Loot_Picto): the same card as its slot's.
+std::string read_loot_picto(Obj w) {
+    if (hidden(w)) return {};
+    auto s = review::picto_section(engine::obj_prop(w, "WBP_PictoCartridge"));
+    if (!s) return {};
+    core::MessageBuilder mb;
+    mb.add(loot_heading(w)).add(s->name);
+    for (const auto& l : s->lines) mb.add(l);
+    return mb.build();
+}
+
+// Lumina learnt (WBP_Loot_PassiveEffect): a list, each name after a dash.
+std::string read_loot_lumina(Obj w) {
+    if (hidden(w)) return {};
+    core::MessageBuilder mb;
+    for (std::string p : text_parts(w)) {
+        if (p.starts_with("- ")) p.erase(0, 2);
+        mb.add(p);
+    }
+    return mb.build();
+}
+
 // The Lumina page: the focused Lumina's description (its name was just said), and the points
 // left, said again whenever toggling a Lumina changes them.
 std::string read_lumina_tooltip(Obj t) {
@@ -288,7 +332,10 @@ const std::vector<Spec>& specs() {
         {"WBP_Loot_Generic_C", {}, Mode::Queue, read_loot_item},
         {"WBP_Loot_Currency_C", {}, Mode::Queue, read_loot_currency, 400},
         {"WBP_Loot_Customization_C", {}, Mode::Queue, read_loot_customization, 400},
-        // Every other loot pop-up (currency, weapons, pictos, upgrades, ...): all its text, once it
+        {"WBP_Loot_Weapon_C", {}, Mode::Queue, read_loot_weapon, 400},
+        {"WBP_Loot_Picto_C", {}, Mode::Queue, read_loot_picto, 400},
+        {"WBP_Loot_PassiveEffect_C", {}, Mode::Queue, read_loot_lumina, 400},
+        // Every other loot pop-up (upgrades, ones already owned, ...): all its text, once it
         // stops changing; the currency one shows "Currency Name" as it activates.
         {"WBP_Loot_Base_C", {}, Mode::Queue, nullptr, 400},
         {"WBP_jRPG_GameOverScreen_C", {"FailText"}, Mode::Context},
@@ -343,6 +390,9 @@ std::vector<Watch> g_watches;
 // page under it is closed (log, 2026-12-16), and the summary is the same: it's said again only when
 // it changes (another character, a level gained). Forgotten when the game menu opens.
 std::string g_sheet_said;
+// The same for the character's name: equipping a picto or skill locks the portraits, then activates
+// them again (OnRequestLockCharacterSwitch), and the name cut off the item (log, 2026-12-23).
+std::pair<engine::Ref, std::string> g_character_said;
 bool g_read_dialogue = true;
 bool g_read_subtitles = true;
 
@@ -420,6 +470,10 @@ void check(Watch& w, Obj obj) {
         if (text == g_sheet_said) return;
         g_sheet_said = text;
     }
+    if (engine::is_a(obj, "WBP_CharacterSelector_C")) {
+        if (std::pair now{engine::ref(obj), text}; now == g_character_said) return;
+        else g_character_said = std::move(now);
+    }
     const bool conversation = engine::is_a(obj, "WBP_DialogueContainer_C");
     // Turned off by the player: not said, but kept for "repeat last line".
     if ((!g_read_dialogue && conversation) || (!g_read_subtitles && engine::is_a(obj, "WBP_DialogNotifLine_C"))) {
@@ -446,6 +500,7 @@ void on_activated(Obj screen) {
     prompts::on_activated(screen);
     world_map::on_activated(screen);
     if (engine::is_a(screen, "WBP_GameMenu_v3_C")) g_sheet_said.clear();
+    if (engine::is_a(screen, "WBP_GM_CharacterMenuContainer_C")) g_character_said = {};
     const Spec* spec = spec_for(screen);
     if (!spec) {
         // Unknown screen: log a sample of its text so the next version can read it properly.

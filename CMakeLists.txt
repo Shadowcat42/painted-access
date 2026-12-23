@@ -115,6 +115,7 @@ add_library(paintedaccess SHARED
     src/ui/prompts.cpp
     src/ui/world_map.cpp
     src/ui/lumina.cpp
+    src/ui/loadout.cpp
     src/ui/combat_cues.cpp
     src/ui/nav.cpp
     src/ui/doors.cpp

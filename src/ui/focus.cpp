@@ -240,15 +240,9 @@ std::optional<std::string> describe_slot(Obj owner) {
     // The skills page shows the designer's sample skill for a frame as it opens ("Crippling
     // Tsunami, 9" in every slot, seen spoken 2026-12-15): a named slot with no skill behind it.
     if (skill && !is_dash(name) && !engine::obj_prop(owner, "SkillData")) return std::string();
-    // A skill in the skills page's list: its tooltip (WBP_GM_SkillsList.SkillTooltip) is read after.
+    // On the skills page, list or slots: the tooltip (WBP_GM_SkillsList.SkillTooltip) is read after.
     if (skill) {
-        Obj o = owner;
-        for (int i = 0; i < 8 && o; ++i, o = engine::outer(o)) {
-            if (engine::is_a(o, "WBP_GM_SkillsList_C")) {
-                if (Obj tip = engine::obj_prop(o, "SkillTooltip")) screens::watch(tip);
-                break;
-            }
-        }
+        loadout::watch_tooltip(owner);
     }
     if (is_dash(name)) {
         mb.add(strings::empty_slot);
@@ -258,6 +252,14 @@ std::optional<std::string> describe_slot(Obj owner) {
     } else {
         mb.add(name).add(slot_join(engine::obj_prop(owner, weapon ? "WeaponLevel" : "PictoLevel")));
         if (pictos) mb.add(picto_mastery(engine::obj_prop(owner, "PictoIcon")));
+    }
+    if (skill) {
+        // In the skills page's list, an equipped one is the selected button, its name drawn differently.
+        if (ancestor_of_class(owner, "WBP_GM_SkillsList_C", 32) && !loadout::just_equipped()) {
+            engine::Call sel(engine::obj_prop(owner, "BaseButton"), "GetSelected");
+            mb.add_if(sel && sel.invoke() && sel.boolean().value_or(false), strings::equipped);
+        }
+        mb.add(loadout::skill_position(owner));
     }
     return mb.build();
 }
@@ -373,6 +375,10 @@ Description describe(Obj button) {
         core::MessageBuilder pm;
         pm.add(text_of_prop(owner, "PictoName")).add(slot_join(engine::obj_prop(owner, "PictoLevel")));
         pm.add(picto_mastery(engine::obj_prop(owner, "PictoIcon")));
+        // The portrait of who has it equipped.
+        if (Obj m = engine::obj_prop(owner, "CharacterMarker"); m && !hidden(m) && !loadout::just_equipped())
+            if (const std::string who = character_name(engine::obj_prop(m, "CharacterData")); !who.empty())
+                pm.add(strings::equipped_by(who));
         d.text = pm.build();
         return d;
     }
@@ -630,7 +636,9 @@ void on_focus_received(Obj self) {
     prompts::on_focus(self);
     rest_point::before_focus();
     merchant::before_focus();
-    const Description d = describe(self);
+    const std::string where = loadout::prefix(self, owner);  // before describe(), which asks what it said
+    Description d = describe(self);
+    if (!where.empty() && !d.text.empty()) d.text = core::MessageBuilder().add(where).add(d.text).build();
     log::write("focus", std::format("{} [{}] owner {} panel {} page \"{}\" -> \"{}\"", engine::name(self),
                                     engine::class_name(self), engine::class_name(owner),
                                     engine::class_name(parent_panel(self)), d.page, d.text));
@@ -667,6 +675,7 @@ void on_focus_received(Obj self) {
 }
 
 void tick() {
+    loadout::tick();
     if (g_held && std::chrono::steady_clock::now() - g_held->at > kHoldMax) release_held("page never activated");
     if (g_rescue_screen.p && std::chrono::steady_clock::now() >= g_rescue_at) rescue_focus();
     if (!g_selector.p) return;

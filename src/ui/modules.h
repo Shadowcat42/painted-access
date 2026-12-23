@@ -380,6 +380,18 @@ std::string one(Obj textual, bool hold);  // a WBP_TextualInputActionBinding's; 
 void speak();
 }  // namespace prompts
 
+// The Pictos and skills pages: which panel has focus, and the steps of equipping. (loadout.cpp)
+namespace loadout {
+inline constexpr int kSkillSlots = 6;
+// Said before the focused item: the panel when focus moves into it, what to choose next, or that
+// the item was equipped. Call it on every focus move: one elsewhere starts it over.
+std::string prefix(Obj button, Obj owner);
+bool just_equipped();                     // that prefix said the item was equipped
+std::string skill_position(Obj element);  // "3 of 6" for a slot on the skills page, else empty
+void watch_tooltip(Obj element);          // reads the skills page's tooltip after its slots too
+void tick();                              // says when the focused slot is emptied
+}  // namespace loadout
+
 // The character sheet on the menu pages. (sheet.cpp)
 namespace lumina {
 // A Lumina entry (WBP_GM_LuminaElementShort or WBP_GM_COV_LuminaElement): "Critical Burn, Lumina

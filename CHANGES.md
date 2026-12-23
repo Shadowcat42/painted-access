@@ -30,6 +30,14 @@ edges.
 What changed during development, newest first. **Spoilers:** it names characters, places and enemies.
 Some of it was changed again later, so older entries may no longer be true.
 
+- Pictos and skills pages: moving between panels says which one you're in, "Equipped Pictos", "All
+  Pictos" or "Luminas", "Equipped skills" or "All skills". While equipping, the mod says what to choose
+  next ("Choose a slot for Burning Mark", "Choose a Picto for slot 3"), then "equipped" once it's done, or
+  just the panel's name if you cancelled. Unequipping says "unequipped".
+- The Pictos list says who has each one equipped, the skills list says which skills are equipped, and
+  skill slots say their position. Equipping no longer repeats the character's name over the item.
+- A new weapon's pop-up says who it's for. New Pictos and weapons label their numbers ("Level 4",
+  "Lumina cost 5"), and a weapon's element is named.
 - Pétanks, the Nevrons that run away from you: guide and autowalk now drive one to its glowing base, by
   leading you round to the side it should run from, then at it. Once it's on its base, walk into it to
   fight. The scanner names it and its base by colour. The enemy awareness assist leaves Pétanks alone,

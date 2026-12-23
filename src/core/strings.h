@@ -91,6 +91,24 @@ inline constexpr std::string_view locked = "locked";
 inline constexpr std::string_view outfit = "Outfit";
 inline constexpr std::string_view haircut = "Haircut";
 inline constexpr std::string_view equipped = "equipped";
+inline constexpr std::string_view unequipped = "unequipped";
+// The Pictos and skills pages: the two panels, side by side on screen (the game heads only the list,
+// "Pictos" / "Skills"), and the steps of equipping, shown by where the selection goes.
+inline constexpr std::string_view equipped_pictos = "Equipped Pictos";
+inline constexpr std::string_view all_pictos = "All Pictos";
+inline constexpr std::string_view equipped_skills = "Equipped skills";
+inline constexpr std::string_view all_skills = "All skills";
+inline std::string choose_slot(std::string_view item) {
+    return item.empty() ? std::string("Choose a slot") : std::format("Choose a slot for {}", item);
+}
+inline std::string choose_for_slot(bool pictos, int slot) {
+    return std::format("Choose a {} for slot {}", pictos ? "Picto" : "skill", slot);
+}
+inline std::string equipped_in_slot(int slot) { return std::format("equipped in slot {}", slot); }
+// The portrait on a picto in the list: who has it equipped.
+inline std::string equipped_by(std::string_view who) { return std::format("equipped by {}", who); }
+// The portrait on a new weapon's pop-up.
+inline std::string for_character(std::string_view who) { return std::format("for {}", who); }
 // A Lumina's state, as its entry draws it: the selected button (on), the owning picto's icon
 // (from equipped Pictos, can't be turned off), half opacity (can't be afforded), the star.
 inline constexpr std::string_view lumina_on = "active";
