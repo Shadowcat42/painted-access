@@ -107,8 +107,8 @@ inputs still held when it closes stay hidden until released. The game is not pau
 | close | Start | F2 |
 
 Categories: Speech, Controller (mod button, hold time), Combat, Navigation (autowalk does jumps,
-ledge guard, guide beacon, sound cue volume, direction words), Controller commands,
-Keyboard commands, Help. A binding is set by pressing the new input; an input another command
+ledge guard, guide beacon, sound cue volume, direction words, climbing walls, explore sounds),
+Assists, Controller commands, Keyboard commands, Sound glossary, Updates, Help. A binding is set by pressing the new input; an input another command
 uses in the same context moves to that command (they swap). Escape or Circle cancels. Each
 change takes effect at once and is saved to `paintedaccess.ini`, which is rewritten without any
 comments of your own.

@@ -1,4 +1,7 @@
-# Combat reader: design (draft for review)
+# Combat reader
+
+The design from 2026-12-08, then findings by date. The reader is built and in use; where a later
+section or the code differs from the design, the design is out of date.
 
 Modelled on Say the Spire 2 (bradjrenshaw): game events spoken as they happen, everything else on
 demand through review lists, and every announcement switchable in the ini.

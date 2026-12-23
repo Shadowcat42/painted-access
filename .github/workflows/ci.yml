@@ -1,14 +1,44 @@
-# Builds and runs the unit tests on pull requests. Pushes to main are not built here.
+# Builds and runs the unit tests on every push to main and every pull request. A push to main is
+# also packaged, so testers can install the latest changes (CONTRIBUTING.md). See docs/releasing.md.
 name: CI
 
 on:
+  push:
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
+
+env:
+  VERSION: 0.0.0-dev.${{ github.run_number }}  # a dev build: never updates itself
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+
       - name: Build and test
         shell: pwsh
-        run: tools/build.ps1
+        run: tools/build.ps1 -Version $env:VERSION
+
+      - name: Inno Setup
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Package
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: tools/package.ps1 -Version $env:VERSION
+
+      - name: Keep the package with this run
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: PaintedAccess-${{ env.VERSION }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14

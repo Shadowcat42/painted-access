@@ -20,9 +20,13 @@ edges, more of them the further you get. See [What to expect](#what-to-expect).
   quick time events, aiming, and attacks that can only be dodged or only be parried.
 - **Finding your way:** a scanner lists people, things to pick up, exits, enemies and more. Pick one
   and ask where it is, have the mod guide you there by speech, or let it walk you there. Routes
-  include jumps, ladders, ropes, grapples and climbing walls.
-- **Exploring on your own:** optional sounds for the walls and things around you, a ledge guard that
-  stops you at drops, a compass, and your own named marks.
+  include jumps, ladders, ropes, grapples and climbing walls. It works on the world map too, though
+  that part has had less testing.
+- **Exploring on your own:** optional sounds for the walls, people, enemies and things around you, a
+  ledge guard that stops you at drops, a compass, and your own named marks. Pétanks, the creatures
+  that run away from you, can be chased by ear.
+- **Free aim:** a tone leads you to the target, in battle and while exploring, and you can step
+  through what's there to shoot.
 - **Assists:** optional help beyond what a sighted player gets, such as wider dodge and parry
   windows, a sound shortly before a hit lands, or enemies that don't notice you. All of them are off
   until you turn them on.
@@ -85,7 +89,7 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 
 | Command | Hold Select and press | Keyboard |
 |---|---|---|
-| Next or previous item | R1 or L1 | `]` or `[` |
+| Next or previous item; while aiming, next or previous target | R1 or L1 | `]` or `[` |
 | Next or previous category | R2 or L2 | Page Down or Page Up |
 | Where is the selected item | X | `\` |
 | Guide me to it (again to stop) | Square | Home |
@@ -96,6 +100,8 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 | Ledge guard on or off | D-pad up | F6 |
 | Explore sounds on or off | right stick down | L |
 | Make, rename or delete a mark | none | K, H or J |
+
+The scanner's categories are Everything, People, Objects, Exits, Enemies, Story triggers and Marks.
 
 **In battle, and for reviewing menu pages**
 
@@ -108,7 +114,35 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 | In battle: their AP | Square | Home |
 | In battle: their own gauge | Triangle | End |
 
-The settings menu also has a sound glossary, which plays each of the mod's sounds by name.
+In free aim in battle, next and previous fighter pick the enemy, and next and previous line the
+spot on it to aim at.
+
+## Settings
+
+Hold Select and press Start, or press F2. Move with the D-pad or the arrow keys. X or Enter opens a
+category or changes a setting, left and right change it too, and Circle or Escape goes back. Changes
+take effect at once and are saved.
+
+- **Speech:** turn conversations or subtitles off, and choose PlayStation or Xbox button names.
+- **Controller:** which button is the mod button, and how long to hold it.
+- **Combat:** damage numbers hit by hit, added up, or each one the moment it appears.
+- **Navigation:** whether autowalk does jumps and climbs itself, the ledge guard, the guide's
+  beacon, sound volume, directions by camera or by compass, help on climbing walls, and which
+  explore sounds you hear.
+- **Assists**, all off at first:
+  - Wider dodge and parry windows, as on Story difficulty.
+  - A sound shortly before a hit lands, with a setting for how early it comes.
+  - Longer strike reach, for starting battles with the first turn.
+  - A ping from an enemy you could strike.
+  - Enemies that don't wander.
+  - Enemies that notice you less easily, or not at all.
+- **Controller commands** and **Keyboard commands:** change any command.
+- **Sound glossary:** plays each of the mod's sounds by name.
+- **Updates:** turn the check at the start off, or check now.
+- **Help:** says all the commands.
+
+The settings are kept in `paintedaccess.ini` in the `paintedaccess` folder. Delete that file to get
+the defaults back.
 
 ## Changing the sounds
 
@@ -167,6 +201,32 @@ and it passes every real `version.dll` call through to the system copy. It doesn
 
 **Spoilers:** the source, `docs/` and the older entries in [CHANGES.md](CHANGES.md) name characters,
 places and enemies from the whole game.
+
+## Credits
+
+Painted Access is made by [Shadowcat42](https://github.com/Shadowcat42), with much of the code
+written with the help of Claude, Anthropic's AI.
+
+It's built with:
+
+- [Prism](https://github.com/ethindp/prism) by ethindp, which speaks through your screen reader.
+- [MinHook](https://github.com/TsudaKageyu/minhook) by Tsuda Kageyu, which connects the mod to the
+  game.
+- [doctest](https://github.com/doctest/doctest), for the tests, and
+  [Inno Setup](https://jrsoftware.org/isinfo.php), for the installer.
+- [Dumper-7](https://github.com/Encryqed/Dumper-7), [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) and
+  [CUE4Parse](https://github.com/FabianFG/CUE4Parse), for finding out how the game works. They aren't
+  part of the mod.
+
+Ideas and examples came from:
+
+- [Say the Spire 2](https://github.com/bradjrenshaw/say-the-spire2) by bradjrenshaw: the way battles and menu pages are reviewed.
+- The Last of Us Part II: the navigation assistance and the ledge guard.
+- [grimdark](https://github.com/ahicks92/grimdark) by ahicks92 and
+  [darkvision-wotr](https://github.com/bradjrenshaw/darkvision-wotr) by bradjrenshaw: how an
+  accessibility mod can be put together.
+
+Clair Obscur: Expedition 33 is by Sandfall Interactive, published by Kepler Interactive.
 
 ## License
 

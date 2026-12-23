@@ -24,20 +24,22 @@ Releases are built by GitHub Actions from a version tag. Nothing is tagged witho
    no such section stops it);
 3. packages with `tools/package.ps1` into `out/`:
    - `PaintedAccess-Setup-0.2.0.exe`: the installer (`installer/paintedaccess.iss`, Inno Setup 6);
+   - `PaintedAccess-0.2.0.zip`: the same files for installing by hand;
    - both put only `version.dll` next to the game's exe, and the rest in `paintedaccess`;
    - both hold the sounds, in `paintedaccess\sounds`. The build writes them from the mod's own tones
      (`tools/write_sounds.cpp`, `installer/sounds-readme.txt`), and `paintedaccess\sounds.txt` lists
      the hashes as shipped. The installer replaces a sound that still matches the list from the last
      install and keeps any other: that one is the player's. `tools/deploy.ps1` does the same;
-   - `PaintedAccess-0.2.0.zip`: the same files for installing by hand;
    - `SHA256SUMS.txt`: checksums; the in-game updater refuses an installer that doesn't match;
 4. publishes a GitHub release with those three files and the notes.
 
 A tag with a suffix, such as `v0.2.0-beta.1`, makes a pre-release. The updater never offers
 pre-releases, so they're for testers who install by hand.
 
-`.github/workflows/ci.yml` builds and tests pull requests. A push to `main` isn't built on GitHub (the
-user's call, 2026-12-21), so run `tools/build.ps1` before tagging.
+`.github/workflows/ci.yml` builds and tests every push to `main` and every pull request (the user's
+call, 2026-12-23). A push to `main` is also packaged like a release, as version `0.0.0-dev.<run number>`,
+and kept with the run for 14 days, so testers can install the latest changes (CONTRIBUTING.md). That's
+a dev build: it's not a release, and the updater never offers or replaces it.
 
 ## Versions
 

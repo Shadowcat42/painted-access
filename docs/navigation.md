@@ -1,7 +1,7 @@
 # Navigation: routing, traversal moves, sounds and ledge guard
 
-Status (2026-12-09): written offline from the SDK and the code. **Not yet tested in the game.**
-This is the mod's only router: the old navmesh guide (point straight when the navmesh gave
+Status (2026-12-23): in use since 2026-12-09, and played in the earlier parts of the game. Sections
+are dated, and say where something is still untested or theoretical. This is the mod's only router: the old navmesh guide (point straight when the navmesh gave
 nothing) is gone, and the ledge guard is on by default.
 
 ## Why
