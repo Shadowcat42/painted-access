@@ -30,6 +30,20 @@ edges.
 What changed during development, newest first. **Spoilers:** it names characters, places and enemies.
 Some of it was changed again later, so older entries may no longer be true.
 
+- Pétanks, the Nevrons that run away from you: guide and autowalk now drive one to its glowing base, by
+  leading you round to the side it should run from, then at it. Once it's on its base, walk into it to
+  fight. The scanner names it and its base by colour. The enemy awareness assist leaves Pétanks alone,
+  since one that doesn't notice you can't be fought. Driving one all the way with guide or autowalk hasn't been tried yet.
+- Explore sounds: everything in sight now pings together, every 0.6 seconds, instead of one thing at a
+  time, so you can follow one as you move. Several of a kind come just after each other, at slightly
+  different pitches when they're close together. "Explore: pings" in the settings, under Navigation,
+  switches back to one at a time.
+- Explore sounds now include enemies in sight within 20 metres, with the strike sound. The strike range
+  ping is now quicker, so an enemy within reach pings twice as fast as one that's only in sight. There's a switch for it
+  under Navigation in the settings.
+- Chasing a Pétank without guide or autowalk: with explore sounds on, it and its base each have their own
+  sound while in sight, up to 50 metres away. The Pétank's gets quicker while it runs, and you're told
+  when it's on its base.
 - New command in menus: hold Select and press X, or backslash, to hear how much you have of what you
   can spend there: Chroma in a shop, skill or attribute points, Lumina points, Chroma Elixirs at a flag,
   and at the Curator the catalysts, Colours of Lumina or tint materials.

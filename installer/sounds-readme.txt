@@ -27,6 +27,8 @@ thing.wav: something else to use.
 person.wav: a person.
 exit.wav: an exit.
 breakable.wav: a crate, barrel or lamp to smash.
+petank.wav: a Pétank, a Nevron that runs away. Quicker while it runs.
+petank_base.wav: the glowing base a Pétank has to be driven onto.
 
 Battle and free aim
 parry_only.wav: this attack can only be parried.
@@ -39,6 +41,6 @@ aim_tone.wav: the direction of the nearest target. Higher when it's above, quick
 aim_on.wav: on target.
 
 Assists
-strike.wav: an enemy within strike reach.
+strike.wav: an enemy. While exploring, slow; as the strike range ping, quicker once one is within reach.
 defend.wav: dodge or parry now.
 defend_jump.wav: jump now.

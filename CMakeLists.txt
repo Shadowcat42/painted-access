@@ -46,6 +46,7 @@ add_library(e33core STATIC
     src/core/traversal.cpp
     src/core/navgrid.cpp
     src/core/climb.cpp
+    src/core/herd.cpp
     src/core/ledge_guard.cpp
     src/core/aim.cpp
     src/core/attack_cue.cpp
@@ -69,6 +70,7 @@ add_executable(e33core_tests
     tests/test_input.cpp
     tests/test_nav.cpp
     tests/test_climb.cpp
+    tests/test_herd.cpp
     tests/test_aim.cpp
     tests/test_attack_cue.cpp
     tests/test_settings_menu.cpp
@@ -116,6 +118,7 @@ add_library(paintedaccess SHARED
     src/ui/combat_cues.cpp
     src/ui/nav.cpp
     src/ui/doors.cpp
+    src/ui/petank.cpp
     src/ui/nav_route.cpp
     src/ui/explore.cpp
     src/ui/assists.cpp

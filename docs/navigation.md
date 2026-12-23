@@ -668,6 +668,47 @@ A target also counts as reached when the game offers to interact with it (`Activ
 `CanPlayerProcessInteraction`), and doesn't while more than 5 m of the route is still to walk, as
 behind a wall.
 
+### Pétanks (2026-12-22)
+
+Played 2026-12-23: the Ancient Sanctuary's Blue one, chased onto its base and beaten. Guide gave the first two
+steps ("Going round it", "Now straight at it"); the rest was done by ear with explore sounds. Not tried yet: a
+whole chase with guide, any with autowalk, the other levels' ones.
+
+From the scripts (`BP_EnemyWorld_Petank_Parent`, `BT_Flee`, `BT_FleeAiComponent`, `BP_FleePoint`) and the
+placed actors in all twelve levels (`tools/assetdump/petank_survey.py`):
+
+- It notices you within 5 m (55 m for the world map's chromatic one), then runs to one of the
+  `LinkedFleePoints` of its `CurrentFleePoint`: the one most directly away from you
+  (`FindNextFleePoint`, the smallest dot product). `CurrentFleePoint` changes when it arrives.
+- Each has one point with `IsEndLocation`, 24-73 cm from its base (`BP_PetankBase_C`; 192 cm on the
+  world map). There it stays, and only there does touching it start the fight. Strikes never do
+  (`CanBeAttacked` is false).
+- Fleeing the battle, or it fleeing, puts it back at its first point. The base's `PetankType` and light go to 0 once it's beaten.
+
+The scanner names the Pétank and its base with their colour, a beaten one's base as "dark", and notes
+"running" and "on its base".
+
+Guide and autowalk (`src/ui/petank.cpp`, `src/core/herd.*`, `chase_frame`) take the shortest way over the
+points to the end, and lead to where the game's rule picks the next one: "Going round it" (to a spot about
+7.5 m from it, on the far side from where it should go, keeping 6 m away by `set_keep_away`), "Now
+straight at it", "It's running", then where it stopped. On its base: "Walk into it"; the route ends 2 m
+short, as for anything. The points themselves aren't shown by the game, so they're never spoken, only
+walked by, like the rest of the map. `tests/test_herd.cpp` checks every point of every level leads to
+the end this way.
+
+In battle, the Green Pétank's glowing spot is one of its aim points in the review list, like any body part.
+
+**Without guide.** The game plays the Pétank's voice and steps from where it is, at full volume within 5 m
+and gone by about 30 m (attenuations `ATT_ENM_VO_ExtraSmall`, `ATT_ENM_Foley_Small`), and a louder call when it
+notices you. The base only glows. So explore mode (`petanks_frame` in `src/ui/explore.cpp`) sounds both
+while in sight within 50 m (the chromatic one: twice its sight), outside the pings' turns: `petank.wav`
+every 0.6 s, every 0.3 s while it runs; `petank_base.wav` every 0.6 s while lit, between the Pétank's. "Pétank on its base" is
+spoken once when it's there. Where to stand is the player's puzzle: roughly opposite the way it should go.
+Out of sight, the base is still in the scanner with its direction.
+
+To check in game: `[nav] Pétank` lines; that the two sounds are easy to tell apart and to place; that it runs where the log said it would; that going round doesn't
+set it off early.
+
 ### Paint cages (2026-12-19)
 
 Read from the scripts (assets/paintcage, k/*.txt decompiled); untested in game. `BP_PaintCage` (plain
@@ -919,7 +960,9 @@ traversal Blueprints), exits (`BP_jRPG_MapTeleportPoint_C`), expedition flags (`
 missed by the first version, Spring Meadows 2026-12-15), anything else with the game's interaction
 interface `BPI_Interaction_C` (a thing to use; its class is logged once as `new usable thing`), and the route map's traversal points
 (each end of ladders and ropes, grapple ranges, jump spots, climbing walls' entry holds, forks
-included). Not hidden actors (`bHidden`), enemies or story triggers. Smashable props carry the interaction interface too (`BP_EnviroDestructible_*` crates and barrels,
+included). Enemies (`BP_jRPG_Enemy_World_Base_Seamless_C`; not Pétanks, see there) play the strike ping's `strike.wav`,
+and leave the one in reach to the strike range ping (every 0.3 s, twice as fast) when that assist is on
+(2026-12-22; played 2026-12-23). Not hidden actors (`bHidden`) or story triggers. Smashable props carry the interaction interface too (`BP_EnviroDestructible_*` crates and barrels,
 `BP_Parent_BreakableLamp`): the game clusters them round chests, and in the first test five crates
 pinging the same sound in turn from 85 to 120 degrees drowned out the chest 3 m away ("the cues
 bounce everywhere", Spring Meadows 2026-12-15). They now have their own quieter knock
@@ -955,8 +998,17 @@ take-off side), so the one used from the top of a cliff stays quiet at the botto
 
 Nearest first, each is checked
 for line of sight on the Visibility channel from eye height (`engine::Tracer::visible`) until 6 are
-in sight. Those take turns: one ping every 0.3 s to the one pinged longest ago (`core::PingSchedule`),
-so each about every 2 s. Sounds: `loot.wav` for chests (the level dumps place no other pickup class:
+in sight (12 when they ping together).
+
+How they ping is `explore_pings` (2026-12-22, the user's design; played 2026-12-23):
+- `together` (default): everything on one beat, every 0.6 s, so each thing can be followed as it moves
+  (`core::PingChorus`). Things with the same sound come 80 ms after each other, and those within 8 m of
+  each other also differ a little in pitch (at most 0.08, less than height does). Each keeps its place
+  and pitch while it's in the list, whichever is nearer.
+- `in_turn`: the nearest 6, one ping every 0.3 s to the one pinged longest ago (`core::PingSchedule`), each
+  at most every 0.6 s; with 6 in sight, about every 2 s.
+
+Sounds: `loot.wav` for chests (the level dumps place no other pickup class:
 the glowing items are `BP_Chest_Regular` too), `thing.wav` for other objects, `person.wav`,
 `exit.wav`, and guide's own `jump.wav` for jump spots and `action.wav` for the other traversal
 points. Panned by bearing; full volume within 3 m, down to 30 % at 20 m; pitch 1 ahead and to the
@@ -978,10 +1030,10 @@ name), rewritten on each change; `[marks] added / renamed / deleted` in the log.
 
 Settings (`[navigation]`): `explore` (on at start; off by default until tested), and one switch per
 kind: `explore_walls`, `explore_things` (loot and objects), `explore_people`, `explore_exits`,
-`explore_traversal`, `explore_breakables`. The sound glossary has all nine new sounds.
+`explore_enemies`, `explore_traversal`, `explore_breakables`. The sound glossary has all nine new sounds.
 
-Fixed in code, to tune after play: the 2 m wall range, the 20 m ping range, 6 things at once, one
-ping per 0.3 s, the list gathered every 2 s.
+Fixed in code, to tune after play: the 2 m wall range, the 20 m ping range, 12 things at once
+(6 in turn), the 0.6 s beat, the 80 ms gap and the pitch steps, the list gathered every 2 s.
 
 ### Explore mode: test checklist
 

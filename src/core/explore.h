@@ -49,6 +49,11 @@ public:
     explicit PingSchedule(uint64_t interval_ms = 300) : interval_(interval_ms) {}
     // The index in `ids` to ping now, or nothing (too soon, or the list is empty).
     std::optional<size_t> next(uint64_t now_ms, const std::vector<uint64_t>& ids);
+    // Whether this one hasn't been pinged for `ms`.
+    bool rested(uint64_t now_ms, uint64_t id, uint64_t ms) const {
+        const auto it = last_.find(id);
+        return it == last_.end() || now_ms - it->second >= ms;
+    }
     void reset() { last_.clear(), at_ = 0, any_ = false; }
 
 private:
@@ -56,6 +61,38 @@ private:
     uint64_t at_ = 0;
     bool any_ = false;
     std::unordered_map<uint64_t, uint64_t> last_;
+};
+
+// All things pinging together: each once per `interval_ms`, on one common beat. Things with the same
+// sound come kChorusGapMs after each other, so they're heard as several; ones close together also
+// differ a little in pitch. A thing keeps its place in the beat, and so its sound, for as long as it's
+// in the list, whichever is nearer.
+inline constexpr uint64_t kChorusGapMs = 80;
+inline constexpr double kChorusNear = 800;  // cm: close enough together to need their own pitch
+struct ChorusThing {
+    uint64_t id = 0;
+    int sound = 0;
+    double x = 0, y = 0, z = 0;
+};
+struct ChorusPing {
+    size_t index = 0;
+    float pitch = 0;  // to add
+};
+class PingChorus {
+public:
+    explicit PingChorus(uint64_t interval_ms) : interval_(interval_ms) {}
+    // The things to ping now. Call often: a ping comes at the first call after it's due.
+    std::vector<ChorusPing> due(uint64_t now_ms, const std::vector<ChorusThing>& things);
+    void reset() { voices_.clear(); }
+
+private:
+    struct Voice {
+        int sound = 0;
+        size_t place = 0;
+        uint64_t beat = 0;
+    };
+    uint64_t interval_;
+    std::unordered_map<uint64_t, Voice> voices_;
 };
 
 }  // namespace e33::core

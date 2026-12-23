@@ -73,6 +73,8 @@ core::Pcm tone_for(Cue c) {
         case Cue::Person: return tones({{523, 523, 70, 15}, {659, 659, 90, 0}}, 0.45);      // two soft notes
         case Cue::Exit: return tones({{784, 392, 220, 0}}, 0.45);                           // a falling sweep
         case Cue::Breakable: return tones({{330, 300, 50, 0}}, 0.4);                        // a dull low knock
+        case Cue::Petank: return tones({{700, 1050, 45, 10}, {1050, 750, 55, 0}}, 0.45);     // a bouncy chirp
+        case Cue::PetankBase: return tones({{392, 392, 200, 0}}, 0.45);                      // a low soft bell
         case Cue::Strike: return tones({{440, 440, 40, 10}, {880, 880, 60, 0}}, 0.5);      // a quick up-octave tap
         case Cue::Defend: return tones({{1000, 1000, 45, 0}});                              // one firm click
         case Cue::DefendJump: return tones({{500, 1100, 90, 0}});                           // a quick rise
@@ -102,6 +104,8 @@ std::string_view cue_id(Cue c) {
         case Cue::Person: return "person";
         case Cue::Exit: return "exit";
         case Cue::Breakable: return "breakable";
+        case Cue::Petank: return "petank";
+        case Cue::PetankBase: return "petank_base";
         case Cue::Strike: return "strike";
         case Cue::Defend: return "defend";
         case Cue::DefendJump: return "defend_jump";

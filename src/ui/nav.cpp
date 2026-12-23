@@ -257,6 +257,8 @@ int category_of(Obj o) {
     else if (engine::is_a(o, "BP_GPE_InteractibleBridge_C")) cat = kObjects;
     // Elevators, balloons and locomotives to ride: plain Actors too.
     else if (engine::is_a(o, "BP_GPE_InteractibleMovingPlatform_C")) cat = kObjects;
+    // Where a Pétank has to be driven to: a plain Actor too.
+    else if (petank::is_base(o)) cat = kObjects;
     // Paint cages: a plain Actor, so nothing above catches it. Their locks are interaction objects.
     else if (engine::is_a(o, "BP_PaintCage_C")) cat = kObjects;
     // Doors and gates that a switch or the story opens: plain Actors too.
@@ -505,6 +507,7 @@ std::string label_for(Obj a, int cat) {
             const std::string shown = encounter_names(a);
             mb.add(!shown.empty() ? shown : row && *row != "None" ? core::readable_name(*row) : actor_name(a));
             mb.add_if(engine::bool_prop(a, "Boss_").value_or(false), strings::boss);
+            if (petank::is(a)) mb.add(petank::colour(a));
             break;
         }
         case kObjects: {
@@ -531,6 +534,11 @@ std::string label_for(Obj a, int cat) {
             }
             if (engine::is_a(a, "BP_PaintCage_C")) {
                 mb.add(strings::paint_cage);
+                break;
+            }
+            if (petank::is_base(a)) {
+                mb.add(strings::petank_base);
+                mb.add(petank::base_lit(a) ? petank::colour(a) : strings::base_dark);
                 break;
             }
             if (engine::is_a(a, "BP_FreeAimTarget_Button_C")) {
@@ -783,6 +791,7 @@ void scan(const Player& p) {
         if (entrance) note = entrance_notes(a, p.pawn, d <= kScanRange);
         else if (cage) note = strings::locks_left(cage_locks_left(a));
         else if (door) note = doors::state_word(a);
+        else if (cat == kEnemies && petank::is(a)) note = petank::running(a) ? strings::petank_running : petank::on_base(a) ? strings::petank_on_base : std::string_view();
         else if (cat == kObjects && doors::is_switch(a) && doors::switch_used(a)) note = strings::switch_used;
         else if (cat == kObjects) {
             for (const auto& s : shut_cages) {
@@ -1367,12 +1376,13 @@ void set_marks_path(const std::filesystem::path& path) {
     log::info("marks: {} read from {}{}", g_marks.all().size(), path.string(), bad ? std::format(", {} lines skipped", bad) : "");
 }
 
-// Things explore mode pings: the scanner's people, objects and exits. Not companions walking with
+// Things explore mode pings: the scanner's people, objects, exits and enemies. Not companions walking with
 // the player (they'd ping all the time), not the ways up and down (explore pings those from the
 // route's traversal points), not climbing holds.
 const std::vector<const char*>& pingable_classes() {
     static const std::vector<const char*> k{"BP_jRPG_InteractionObject_Base_C", "BP_InteractionObjectBase_C", "BP_jRPG_NPC_Base_C",
-                                            "BP_Character_Camp_Maelle_C", "BP_jRPG_MapTeleportPoint_C", "BP_jRPG_SavePointDialog_C"};
+                                            "BP_Character_Camp_Maelle_C", "BP_jRPG_MapTeleportPoint_C", "BP_jRPG_SavePointDialog_C",
+                                            "BP_jRPG_Enemy_World_Base_Seamless_C"};
     return k;
 }
 
@@ -1380,7 +1390,8 @@ std::optional<Pingable> pingable(Obj a, const engine::Vec3& from, bool interacta
     if (interactable) learn_usable(a);
     int cat = category_of(a);
     if (cat < 0 && interactable && breakable(a)) cat = kObjects;  // its own quiet sound
-    if (cat != kPeople && cat != kObjects && cat != kExits) return std::nullopt;
+    if (cat != kPeople && cat != kObjects && cat != kExits && cat != kEnemies) return std::nullopt;
+    if (cat == kEnemies && petank::is(a)) return std::nullopt;  // its own sounds (explore.cpp, petanks_frame)
     if (engine::bool_prop(a, "bHidden").value_or(false)) return std::nullopt;  // parity: not seen
     const std::string cls = engine::class_name(a);
     if (cat == kObjects) {
@@ -1395,12 +1406,14 @@ std::optional<Pingable> pingable(Obj a, const engine::Vec3& from, bool interacta
     const auto tp = find_target_point(a, from);
     if (!tp) return std::nullopt;
     // The world map keeps all its 71 entrances loaded: far past any ping, so not looked into.
-    if (cat == kExits && flat_distance(from, tp->pos) > 10000) return std::nullopt;
+    // A level's enemies are all loaded too.
+    if ((cat == kExits || cat == kEnemies) && flat_distance(from, tp->pos) > 10000) return std::nullopt;
     // Loot: chests. The level dumps (Lumière, Spring Meadows, Goblu) place no other pickup class;
     // the glowing items on the ground are chests too (BP_Chest_Regular). To revisit if a census shows more.
     const PingKind kind = breakable(a) ? PingKind::Breakable
                           : cat == kPeople ? PingKind::Person
                           : cat == kExits ? PingKind::Exit
+                          : cat == kEnemies ? PingKind::Enemy
                           : cls.find("Chest") != std::string::npos ? PingKind::Loot
                                                                    : PingKind::Thing;
     return Pingable{kind, tp->pos, label_for(a, cat)};

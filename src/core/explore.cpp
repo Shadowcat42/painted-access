@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace e33::core {
 
@@ -43,6 +44,35 @@ float ping_gain(double distance_cm, double range_cm) {
     if (distance_cm <= kNear || range_cm <= kNear) return 1.0f;
     const double t = std::clamp((distance_cm - kNear) / (range_cm - kNear), 0.0, 1.0);
     return static_cast<float>(1.0 - (1.0 - kFar) * t);
+}
+
+std::vector<ChorusPing> PingChorus::due(uint64_t now_ms, const std::vector<ChorusThing>& things) {
+    // Small next to what height does to the pitch, so it isn't heard as up or down.
+    constexpr float kPitches[] = {0.0f, 0.04f, -0.04f, 0.08f, -0.08f, 0.02f, -0.02f};
+    std::erase_if(voices_, [&](const auto& v) {
+        return std::none_of(things.begin(), things.end(), [&](const ChorusThing& t) { return t.id == v.first && t.sound == v.second.sound; });
+    });
+    const size_t places = std::max<size_t>(1, static_cast<size_t>(interval_ / kChorusGapMs));
+    const auto beat_of = [&](size_t place) { return (now_ms + interval_ - (place % places) * kChorusGapMs) / interval_; };
+    std::vector<ChorusPing> out;
+    for (size_t i = 0; i < things.size(); ++i) {
+        const ChorusThing& t = things[i];
+        auto it = voices_.find(t.id);
+        if (it == voices_.end()) {
+            size_t place = 0;
+            while (std::any_of(voices_.begin(), voices_.end(), [&](const auto& v) { return v.second.sound == t.sound && v.second.place == place; })) ++place;
+            voices_.emplace(t.id, Voice{t.sound, place, beat_of(place)});  // from the next beat on
+            continue;
+        }
+        const uint64_t beat = beat_of(it->second.place);
+        if (beat == it->second.beat) continue;
+        it->second.beat = beat;
+        const bool crowded = std::any_of(things.begin(), things.end(), [&](const ChorusThing& o) {
+            return o.id != t.id && o.sound == t.sound && std::hypot(o.x - t.x, o.y - t.y, o.z - t.z) < kChorusNear;
+        });
+        out.push_back({i, crowded ? kPitches[it->second.place % std::size(kPitches)] : 0.0f});
+    }
+    return out;
 }
 
 std::optional<size_t> PingSchedule::next(uint64_t now_ms, const std::vector<uint64_t>& ids) {

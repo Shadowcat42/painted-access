@@ -335,11 +335,13 @@ inline constexpr std::string_view directions_compass = "compass";
 inline constexpr std::string_view set_cue_volume = "Sound cue volume";
 inline constexpr std::string_view set_climb_guide = "Climbing wall guidance";
 inline constexpr std::string_view set_explore = "Explore sounds at start";
+inline constexpr std::string_view set_explore_pings = "Explore: pings";
 inline constexpr std::string_view set_explore_walls = "Explore: wall hum";
 inline constexpr std::string_view set_explore_things = "Explore: loot and objects";
 inline constexpr std::string_view set_explore_people = "Explore: people";
 inline constexpr std::string_view set_explore_exits = "Explore: exits";
 inline constexpr std::string_view set_explore_traversal = "Explore: ladders, ropes, grapples, jump spots and climbing walls";
+inline constexpr std::string_view set_explore_enemies = "Explore: enemies";
 inline constexpr std::string_view set_explore_breakables = "Explore: crates and barrels to smash";
 inline constexpr std::string_view set_wider_windows = "Wider dodge and parry windows";
 inline constexpr std::string_view set_press_cue = "Dodge and parry cue";
@@ -352,6 +354,8 @@ inline constexpr std::string_view set_update_check = "Check for updates when the
 inline constexpr std::string_view set_check_now = "Check for updates now";
 // In Awareness's order.
 inline constexpr std::array<std::string_view, 3> awareness_values = {"normal", "reduced", "none"};
+// In ExplorePings' order.
+inline constexpr std::array<std::string_view, 2> explore_pings_values = {"all together", "one at a time"};
 // In ClimbGuide's order.
 inline constexpr std::array<std::string_view, 4> climb_guide_values = {"speech and sounds", "speech", "sounds", "off"};
 inline constexpr std::string_view names_playstation = "PlayStation";
@@ -518,6 +522,18 @@ inline std::string locks_left(int n) { return n == 1 ? std::string("1 lock left"
 inline constexpr std::string_view cage_open = "Paint cage open";
 inline constexpr std::string_view in_paint_cage = "in paint cage";
 inline constexpr std::string_view in_sight = "in sight";
+// Pétanks: Nevrons that run away, and the glowing base each has to be driven onto. By E_PetankType.
+inline constexpr std::array<std::string_view, 7> petank_colours = {"", "blue", "green", "yellow", "orange", "red", "violet"};
+inline constexpr std::string_view petank_base = "Pétank base";
+inline constexpr std::string_view base_dark = "dark";
+inline constexpr std::string_view petank_on_base = "on its base";
+inline constexpr std::string_view petank_running = "running";
+inline constexpr std::string_view petank_reached_base = "Pétank on its base";
+// The chase, as guide and autowalk go: which side to be on, and what it does.
+inline constexpr std::string_view chase_behind = "Going round it";
+inline constexpr std::string_view chase_push = "Now straight at it";
+inline constexpr std::string_view chase_running = "It's running";
+inline constexpr std::string_view chase_on_base = "It's on its base. Walk into it";
 // Doors, gates and the switches that work them.
 inline constexpr std::string_view door = "Door";
 inline constexpr std::string_view wardrobe = "Wardrobe";
@@ -585,7 +601,7 @@ inline std::string now(std::string_view what) { return std::format("Now: {}", wh
 inline constexpr std::string_view ledge_guard_on = "Ledge guard on.";
 inline constexpr std::string_view ledge_guard_off = "Ledge guard off.";
 inline constexpr std::string_view cues_off = "Navigation sounds are off in the settings.";
-inline constexpr std::array<std::string_view, 27> cue_names = {
+inline constexpr std::array<std::string_view, 29> cue_names = {
     "edge warning", "warning for a drop that sends you back to a checkpoint", "jump coming up", "ladder, rope, grapple or climbing wall coming up",
     "beacon, towards the next turn", "arrived",
     "climbing wall: a way on from your handhold, one each, panned left or right and higher for up",
@@ -595,7 +611,8 @@ inline constexpr std::array<std::string_view, 27> cue_names = {
     "explore: wall ahead", "explore: wall to the right", "explore: wall to the left", "explore: wall behind",
     "explore: loot", "explore: something to use", "explore: a person", "explore: an exit",
     "explore: a crate, barrel or lamp to smash",
-    "assist: an enemy within strike reach, from its direction",
+    "explore: a Pétank, quicker while it runs", "explore: a Pétank's glowing base",
+    "an enemy, from its direction: slow in explore, quicker from the assist once it's within strike reach",
     "assist: dodge or parry now", "assist: jump now"};
 
 // ---- Explore mode ----

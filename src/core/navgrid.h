@@ -134,6 +134,9 @@ public:
     // and through them if not (a cost, not a wall: they move, and one may be the target).
     void set_people(const std::vector<P3>& feet, double radius);
     bool person_at(const P3& p) const;
+    // Something to stay `radius` away from where there's another way (a Pétank, until the player is on the
+    // right side of it): routes planned after this go round. Radius 0: nothing.
+    void set_keep_away(const P3& p, double radius) { away_ = {p, radius}; }
     void set_links(std::vector<Link> links);
     // Level exits: touching the box leaves the level, so nothing lies beyond one. A route goes into one
     // only to reach a target in it; a survey goes in and no further.
@@ -194,6 +197,7 @@ private:
     size_t edge_count_ = 0;
     std::vector<Link> links_;
     std::vector<Penalty> penalties_;
+    Penalty away_{};
     std::vector<CrouchZone> exits_;
     std::unordered_map<uint64_t, std::vector<Trod>> trail_;  // column -> steps from it
     std::unordered_map<uint64_t, std::vector<double>> people_;  // column -> feet heights

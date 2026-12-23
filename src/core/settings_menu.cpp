@@ -33,8 +33,8 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
     cats_.push_back({std::string(strings::cat_combat), {{Id::Damage}}});
     cats_.push_back({std::string(strings::cat_navigation),
                      {{Id::AutoMoves}, {Id::LedgeGuard}, {Id::Beacon}, {Id::CueVolume}, {Id::Directions}, {Id::ClimbGuide},
-                      {Id::Explore}, {Id::ExploreWalls}, {Id::ExploreThings}, {Id::ExplorePeople}, {Id::ExploreExits},
-                      {Id::ExploreTraversal}, {Id::ExploreBreakables}}});
+                      {Id::Explore}, {Id::ExplorePings}, {Id::ExploreWalls}, {Id::ExploreThings}, {Id::ExplorePeople}, {Id::ExploreExits},
+                      {Id::ExploreEnemies}, {Id::ExploreTraversal}, {Id::ExploreBreakables}}});
     cats_.push_back({std::string(strings::cat_assists), {{Id::WiderWindows}, {Id::PressCue}, {Id::PressLead}, {Id::StrikeReach}, {Id::StrikePing}, {Id::EnemiesStay}, {Id::Awareness}}});
     // Commands, in groups by where they're used.
     struct Group {
@@ -93,6 +93,8 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::ExplorePeople: return std::string(strings::set_explore_people);
         case Id::ExploreExits: return std::string(strings::set_explore_exits);
         case Id::ExploreTraversal: return std::string(strings::set_explore_traversal);
+        case Id::ExplorePings: return std::string(strings::set_explore_pings);
+        case Id::ExploreEnemies: return std::string(strings::set_explore_enemies);
         case Id::ExploreBreakables: return std::string(strings::set_explore_breakables);
         case Id::WiderWindows: return std::string(strings::set_wider_windows);
         case Id::PressCue: return std::string(strings::set_press_cue);
@@ -139,6 +141,8 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::ExplorePeople: return onoff(cfg_.nav.explore_people);
         case Id::ExploreExits: return onoff(cfg_.nav.explore_exits);
         case Id::ExploreTraversal: return onoff(cfg_.nav.explore_traversal);
+        case Id::ExplorePings: return std::string(strings::explore_pings_values[static_cast<size_t>(cfg_.nav.explore_pings)]);
+        case Id::ExploreEnemies: return onoff(cfg_.nav.explore_enemies);
         case Id::ExploreBreakables: return onoff(cfg_.nav.explore_breakables);
         case Id::WiderWindows: return onoff(cfg_.assists.wider_windows);
         case Id::StrikeReach: return onoff(cfg_.assists.strike_reach);
@@ -315,6 +319,10 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
         case Id::ExplorePeople: cfg_.nav.explore_people = !cfg_.nav.explore_people; break;
         case Id::ExploreExits: cfg_.nav.explore_exits = !cfg_.nav.explore_exits; break;
         case Id::ExploreTraversal: cfg_.nav.explore_traversal = !cfg_.nav.explore_traversal; break;
+        case Id::ExplorePings:
+            cfg_.nav.explore_pings = cfg_.nav.explore_pings == ExplorePings::Together ? ExplorePings::InTurn : ExplorePings::Together;
+            break;
+        case Id::ExploreEnemies: cfg_.nav.explore_enemies = !cfg_.nav.explore_enemies; break;
         case Id::ExploreBreakables: cfg_.nav.explore_breakables = !cfg_.nav.explore_breakables; break;
         case Id::WiderWindows: cfg_.assists.wider_windows = !cfg_.assists.wider_windows; break;
         case Id::StrikeReach: cfg_.assists.strike_reach = !cfg_.assists.strike_reach; break;

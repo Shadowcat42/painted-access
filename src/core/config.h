@@ -57,6 +57,8 @@ enum class DirectionWords : uint8_t { Camera, Compass };
 // [navigation] climb_guide: on a climbing wall, the ways on from each handhold, as words, sounds
 // (one per way: panned across, pitched by height), both, or neither.
 enum class ClimbGuide : uint8_t { Both, Speech, Sounds, Off };
+// [navigation] explore_pings: everything on one beat, or one thing after another.
+enum class ExplorePings : uint8_t { Together, InTurn };
 
 // [navigation]. Everything not yet tested in game starts off (see docs/navigation.md).
 // Player preferences only; how the map and routes work isn't a setting.
@@ -74,6 +76,8 @@ struct NavConfig {
     bool explore_people = true;      // pings for people
     bool explore_exits = true;       // pings for exits
     bool explore_traversal = true;   // ladders, ropes, grapples, jump spots, climbing walls
+    ExplorePings explore_pings = ExplorePings::Together;
+    bool explore_enemies = true;     // enemies to fight
     bool explore_breakables = true;  // crates, barrels and lamps that can be smashed (quieter)
 };
 

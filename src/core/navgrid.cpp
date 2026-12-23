@@ -251,6 +251,7 @@ double NavGrid::penalty_at(const P3& p) const {
         if (flat_distance(p, q.p) <= q.radius && std::fabs(p.z - q.p.z) < 200) total += 2000;
     }
     if (person_at(p)) total += kPersonCost;
+    if (away_.radius > 0 && flat_distance(p, away_.p) <= away_.radius && std::fabs(p.z - away_.p.z) < 400) total += kPersonCost;
     return total;
 }
 

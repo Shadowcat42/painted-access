@@ -984,6 +984,9 @@ struct Route {
     int stuck = 0;
     P3 stuck_at;  // where the last stall was: the count resets 2 m from it
     P3 step_said{1e18, 0, 0};  // where guide last said to jump up a step
+    // A Pétank being driven to its base: what was last being done about it.
+    petank::Stage chase = petank::Stage::None;
+    int chase_hop = 0;
     // Auto-moves.
     Act act = Act::None;
     size_t act_index = SIZE_MAX;
@@ -1080,6 +1083,9 @@ Vec3 at_person_height(Obj a, Vec3 at) {
 std::optional<Vec3> target_pos(const Me& m) {
     if (g_r.point) return g_r.point;
     Obj t = engine::resolve(g_r.target);
+    if (t && petank::is(t)) {
+        if (const auto c = petank::chase(t, m.feet)) return c->stage == petank::Stage::OnBase ? at_person_height(t, c->goal) : c->goal;
+    }
     const auto at = t ? nav::target_point(t, m.pos) : std::nullopt;
     return at ? std::optional(at_person_height(t, *at)) : std::nullopt;
 }
@@ -1172,6 +1178,10 @@ void start_plan(const Me& m, const Vec3& target) {
         feet.push_back(f);
     }
     g_grid.set_people(feet, 75);
+    g_grid.set_keep_away({}, 0);
+    if (Obj t = g_r.point ? Obj{} : engine::resolve(g_r.target); t && petank::is(t)) {
+        if (const auto c = petank::chase(t, m.feet); c && c->avoid) g_grid.set_keep_away(p3(*c->avoid), c->avoid_radius);
+    }
     g_plan.start(g_grid, r);
     g_planning = true;
     g_looking_on = false;
@@ -2145,7 +2155,66 @@ void face(const Me& m, const P3& target) {
     if (face_yaw(m, yaw)) log::write("nav", std::format("faced the target: yaw {:.0f}", yaw));
 }
 
+// Driving a Pétank to its base. True while there's nowhere to walk to yet (it's running), or the route
+// just ended. The target moves as the chase goes on, so each stage gets a route of its own.
+bool chase_frame(const Me& m) {
+    Obj t = g_r.point ? Obj{} : engine::resolve(g_r.target);
+    if (!t || !petank::is(t)) return false;
+    if (engine::bool_prop(t, "bHidden").value_or(false)) {  // beaten
+        stop();
+        return true;
+    }
+    if (!g_r.walking && !beacon_allowed(m)) return true;  // the fight, a menu: nothing said or planned
+    const auto c = petank::chase(t, m.feet);
+    if (!c) {  // its way isn't known: guided to like any enemy
+        g_r.chase = petank::Stage::None;
+        return false;
+    }
+    using petank::Stage;
+    if (c->stage != g_r.chase || c->hop != g_r.chase_hop) {
+        log::write("nav", std::format("Pétank chase: stage {} -> {}, hop {}", static_cast<int>(g_r.chase), static_cast<int>(c->stage), c->hop));
+        const bool stopped = g_r.chase == Stage::Running || (g_r.chase != Stage::None && c->hop != g_r.chase_hop);
+        g_r.chase = c->stage;
+        g_r.chase_hop = c->hop;
+        core::MessageBuilder mb;
+        if (stopped && c->stage != Stage::Running) {
+            if (const auto at = nav::target_point(t, m.pos)) mb.add(nav::offset_to(*at));
+        }
+        mb.add(c->stage == Stage::Behind    ? strings::chase_behind
+               : c->stage == Stage::Push    ? strings::chase_push
+               : c->stage == Stage::Running ? strings::chase_running
+                                            : strings::chase_on_base);
+        if (g_r.doubt.empty()) speech::speak(mb.build(), speech::Kind::Event);
+        // The old route led somewhere else.
+        reset_act();
+        g_planning = g_looking_on = false;
+        g_r.wps.clear();
+        g_r.next = 1;
+        g_r.straight = g_r.partial = g_r.said_none = g_r.said_partial = g_r.said_no_further = g_r.said_distance = false;
+        g_r.dead_end = {1e18, 0, 0};
+        g_r.gate.reset();
+        g_r.countdown.reset();
+        g_r.stuck = 0;
+        g_r.progress_at = p3(m.feet);
+        g_r.last_progress = now_ms();
+        if (c->stage != Stage::Running) start_plan(m, c->stage == Stage::OnBase ? at_person_height(t, c->goal) : c->goal);
+    }
+    if (c->stage != Stage::Running) return false;
+    if (g_r.walking) {
+        if (input::take_stick_override()) {
+            log::write("nav", "auto-walk cancelled: the player moved the stick");
+            stop(strings::stopped, speech::Kind::Answer);
+            return true;
+        }
+        input::set_walk_stick(true, 0, 0);
+    }
+    g_r.progress_at = p3(m.feet);
+    g_r.last_progress = now_ms();
+    return true;
+}
+
 void route_frame(const Me& m) {
+    if (chase_frame(m)) return;
     const auto target = target_pos(m);
     if (!target) {
         stop(strings::target_gone, speech::Kind::Event);
@@ -2165,6 +2234,8 @@ void route_frame(const Me& m) {
                    m.feet.z <= s->centre.z + s->half_height;
     }
     bool near = has_shape ? in_shape : flat(m.feet, p3(*target)) < 200 && rise > -core::kReachBelow && rise < core::kReachAbove;
+    // Driving a Pétank: only once it's on its base.
+    if (g_r.chase != petank::Stage::None && g_r.chase != petank::Stage::OnBase) near = false;
     // Or when the game offers to interact with it: that's what coming here was for.
     if (!near && !g_r.point) {
         Obj sys = engine::obj_prop(m.controller, "BP_InteractionSystem");
@@ -2440,8 +2511,10 @@ void play_glossary_cue_inner(size_t index) {
         case 21: audio::play(audio::Cue::Person); break;
         case 22: audio::play(audio::Cue::Exit); break;
         case 23: audio::play(audio::Cue::Breakable); break;
-        case 24: audio::play(audio::Cue::Strike); break;
-        case 25: audio::play(audio::Cue::Defend); break;
+        case 24: audio::play(audio::Cue::Petank); break;
+        case 25: audio::play(audio::Cue::PetankBase); break;
+        case 26: audio::play(audio::Cue::Strike); break;
+        case 27: audio::play(audio::Cue::Defend); break;
         default: audio::play(audio::Cue::DefendJump); break;
     }
 }
@@ -2791,8 +2864,11 @@ void start_route(engine::Ref target, std::optional<Vec3> point, std::optional<do
     g_r.name = std::move(name);
     g_r.doubt = std::move(doubt);
     g_r.last_progress = now_ms();
+    petank::forget();
     log::write("nav", std::format("{} to {}", walk ? "auto-walk" : "guide", g_r.name));
     if (g_r.doubt.empty()) speech::speak(walk ? strings::walking_to(g_r.name) : strings::guiding_to(g_r.name), speech::Kind::Answer);
+    // A Pétank's route begins with the chase's first stage (chase_frame).
+    if (Obj t = point ? Obj{} : engine::resolve(target); t && petank::is(t)) return;
     if (auto t = target_pos(*m)) start_plan(*m, *t);
 }
 }  // namespace

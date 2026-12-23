@@ -25,7 +25,7 @@ namespace e33::audio {
 
 namespace {
 
-constexpr size_t kVoicesPerCue = 4;  // the same cue can overlap itself (beacon, repeated warnings)
+constexpr size_t kVoicesPerCue = 8;  // the same cue can overlap itself (explore's pings, repeated warnings)
 
 struct Sound {
     WAVEFORMATEX format{};

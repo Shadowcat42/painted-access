@@ -410,6 +410,14 @@ Config parse_config(std::string_view text) {
             else if (key == "explorepeople") set_flag(n.explore_people);
             else if (key == "exploreexits") set_flag(n.explore_exits);
             else if (key == "exploretraversal") set_flag(n.explore_traversal);
+            else if (key == "explorepings") {
+                std::string v = l.value;
+                for (auto& ch : v) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (v == "together") n.explore_pings = ExplorePings::Together;
+                else if (v == "in_turn") n.explore_pings = ExplorePings::InTurn;
+                else bad(l, "use together or in_turn");
+            }
+            else if (key == "exploreenemies") set_flag(n.explore_enemies);
             else if (key == "explorebreakables") set_flag(n.explore_breakables);
             else bad(l, "unknown setting");
         } else if (l.section == "assists") {
@@ -556,15 +564,21 @@ std::string config_text(const Config& d) {
         "climb_guide = " + std::string(climb_guide_id(d.nav.climb_guide)) + "\n"
         "# Explore sounds, for walking about without guide: on at start (its command toggles them).\n"
         "explore = " + flag(d.nav.explore) + "\n"
+        "# How they ping. together: everything at once, every 0.6 seconds; several of a kind come just after\n"
+        "# each other, at slightly different pitches when they're close together. in_turn: one after another.\n"
+        "explore_pings = " + std::string(d.nav.explore_pings == ExplorePings::InTurn ? "in_turn" : "together") + "\n"
         "# Which ones: a hum from walls close by, ahead, right, left and behind each in its own pitch\n"
         "# (wall.wav); pings from things in sight within 20 metres: loot and other things to use\n"
         "# (loot.wav, thing.wav), people (person.wav), exits (exit.wav), and ladders, ropes, grapples,\n"
         "# jump spots and climbing walls (jump.wav, action.wav). Behind you sounds lower.\n"
+        "# Pétanks and their bases (petank.wav, petank_base.wav) sound whenever explore sounds are on.\n"
         "explore_walls = " + flag(d.nav.explore_walls) + "\n"
         "explore_things = " + flag(d.nav.explore_things) + "\n"
         "explore_people = " + flag(d.nav.explore_people) + "\n"
         "explore_exits = " + flag(d.nav.explore_exits) + "\n"
         "explore_traversal = " + flag(d.nav.explore_traversal) + "\n"
+        "# Enemies (strike.wav; strike_ping below plays it twice as fast once one is in reach).\n"
+        "explore_enemies = " + flag(d.nav.explore_enemies) + "\n"
         "# Crates, barrels and lamps you can smash: a quieter knock (breakable.wav), after everything else.\n"
         "explore_breakables = " + flag(d.nav.explore_breakables) + "\n"
         "\n"

@@ -67,7 +67,7 @@ constexpr double kEnemyRadius = 50;        // cm
 constexpr double kEnemyHalfHeight = 100;   // cm
 constexpr uint64_t kTickMs = 100;
 constexpr uint64_t kRefreshMs = 250;       // how often the world's enemies are listed again
-constexpr uint64_t kPingMs = 700;          // ping interval while an enemy is in reach
+constexpr uint64_t kPingMs = 300;          // ping interval while an enemy is in reach: twice explore's
 constexpr double kAimAssist = 45;          // degrees either side
 constexpr const char* kEnemyClass = "BP_jRPG_Enemy_World_Base_Seamless_C";
 constexpr const char* kHalfSize = "DashAttackHitBoxHalf Size";
@@ -187,10 +187,13 @@ void awareness_refresh(const std::vector<Obj>& enemies) {
         auto it = std::find_if(g_watched.begin(), g_watched.end(), [&](const Watched& w) { return w.enemy == r; });
         const auto distance = engine::number_prop(e, "DetectionDistance");
         if (!distance) continue;
+        // A Pétank that doesn't notice the player never runs, and it can only be fought once it has run
+        // onto its base: with awareness none there was no way to fight one.
+        const core::Awareness want = petank::is(e) ? core::Awareness::Normal : g_cfg.awareness;
         // New, or the game wrote its own value again (or the slot holds another enemy now): take the
         // current values as the game's.
         if (it == g_watched.end() || std::abs(*distance - it->applied_distance) > 0.5) {
-            if (it == g_watched.end() && g_cfg.awareness == core::Awareness::Normal) continue;  // nothing to change
+            if (it == g_watched.end() && want == core::Awareness::Normal) continue;  // nothing to change
             Watched w;
             w.enemy = r;
             w.distance = *distance;
@@ -202,10 +205,10 @@ void awareness_refresh(const std::vector<Obj>& enemies) {
             if (it == g_watched.end()) it = g_watched.insert(g_watched.end(), w);
             else *it = w;
         }
-        if (it->applied == g_cfg.awareness) continue;
-        apply_awareness(e, *it, g_cfg.awareness);
-        log::write("assists", std::format("awareness {}: {} sees {:.0f} / {:.0f} cm (was {:.0f} / {:.0f}), notices in {:.1f} s", core::awareness_id(g_cfg.awareness),
-                                          engine::name(e), it->distance * sight_scale(g_cfg.awareness), it->peripheral * sight_scale(g_cfg.awareness),
+        if (it->applied == want) continue;
+        apply_awareness(e, *it, want);
+        log::write("assists", std::format("awareness {}: {} sees {:.0f} / {:.0f} cm (was {:.0f} / {:.0f}), notices in {:.1f} s", core::awareness_id(want),
+                                          engine::name(e), it->distance * sight_scale(want), it->peripheral * sight_scale(want),
                                           it->distance, it->peripheral, engine::number_prop(e, "DetectionProgressDuration").value_or(0)));
     }
 }
@@ -240,6 +243,7 @@ void stay_refresh(const std::vector<Obj>& enemies) {
         return;
     }
     for (Obj e : enemies) {
+        if (petank::is(e)) continue;  // it has to run; it stands still until it notices the player anyway
         const auto r = engine::ref(e);
         auto it = std::find_if(g_held.begin(), g_held.end(), [&](const Held& h) { return h.enemy == r; });
         const auto speed = engine::number_prop(e, "RoamingSpeed");
@@ -319,12 +323,15 @@ Target nearest_in_reach(const StrikeShape& shape, const Vec3& centre) {
     return t;
 }
 
+engine::Ref g_pinged;  // the enemy in reach at the last look
+
 void ping_frame(const route::Body& b, uint64_t now) {
     const Vec3 centre = location_of(b.pawn).value_or(b.feet);
     const auto shape = strike_shape(b.pawn, centre);
     if (!shape) return;
     const auto [nearest, at, best] = nearest_in_reach(*shape, centre);
     const bool in_reach = static_cast<bool>(nearest);
+    g_pinged = in_reach ? engine::ref(nearest) : engine::Ref{};
     if (in_reach != g_in_reach) {
         g_in_reach = in_reach;
         if (in_reach) log::write("assists", std::format("strike ping: {} in reach, {:.1f} m (reach {:.1f} m)", engine::name(nearest), best / 100, shape->reach / 100));
@@ -458,6 +465,8 @@ void set_config(const core::Config& config) {
     g_refreshed = 0;  // apply a new awareness at once
 }
 
+bool pinging(engine::Ref enemy) { return engine::resolve(g_pinged) && g_pinged == enemy; }
+
 void frame() {
     strike_log_frame();
     const uint64_t now = now_ms();
@@ -487,6 +496,7 @@ void frame() {
 
     if (!g_cfg.strike_ping) {
         g_in_reach = false;
+        g_pinged = {};
         return;
     }
     const auto b = route::body();

@@ -57,9 +57,9 @@ bool is_open();
 namespace nav {
 void on_command(core::Command c);
 // The scanner's view of an actor, for explore mode's pings: which kind of ping it gets, or nothing
-// (not a thing a sighted player would see as one: story triggers, enemies, looted chests, hidden
-// actors), and where it's used from.
-enum class PingKind : uint8_t { Loot, Thing, Person, Exit, Breakable };
+// (not a thing a sighted player would see as one: story triggers, looted chests, hidden actors; nor
+// a Pétank, which has its own sounds), and where it's used from.
+enum class PingKind : uint8_t { Loot, Thing, Person, Exit, Enemy, Breakable };
 struct Pingable {
     PingKind kind;
     engine::Vec3 at;
@@ -94,6 +94,27 @@ std::string offset_to(const engine::Vec3& at);  // "3 metres, north", from the p
 // what it is ("barrel").
 std::string aim_target_name(Obj actor);
 }  // namespace nav
+
+// Pétanks: names, bases and how to drive one onto its base. (petank.cpp)
+namespace petank {
+bool is(Obj actor);
+bool is_base(Obj actor);
+std::string_view colour(Obj pet_or_base);  // empty: none to name
+bool base_lit(Obj base);
+bool on_base(Obj pet);
+bool running(Obj pet);
+// What to do next about one, for guide and autowalk.
+enum class Stage : uint8_t { None, Behind, Push, Running, OnBase };
+struct Chase {
+    Stage stage = Stage::None;
+    engine::Vec3 goal;                  // where to walk
+    std::optional<engine::Vec3> avoid;  // going round: keep this far from it, or it runs the wrong way
+    double avoid_radius = 0;
+    int hop = 0;                        // counts the points it has been at
+};
+std::optional<Chase> chase(Obj pet, const engine::Vec3& feet);
+void forget();
+}  // namespace petank
 
 // Doors, gates and the switches that work them. (doors.cpp)
 namespace doors {
@@ -257,6 +278,7 @@ void play_wall_sample(core::HumDir d);  // the sound glossary: half a second of 
 namespace assists {
 void set_config(const core::Config& config);
 void frame();  // every engine tick; runs at about 10 Hz
+bool pinging(engine::Ref enemy);  // the strike range ping is sounding for this one
 }  // namespace assists
 
 // The dodge and parry cue, an assist of its own file and fault guard. (press_cue.cpp)

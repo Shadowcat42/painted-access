@@ -57,6 +57,40 @@ TEST_CASE("ping schedule: one per interval, nearest new first, then oldest") {
     CHECK(s.next(2200, more) == 0u);
     CHECK(s.next(2500, more) == 2u);  // 20, pinged at 1300
     CHECK_FALSE(s.next(2900, {}).has_value());
+    CHECK_FALSE(s.rested(2900, 20, 2000));  // pinged at 2500
+    CHECK(s.rested(4500, 20, 2000));
+    CHECK(s.rested(2900, 99, 2000));  // never pinged
+}
+
+TEST_CASE("pings together: one beat, the same sound spread out") {
+    PingChorus c(600);
+    // Two chests side by side, a person, a third chest far off.
+    std::vector<ChorusThing> things{{1, 0, 0, 0, 0}, {2, 0, 300, 0, 0}, {3, 1, 0, 100, 0}, {4, 0, 5000, 0, 0}};
+    std::unordered_map<uint64_t, std::vector<uint64_t>> at;
+    std::unordered_map<uint64_t, float> pitch;
+    auto run = [&](uint64_t from, uint64_t to) {
+        at.clear();
+        for (uint64_t t = from; t < to; t += 10) {
+            for (const auto& p : c.due(t, things)) at[things[p.index].id].push_back(t), pitch[things[p.index].id] = p.pitch;
+        }
+    };
+    run(6000, 7800);
+    for (uint64_t id : {1, 2, 3, 4}) {
+        REQUIRE(at[id].size() >= 2);
+        for (size_t i = 1; i < at[id].size(); ++i) CHECK(at[id][i] - at[id][i - 1] == 600);
+    }
+    CHECK(at[1].back() == at[3].back());  // different sounds, at once
+    CHECK((at[2].back() % 600) - (at[1].back() % 600) == 80);
+    CHECK((at[4].back() % 600) - (at[1].back() % 600) == 160);
+    CHECK(pitch[1] != pitch[2]);
+    CHECK(pitch[4] == 0.0f);  // on its own
+    // Walking past them changes which is nearest, not which sounds how.
+    const auto was = at[2].back() % 600;
+    const float was_pitch = pitch[2];
+    std::swap(things[0], things[1]);
+    run(7800, 9600);
+    CHECK(at[2].back() % 600 == was);
+    CHECK(pitch[2] == was_pitch);
 }
 
 TEST_CASE("marks: names, levels, round trip") {
@@ -130,4 +164,10 @@ TEST_CASE("explore settings: defaults and ini round trip") {
     c.nav.explore_breakables = false;
     CHECK_FALSE(parse_config(config_text(c)).nav.explore_breakables);
     CHECK(d.nav.explore_breakables);
+    CHECK(d.nav.explore_pings == ExplorePings::Together);
+    c.nav.explore_pings = ExplorePings::InTurn;
+    CHECK(parse_config(config_text(c)).nav.explore_pings == ExplorePings::InTurn);
+    c.nav.explore_enemies = false;
+    CHECK_FALSE(parse_config(config_text(c)).nav.explore_enemies);
+    CHECK(d.nav.explore_enemies);
 }

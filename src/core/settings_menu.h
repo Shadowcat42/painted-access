@@ -56,7 +56,7 @@ private:
         AnnounceLayer, ButtonNames, ModButton, HoldMs, Damage,
         AutoMoves, LedgeGuard, Beacon, CueVolume, Directions, ClimbGuide, PadCommand, KeyCommand,
         Dialogue, Subtitles, GlossaryCue,
-        Explore, ExploreWalls, ExploreThings, ExplorePeople, ExploreExits, ExploreTraversal, ExploreBreakables,
+        Explore, ExplorePings, ExploreWalls, ExploreThings, ExplorePeople, ExploreExits, ExploreTraversal, ExploreEnemies, ExploreBreakables,
         WiderWindows, PressCue, PressLead, StrikeReach, StrikePing, EnemiesStay, Awareness,
         UpdateCheck, CheckNow
     };

@@ -163,6 +163,25 @@ TEST_CASE("open ground: one straight leg") {
     CHECK(flat_distance(r.back().pos, {1010, 10, 0}) <= 150);
 }
 
+TEST_CASE("keeps its distance from a Pétank where there's room, and forgets it after") {
+    TestWorld w;
+    NavGrid g;
+    Planner p;
+    g.set_keep_away({510, 10, 90}, 300);
+    REQUIRE(plan(w, g, p, {-490, 10, 0}, {1510, 10, 0}) == PlanStatus::Found);
+    const auto& r = p.route();
+    for (size_t i = 1; i < r.size(); ++i) {
+        for (int k = 0; k <= 20; ++k) {
+            const double t = k / 20.0;
+            const P3 at{r[i - 1].pos.x + (r[i].pos.x - r[i - 1].pos.x) * t, r[i - 1].pos.y + (r[i].pos.y - r[i - 1].pos.y) * t, 0};
+            CHECK(flat_distance(at, {510, 10, 0}) > 250);
+        }
+    }
+    g.set_keep_away({}, 0);
+    REQUIRE(plan(w, g, p, {-490, 10, 0}, {1510, 10, 0}) == PlanStatus::Found);
+    CHECK(p.route().size() == 2);
+}
+
 TEST_CASE("goes round someone standing in the way, and through a crowd with no way round") {
     TestWorld w;
     NavGrid g;

@@ -4,10 +4,12 @@
 // - The wall hum: a looping hum for each of four directions (ahead, right, behind, left, relative
 //   to the camera, as the stick moves), each its own pitch, louder the closer the wall. One straight
 //   line each way, so the hum stops the moment the wall beside you ends: an opening.
-// - Pings: things a sighted player would see nearby (loot, other things to use, people, exits, and
+// - Pings: things a sighted player would see nearby (loot, other things to use, people, exits, enemies, and
 //   the ladders, ropes, grapples, jump spots and climbing walls guide uses), each panned from where
-//   it is and lower when behind you. Only things in sight and within 20 m; the nearest few take
-//   turns.
+//   it is and lower when behind you. Only things in sight and within 20 m; the nearest dozen ping
+//   together, or the nearest few in turn (explore_pings).
+//
+// - Pétanks and their bases, each on its own beat, so one can be driven to its base by ear.
 //
 // Quiet while guide or autowalk runs (they have their own sounds), in battle, in the mod's text
 // prompt, while the game holds the controls (paused, a conversation) and in the air.
@@ -47,8 +49,10 @@ constexpr double kPingHeight = 1000;    // cm above or below
 // Grapples are seen from further: at least this far, and from anywhere in their throw area
 // (TraversalPoint::reach; throw area to grapple 15-30 m in Lumiere and Spring Meadows).
 constexpr double kGrappleRange = 3000;  // cm across
-constexpr size_t kPingCount = 6;        // the nearest this many in sight take turns
+constexpr size_t kTurnCount = 6;        // the nearest this many in sight take turns...
+constexpr size_t kTogetherCount = 12;   // ...or ping together
 constexpr uint64_t kRefreshMs = 2000;   // how often the list of things is gathered again
+constexpr uint64_t kPingMs = 600;       // how often each thing pings; in turn, at most this often
 constexpr uint64_t kTickMs = 50;
 constexpr float kBreakableGain = 0.6f;  // crates and barrels: quieter than things to use
 
@@ -96,7 +100,7 @@ void walls_frame(const route::Body& b) {
 
 // ---- Pings ----
 
-enum class Kind : uint8_t { Loot, Thing, Person, Exit, Jump, Traversal, Breakable };
+enum class Kind : uint8_t { Loot, Thing, Person, Exit, Enemy, Jump, Traversal, Breakable };
 
 std::string_view kind_id(Kind k) {
     switch (k) {
@@ -104,6 +108,7 @@ std::string_view kind_id(Kind k) {
         case Kind::Thing: return "thing";
         case Kind::Person: return "person";
         case Kind::Exit: return "exit";
+        case Kind::Enemy: return "enemy";
         case Kind::Breakable: return "breakable";
         case Kind::Jump: return "jump spot";
         default: return "traversal";
@@ -116,6 +121,7 @@ audio::Cue cue_of(Kind k) {
         case Kind::Thing: return audio::Cue::Thing;
         case Kind::Person: return audio::Cue::Person;
         case Kind::Exit: return audio::Cue::Exit;
+        case Kind::Enemy: return audio::Cue::Strike;
         case Kind::Breakable: return audio::Cue::Breakable;
         case Kind::Jump: return audio::Cue::Jump;
         default: return audio::Cue::Action;
@@ -136,6 +142,10 @@ struct Thing {
 std::vector<Thing> g_things;  // the nearest in sight, nearest first
 uint64_t g_refreshed = 0;
 core::PingSchedule g_schedule{300};
+core::PingChorus g_chorus{kPingMs};
+bool g_sounding = false;  // nothing kept explore quiet at the last tick
+
+bool together() { return g_cfg.nav.explore_pings == core::ExplorePings::Together; }
 std::set<uint64_t> g_logged;  // ids whose first ping was logged
 std::set<uint64_t> g_blocked;  // ids logged as out of sight, until seen again
 std::string g_count_logged;
@@ -155,6 +165,7 @@ bool wanted(Kind k) {
         case Kind::Thing: return n.explore_things;
         case Kind::Person: return n.explore_people;
         case Kind::Exit: return n.explore_exits;
+        case Kind::Enemy: return n.explore_enemies;
         case Kind::Breakable: return n.explore_breakables;
         default: return n.explore_traversal;
     }
@@ -186,9 +197,10 @@ void refresh(const route::Body& b) {
             t.kind = p->kind == nav::PingKind::Loot     ? Kind::Loot
                      : p->kind == nav::PingKind::Person ? Kind::Person
                      : p->kind == nav::PingKind::Exit   ? Kind::Exit
+                     : p->kind == nav::PingKind::Enemy  ? Kind::Enemy
                      : p->kind == nav::PingKind::Breakable ? Kind::Breakable
                                                         : Kind::Thing;
-            t.moves = t.kind == Kind::Person;
+            t.moves = t.kind == Kind::Person || t.kind == Kind::Enemy;
             t.at = p->at;
             t.name = p->name;
             if (wanted(t.kind)) near.push_back(std::move(t));
@@ -232,7 +244,7 @@ void refresh(const route::Body& b) {
     g_things.clear();
     size_t checked = 0;
     for (auto& t : near) {
-        if (g_things.size() >= kPingCount || checked >= 24) break;
+        if (g_things.size() >= (together() ? kTogetherCount : kTurnCount) || checked >= 24) break;
         ++checked;
         std::string blocker;
         // A grapple is seen if the line gets within 3 m: its model stands out past the rock or
@@ -252,16 +264,14 @@ void refresh(const route::Body& b) {
     }
 }
 
-void pings_frame(const route::Body& b, uint64_t now) {
-    if (now - g_refreshed >= kRefreshMs || g_refreshed == 0) {
-        g_refreshed = now;
-        refresh(b);
-    }
-    std::vector<uint64_t> ids;
-    for (const auto& t : g_things) ids.push_back(t.id);
-    const auto i = g_schedule.next(now, ids);
-    if (!i) return;
-    Thing& t = g_things[*i];
+// An enemy beaten since the last look, or one the strike range ping is sounding for (the same sound, quicker).
+bool silent(const Thing& t) {
+    if (t.kind != Kind::Enemy) return false;
+    Obj a = engine::resolve(t.actor);
+    return !a || engine::bool_prop(a, "bHidden").value_or(false) || assists::pinging(t.actor);
+}
+
+void ping(Thing& t, const route::Body& b, float pitch) {
     if (t.moves) {
         if (Obj a = engine::resolve(t.actor)) {
             if (const auto p = nav::target_point(a, b.feet)) t.at = *p;
@@ -272,10 +282,105 @@ void pings_frame(const route::Body& b, uint64_t now) {
     const double dist = std::hypot(dx, dy, rise);
     const float pan = static_cast<float>(std::sin(bearing * std::numbers::pi / 180.0));
     const float gain = core::ping_gain(dist, t.range) * (t.kind == Kind::Breakable ? kBreakableGain : 1.0f);
-    audio::play(cue_of(t.kind), pan, core::ping_pitch(bearing, rise), gain);
+    audio::play(cue_of(t.kind), pan, core::ping_pitch(bearing, rise) + pitch, gain);
     if (g_logged.insert(t.id).second) {
         log::write("explore", std::format("ping {} ({}) {:.0f} m, bearing {:.0f}, rise {:.0f} cm", t.name, kind_id(t.kind), dist / 100,
                                           bearing, rise));
+    }
+}
+
+void look(const route::Body& b, uint64_t now) {
+    if (now - g_refreshed < kRefreshMs && g_refreshed != 0) return;
+    g_refreshed = now;
+    refresh(b);
+}
+
+// One thing after another.
+void turns_frame(const route::Body& b, uint64_t now) {
+    std::vector<uint64_t> ids;
+    std::vector<size_t> of;
+    for (size_t k = 0; k < g_things.size(); ++k) {
+        if (!g_schedule.rested(now, g_things[k].id, kPingMs) || silent(g_things[k])) continue;
+        ids.push_back(g_things[k].id);
+        of.push_back(k);
+    }
+    if (const auto i = g_schedule.next(now, ids)) ping(g_things[of[*i]], b, 0);
+}
+
+// All together. Every engine tick, not every kTickMs: the gaps between things of a kind are short.
+void together_frame(uint64_t now) {
+    if (g_things.empty()) return;
+    std::vector<core::ChorusThing> all;
+    for (const auto& t : g_things) all.push_back({t.id, static_cast<int>(cue_of(t.kind)), t.at.x, t.at.y, t.at.z});
+    const auto due = g_chorus.due(now, all);
+    if (due.empty()) return;
+    const auto b = route::body();
+    if (!b) return;
+    for (const auto& d : due) {
+        if (!silent(g_things[d.index])) ping(g_things[d.index], *b, d.pitch);
+    }
+}
+
+// ---- Pétanks ----
+// For driving one to its base unaided (docs/navigation.md, Pétanks): it and its base each keep their own
+// beat, outside the pings' turns, as far off as it's worth seeing. Nothing says where to stand.
+
+constexpr double kPetankRange = 5000;        // cm; twice its own sight if that's more (the world map's)
+constexpr uint64_t kPetankMs = 600;          // standing
+constexpr uint64_t kPetankRunningMs = 300;   // running
+constexpr uint64_t kPetankBaseMs = 600;
+constexpr uint64_t kPetankBaseLateMs = 300;  // between two of the Pétank's, so on its base they don't blur into one
+
+struct Beat {
+    engine::Ref actor;
+    bool base = false;
+    uint64_t beat = 0;
+    bool seen = false;     // in sight at the last beat
+    bool on_base = false;  // already told
+};
+std::vector<Beat> g_beats;
+uint64_t g_beats_refreshed = 0;
+
+void petanks_frame(const route::Body& b, uint64_t now) {
+    if (now - g_beats_refreshed >= kRefreshMs || g_beats_refreshed == 0) {
+        g_beats_refreshed = now;
+        std::vector<Beat> found;
+        for (const bool base : {false, true}) {
+            for (Obj a : engine::actors_of_class(b.pawn, base ? "BP_PetankBase_C" : "BP_EnemyWorld_Petank_Parent_C")) {
+                const auto r = engine::ref(a);
+                const auto it = std::find_if(g_beats.begin(), g_beats.end(), [&](const Beat& x) { return x.actor == r; });
+                if (it != g_beats.end()) found.push_back(*it);
+                else found.push_back({r, base});
+            }
+        }
+        g_beats = std::move(found);
+    }
+    for (Beat& beat : g_beats) {
+        Obj a = engine::resolve(beat.actor);
+        if (!a || engine::bool_prop(a, "bHidden").value_or(false)) continue;  // beaten
+        if (beat.base && !petank::base_lit(a)) continue;
+        const bool running = !beat.base && petank::running(a);
+        const uint64_t n = beat.base ? (now + kPetankBaseMs - kPetankBaseLateMs) / kPetankBaseMs : now / (running ? kPetankRunningMs : kPetankMs);
+        if (n == beat.beat) continue;
+        beat.beat = n;
+        const auto at = nav::target_point(a, b.feet);
+        if (!at) continue;
+        const double dx = at->x - b.feet.x, dy = at->y - b.feet.y, rise = at->z - b.feet.z;
+        const double dist = std::hypot(dx, dy, rise);
+        const double range = beat.base ? kPetankRange : std::max(kPetankRange, 2 * engine::number_prop(a, "DetectionDistance").value_or(0));
+        const bool seen = dist <= range && route::in_sight(b, *at, a);
+        if (seen != beat.seen) {
+            beat.seen = seen;
+            log::write("explore", std::format("{} {} {:.0f} m", engine::name(a), seen ? "in sight" : "out of sight", dist / 100));
+        }
+        if (!seen) continue;
+        const double bearing = core::relative_bearing(dx, dy, b.yaw);
+        audio::play(beat.base ? audio::Cue::PetankBase : audio::Cue::Petank, static_cast<float>(std::sin(bearing * std::numbers::pi / 180.0)),
+                    core::ping_pitch(bearing, rise), core::ping_gain(dist, range));
+        if (beat.base) continue;
+        const bool on_base = !running && petank::on_base(a);
+        if (on_base && !beat.on_base) speech::speak(strings::petank_reached_base, speech::Kind::Event);
+        beat.on_base = on_base;
     }
 }
 
@@ -306,6 +411,7 @@ void toggle() {
     if (g_on && g_cfg.nav.cue_volume == 0) speech::speak(strings::cues_off, speech::Kind::Event);  // follows "on"
     g_refreshed = 0;
     g_schedule.reset();
+    g_chorus.reset();
 }
 
 void play_wall_sample(HumDir d) {
@@ -318,8 +424,13 @@ void play_wall_sample(HumDir d) {
 void frame() {
     static uint64_t last = 0;
     const uint64_t now = now_ms();
+    if (g_sounding && together()) {
+        engine::set_stage("explore: pings");
+        together_frame(now);
+    }
     if (now - last < kTickMs) return;
     last = now;
+    g_sounding = false;
     if (g_sample_until) {
         if (now < g_sample_until) return;  // the glossary's sample is playing
         g_sample_until = 0;
@@ -349,7 +460,11 @@ void frame() {
     if (g_cfg.nav.explore_walls) walls_frame(*b);
     else silence();
     engine::set_stage("explore: pings");
-    pings_frame(*b, now);
+    look(*b, now);
+    if (!together()) turns_frame(*b, now);
+    g_sounding = true;
+    engine::set_stage("explore: Pétanks");
+    petanks_frame(*b, now);
 }
 
 }  // namespace e33::ui::explore

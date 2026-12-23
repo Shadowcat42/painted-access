@@ -22,6 +22,8 @@ enum class Cue : uint8_t {
     // Explore mode: the wall hum (a seamless loop, played through set_loop), and the pings for
     // loot, other things to use, people and exits.
     Wall, Loot, Thing, Person, Exit, Breakable,
+    // Explore: a Pétank, and the glowing base it has to be driven onto.
+    Petank, PetankBase,
     // Assists: an enemy within strike reach; dodge or parry now; jump now.
     Strike, Defend, DefendJump,
     Count

@@ -120,12 +120,13 @@ when the strike began. A hit can also be a breakable.
 
 ## Strike range ping (`strike_ping`)
 
-Every 0.7 s while an enemy is in reach: the strike cue, panned and pitched from the enemy's
+Every 0.3 s while an enemy is in reach (0.7 s until 2026-12-22, when explore mode's pings became every 0.6 s): the strike cue, panned and pitched from the enemy's
 direction relative to the camera (lower behind), like explore's pings. In reach: across, within
 the arrow's offset + sweep length + box half size + 50 cm for the enemy's body; up or down,
 within the box's half height + 100 cm. Enemies counted: world enemies
 (BP_jRPG_Enemy_World_Base_Seamless) not hidden, `CanBeAttacked`, and not already struck. Quiet
-when explore and guide are (battle, menus, conversations, cutscenes, the text prompt). Logged as
+when explore and guide are (battle, menus, conversations, cutscenes, the text prompt). Explore mode
+plays the same sound for any enemy in sight, but half as often. Logged as
 `[assists] strike ping:` when an enemy comes into reach and when none is left.
 
 The 50 cm and 100 cm are guesses at an enemy's size, to tune in play: if the ping sounds and the
@@ -159,6 +160,9 @@ within `AggroVisionRange`. `ShouldReactToCharacter` refuses when `EnableDetectio
 - normal: the game's values.
 - reduced: the three distances halved, `DetectionProgressDuration` doubled.
 - none: the distances 0 and `EnableDetection` off.
+
+Pétanks keep the game's values in every mode, and `enemies_stay` leaves them alone: they can only be
+fought once they've noticed you and run onto their base (navigation.md, Pétanks).
 
 Unaffected: walking into an enemy (`EncounterCapsuleRange` overlap) and striking it both start
 the battle, since neither looks at these values. Enemies the level scripts send at you
