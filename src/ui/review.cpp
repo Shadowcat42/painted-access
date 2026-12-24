@@ -381,6 +381,8 @@ void on_activated(Obj screen) {
 
 bool open() { return static_cast<bool>(live_page()); }
 
+Obj focused_owner() { return live_page() ? engine::resolve(g_owner) : Obj{}; }
+
 void speak_resource() {
     Obj page = live_page();
     if (!page) return;

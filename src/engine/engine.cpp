@@ -1036,6 +1036,92 @@ StructRef data_table_row(StructRef handle) {
     return found.data ? found : StructRef{};
 }
 
+std::vector<StructRef> data_table_rows(Obj table) {
+    std::vector<StructRef> out;
+    void* row_struct = table ? rd<void*>(table.p, kDataTableRowStruct) : nullptr;
+    if (!row_struct || !is_a(table, "DataTable")) return out;
+    for_each_map_slot(static_cast<const char*>(table.p) + kDataTableRowMap, 24, [&](const uint8_t* e) {
+        if (const void* row = rd<const void*>(e, 8)) out.push_back({row, row_struct});
+        return true;
+    });
+    return out;
+}
+
+namespace {
+// Where a map's values start in an element and how far apart elements are, checked against the key's and
+// value's sizes as in struct_map_values; nothing if they don't fit.
+struct MapLayout {
+    Prop key, value;
+    void *key_prop = nullptr, *value_prop = nullptr;
+    size_t value_off = 0, stride = 0;
+};
+std::optional<MapLayout> map_layout(const Prop& p, std::string_view what) {
+    MapLayout m;
+    m.key_prop = rd<void*>(p.field, kMapKeyProp);
+    m.value_prop = rd<void*>(p.field, kMapValueProp);
+    if (!m.key_prop || !m.value_prop) return std::nullopt;
+    m.key = describe(m.key_prop);
+    m.value = describe(m.value_prop);
+    m.value_off = static_cast<size_t>(rd<int32_t>(p.field, kMapValueOffset));
+    m.stride = static_cast<size_t>(rd<int32_t>(p.field, kMapElementSize));
+    if (m.key.element_size > 0 && m.value.element_size > 0 && m.value_off >= static_cast<size_t>(m.key.element_size) &&
+        m.stride >= m.value_off + static_cast<size_t>(m.value.element_size) + 8 && m.stride <= 1024 && m.stride % 4 == 0) {
+        return m;
+    }
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        log::warn("engine: {} map layout looks wrong (value at {}, element {}, key {} bytes, value {}); not read", what, m.value_off, m.stride,
+                  m.key.element_size, m.value.element_size);
+    }
+    return std::nullopt;
+}
+}  // namespace
+
+std::vector<std::pair<std::string, std::string>> tag_text_map_field(StructRef s, std::string_view field) {
+    std::vector<std::pair<std::string, std::string>> out;
+    const Prop* p = struct_member(s, field, "MapProperty");
+    if (!p) return out;
+    const auto m = map_layout(*p, field);
+    if (!m || m->key.type != "StructProperty" || m->value.type != "TextProperty") return out;
+    void* tag = rd<void*>(m->key_prop, kStructPropStruct);
+    for_each_map_slot(static_cast<const char*>(s.data) + p->offset, m->stride, [&](const uint8_t* e) {
+        const uint8_t* text = e + m->value_off;
+        if (rd<void*>(text, 0)) out.emplace_back(name_field({e, tag}, "TagName").value_or(""), text_to_string(text));
+        return true;
+    });
+    return out;
+}
+
+StructRef name_struct_map_find(Obj o, std::string_view prop, std::string_view key) {
+    const Prop* p = typed_prop(o, prop, {"MapProperty"});
+    if (!p) return {};
+    const auto m = map_layout(*p, prop);
+    if (!m || m->key.type != "NameProperty" || m->value.type != "StructProperty") return {};
+    void* type = rd<void*>(m->value_prop, kStructPropStruct);
+    StructRef found;
+    for_each_map_slot(at(o, p), m->stride, [&](const uint8_t* e) {
+        if (fname(rd<uint64_t>(e, 0)) != key) return true;
+        found = {e + m->value_off, type};
+        return false;
+    });
+    return found;
+}
+
+std::vector<StructRef> struct_array_field(StructRef s, std::string_view field) {
+    std::vector<StructRef> out;
+    const Prop* p = struct_member(s, field, "ArrayProperty");
+    void* inner = p ? rd<void*>(p->field, L::farray_inner) : nullptr;
+    if (!inner) return out;
+    const Prop in = describe(inner);
+    if (in.type != "StructProperty" || in.element_size <= 0) return out;
+    void* type = rd<void*>(inner, kStructPropStruct);
+    const auto arr = rd<TArray<uint8_t>>(static_cast<const char*>(s.data) + p->offset, 0);
+    if (!arr.data || arr.num <= 0 || arr.num > 8192) return out;
+    for (int32_t i = 0; i < arr.num; ++i) out.push_back({arr.data + static_cast<size_t>(i) * in.element_size, type});
+    return out;
+}
+
 std::optional<bool> bool_field(StructRef s, std::string_view field) {
     const Prop* p = struct_member(s, field, "BoolProperty");
     if (!p) return std::nullopt;
@@ -1447,7 +1533,10 @@ std::optional<Hit> read_hit(const Call& c) {
     hit.location = vector_field(struct_field(h, "Location")).value_or(Vec3{});
     hit.impact = vector_field(struct_field(h, "ImpactPoint")).value_or(Vec3{});
     hit.normal = vector_field(struct_field(h, "ImpactNormal")).value_or(Vec3{});
-    if (Obj comp = weak_obj_field(h, "Component")) hit.actor = outer(comp);
+    if (Obj comp = weak_obj_field(h, "Component")) {
+        hit.component = comp;
+        hit.actor = outer(comp);
+    }
     return hit;
 }
 }  // namespace
@@ -1519,6 +1608,21 @@ std::optional<Hit> Tracer::aim_ray(const Vec3& a, const Vec3& b) {
     channel_line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b)
         .number_arg("TraceChannel", kTraceWorldInteractive).bool_arg("bIgnoreSelf", true).array_arg("ActorsToIgnore", ignored_buf());
     if (!channel_line_.invoke()) return std::nullopt;
+    return read_hit(channel_line_);
+}
+
+// The battle shot's ray: AC_jRPG_BattleManager.ComputeFreeAim3rdPersonTargetLocation traces with
+// TraceTypeQuery6 (it passes 5), complex shapes, ignoring the party; the projectile then goes there.
+constexpr int kTraceMouseTargeting = 5;
+
+std::optional<Hit> Tracer::shot_ray(const Vec3& a, const Vec3& b) {
+    if (!ok_ || !channel_line_) return std::nullopt;
+    channel_line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b)
+        .number_arg("TraceChannel", kTraceMouseTargeting).bool_arg("bTraceComplex", true).bool_arg("bIgnoreSelf", true)
+        .array_arg("ActorsToIgnore", ignored_buf());
+    const bool ran = channel_line_.invoke();
+    channel_line_.bool_arg("bTraceComplex", false);  // the other queries share this call
+    if (!ran) return std::nullopt;
     return read_hit(channel_line_);
 }
 

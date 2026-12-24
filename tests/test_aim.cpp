@@ -80,3 +80,12 @@ TEST_CASE("world free-aim targets are named by what they are") {
     CHECK(world_target_word("BP_FreeAimTarget_Button_C") == "target");
     CHECK(world_target_word("BP_GPE_AttackTrigger_C") == "target");
 }
+
+TEST_CASE("a stretched hit shape is sized as the game sizes it") {
+    // The Ultimate Sakapatate's shoulder: a ball stretched on z stays a ball.
+    CHECK(ball_radius(50, 1, 1, 14) == doctest::Approx(50));
+    CHECK(ball_radius(50, 2, 2, 2) == doctest::Approx(100));
+    CHECK(ball_radius(50, -1, 1, 1) == doctest::Approx(50));
+    CHECK(capsule_radius(40, 1, 1.5) == doctest::Approx(60));
+    CHECK(box_radius(30, 30, 30, 1, 1, 4) == doctest::Approx(60));
+}

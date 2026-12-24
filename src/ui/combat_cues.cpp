@@ -163,19 +163,21 @@ std::optional<Vec3> component_location(Obj comp) {
 }
 
 double shape_radius(Obj shape) {
-    double r = 0;
-    if (auto sphere = engine::number_prop(shape, "SphereRadius")) r = *sphere;
-    else if (auto capsule = engine::number_prop(shape, "CapsuleRadius")) r = *capsule;
-    else if (auto e = engine::vector_field(engine::struct_prop(shape, "BoxExtent"))) r = (e->x + e->y + e->z) / 3;
+    // Each kind takes an uneven scale differently: the Ultimate Sakapatate's shoulder is a 50 cm ball
+    // scaled 14 times on z, still 50 cm; taken as 7 m, the aim was always "on" it (2026-12-24).
+    Vec3 s{1, 1, 1};
     engine::Call sc(shape, "K2_GetComponentScale");
-    if (sc && sc.invoke()) {
-        if (auto s = sc.vec()) r *= std::max({std::abs(s->x), std::abs(s->y), std::abs(s->z)});
-    }
-    return r;
+    if (sc && sc.invoke()) s = sc.vec().value_or(s);
+    if (auto ball = engine::number_prop(shape, "SphereRadius")) return core::ball_radius(*ball, s.x, s.y, s.z);
+    if (auto capsule = engine::number_prop(shape, "CapsuleRadius")) return core::capsule_radius(*capsule, s.x, s.y);
+    if (auto e = engine::vector_field(engine::struct_prop(shape, "BoxExtent"))) return core::box_radius(e->x, e->y, e->z, s.x, s.y, s.z);
+    return 0;
 }
 
 bool collides(Obj shape) {
-    engine::Call c(shape, "IsCollisionEnabled");
+    // The K2_ name: plain "IsCollisionEnabled" isn't callable, so every spent target read as live
+    // (the Catapult Sakapatate's, after its catapult broke; user's log, 2026-12-23).
+    engine::Call c(shape, "K2_IsCollisionEnabled");
     return !(c && c.invoke()) || c.boolean().value_or(true);
 }
 
@@ -244,21 +246,23 @@ struct Aim {
     Clock::time_point targets_at{};
     std::vector<engine::Ref> logged;  // enemies whose aim points were logged this aim
     bool on_part = false;             // the crosshair was on the chosen part at the last pulse
+    // Battle, for the log line written when a shot goes: what the aim was a tick earlier.
+    int shots = -1;
+    engine::Ref ray_component, ray_actor;
+    std::string aimed;
 } g_aim;
 
 // Pulses: on target, a steady tick in the middle; otherwise a tone from the target's direction.
 // A chosen part: a tone towards it, and a higher tick while the crosshair is on it. The game's
 // crosshair only shows being on the enemy, so the enemy's own hover tick gives way to this.
-bool pulse_part(const View& view, const Spot& part) {
+void pulse_part(const View& view, const Spot& part, bool on) {
     const auto now = Clock::now();
     const auto o = offset_to(view, part.at);
-    const double dist = std::hypot(part.at.x - view.loc.x, part.at.y - view.loc.y, part.at.z - view.loc.z);
-    const bool on = core::on_point(o, core::angular_radius(part.radius, dist));
     if (on != g_aim.on_part) {
         g_aim.on_part = on;
         g_aim.next_pulse = {};
     }
-    if (now < g_aim.next_pulse) return true;
+    if (now < g_aim.next_pulse) return;
     if (on) {
         audio::play(audio::Cue::AimOn, 0, 1.5f);
         g_aim.next_pulse = now + std::chrono::milliseconds(250);
@@ -266,7 +270,35 @@ bool pulse_part(const View& view, const Spot& part) {
         audio::play(audio::Cue::AimTone, core::aim_pan(o, view.half_fov), core::aim_pitch(o, view.half_vfov));
         g_aim.next_pulse = now + std::chrono::milliseconds(core::aim_interval_ms(o));
     }
-    return true;
+}
+
+// What a battle shot fired now would hit, traced as the game traces it (Tracer::shot_ray): from a
+// metre in front of the camera, 150 m ahead, through the party.
+std::optional<engine::Hit> shot_hit(Obj manager, Obj hero, const View& view) {
+    engine::Tracer tracer(hero);
+    if (!tracer) return std::nullopt;
+    auto party = engine::obj_array_prop(manager, "PlayerCharacters");
+    for (Obj c : engine::obj_array_prop(manager, "DeadPlayerCharacters")) party.push_back(c);
+    tracer.ignore(party);
+    constexpr double kRad = 3.14159265358979 / 180;
+    const double flat = std::cos(view.pitch * kRad);
+    const Vec3 d{flat * std::cos(view.yaw * kRad), flat * std::sin(view.yaw * kRad), std::sin(view.pitch * kRad)};
+    const auto ahead = [&](double cm) { return Vec3{view.loc.x + d.x * cm, view.loc.y + d.y * cm, view.loc.z + d.z * cm}; };
+    return tracer.shot_ray(ahead(100), ahead(15000));
+}
+
+// Whether that shot lands on this point. A part: the ray meets one of its shapes; judged by a ball
+// of their mean size, the Catapult's thin plates ticked "on" for shots that went past them. A
+// separate target may be hit on something else it's made of, so its size still counts.
+bool shot_on(const View& view, const std::optional<engine::Hit>& hit, const AimPoint& p, const Spot& spot) {
+    Obj o = engine::resolve(p.obj);
+    if (hit && p.kind != 4) {
+        const auto shapes = engine::obj_array_prop(o, "ValidChildren");
+        return hit->blocking && hit->component && std::find(shapes.begin(), shapes.end(), hit->component) != shapes.end();
+    }
+    if (hit && hit->blocking && hit->actor && hit->actor == o) return true;
+    const double dist = std::hypot(spot.at.x - view.loc.x, spot.at.y - view.loc.y, spot.at.z - view.loc.z);
+    return core::on_point(offset_to(view, spot.at), core::angular_radius(spot.radius, dist));
 }
 
 void pulse(const View& view, Obj hovered, const std::vector<Obj>& candidates, Obj preferred) {
@@ -350,6 +382,19 @@ void battle_aim(Obj manager) {
                                           sp ? "" : " (nothing to hit now)"));
         }
     }
+    // Each shot: what was chosen, and what the crosshair was on just before it went.
+    if (const int shots = engine::int_prop(shooter, "ShotsLeft").value_or(-1); shots != g_aim.shots) {
+        if (shots < g_aim.shots) {
+            Obj comp = engine::resolve(g_aim.ray_component), actor = engine::resolve(g_aim.ray_actor);
+            log::write("aim", std::format("shot, {} left: {}; the ray was on {}", shots, g_aim.aimed.empty() ? "nothing chosen" : g_aim.aimed,
+                                          comp ? engine::name(comp) + " of " + (actor ? engine::name(actor) : "?") : "nothing"));
+        }
+        g_aim.shots = shots;
+    }
+    const auto hit = shot_hit(manager, hero, *view);
+    g_aim.ray_component = hit && hit->blocking ? engine::ref(hit->component) : engine::Ref{};
+    g_aim.ray_actor = hit && hit->blocking ? engine::ref(hit->actor) : engine::Ref{};
+    g_aim.aimed.clear();
     // The fighter picked in the review lists (Select + right stick left/right), if it's an enemy,
     // and the aim point picked among its lines (up/down).
     Obj preferred = battle::reviewed_fighter();
@@ -359,7 +404,11 @@ void battle_aim(Obj manager) {
         const size_t line = battle::reviewed_line();
         if (line >= 1 && line < points.size()) {
             if (const auto sp = spot_of(preferred, points[line])) {
-                pulse_part(*view, *sp);
+                const bool on = shot_on(*view, hit, points[line], *sp);
+                const auto o = offset_to(*view, sp->at);
+                g_aim.aimed = std::format("{} chosen, {}, {:.1f} right {:.1f} up of the crosshair", engine::name(engine::resolve(points[line].obj)),
+                                          on ? "on it" : "off it", o.yaw, o.pitch);
+                pulse_part(*view, *sp, on);
                 return;
             }
         }

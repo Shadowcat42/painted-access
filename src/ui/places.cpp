@@ -1,0 +1,291 @@
+// Named places, for a sense of where one is in a level (docs/navigation.md, "Places").
+//
+// The game names a level's areas only through its expedition flags: each flag has a tag, and the level
+// table (DT_LevelData) a name for each tag, shown in the flag's menu and its travel list. So a flag gets
+// its area's name here once the player has used it, and those flags are the level's landmarks. Which are
+// used is the game's own list (UnlockedSpawnPoints), so it holds for earlier sessions too. The flag's
+// "Activated" is something else: whether its pole is shown.
+//
+// Exits count as places once they've been in sight. All of it is for this visit: a new level starts over.
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <format>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "core/message.h"
+#include "core/nav_math.h"
+#include "core/places.h"
+#include "core/strings.h"
+#include "core/ways.h"
+#include "log.h"
+#include "speech/speech.h"
+#include "ui/modules.h"
+
+namespace e33::ui::places {
+
+namespace {
+
+using engine::Vec3;
+
+constexpr const char* kFlag = "BP_jRPG_SavePointDialog_C";
+constexpr const char* kExit = "BP_jRPG_MapTeleportPoint_C";
+constexpr uint64_t kTickMs = 250;
+constexpr uint64_t kGatherMs = 2000;
+constexpr double kExitRange = 5000;       // cm: how far off an exit is looked for
+constexpr double kLinkRange = 2000;       // ropes, ladders and doors, as explore's pings
+constexpr double kGrappleRange = 3000;
+constexpr double kWaysHold = 300;         // cm from where the ways on were worked out
+constexpr uint64_t kWaysWaitMs = 5000;    // asked for, and not known yet
+
+uint64_t now_ms() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+engine::Ref g_world;
+std::vector<Place> g_places;
+core::NearestPlace g_nearest;
+uint64_t g_gathered = 0;
+uint64_t g_ways_asked = 0;  // "where am I" was answered without the ways on: they follow
+
+// ---- Names ----
+
+struct Level {
+    std::string asset;                         // the level's file name, as the game's lists have it
+    std::string name;                          // as shown on arrival
+    std::map<std::string, std::string> areas;  // flag tag -> name
+};
+Level g_level;
+bool g_level_read = false;
+uint64_t g_level_tried = 0;
+
+// The level's row, found as the game does (FindLevelDataByLevelFile): by the level's file name.
+const Level& level(Obj pawn) {
+    if (g_level_read || (g_level_tried && now_ms() - g_level_tried < 10000)) return g_level;
+    g_level_tried = now_ms();
+    Obj w = engine::world();
+    if (!w) return g_level;
+    g_level.asset = engine::name(w);
+    engine::Call c = engine::Call::on_class("FL_jRPG_CustomFunctionLibrary_C", "GetLevelDataDT");
+    if (!c || !c.obj_arg("__WorldContext", pawn).invoke()) {
+        log::warn("places: the level table can't be asked for");
+        return g_level;
+    }
+    const auto rows = engine::data_table_rows(c.obj());
+    for (const auto& row : rows) {
+        if (engine::name_field(row, "LevelAssetName").value_or("") != g_level.asset) continue;
+        g_level.name = engine::text_field(row, "DisplayName").value_or("");
+        for (auto& [tag, name] : engine::tag_text_map_field(row, "SubAreas")) g_level.areas[tag] = name;
+        g_level_read = true;
+        break;
+    }
+    log::write("places", g_level_read ? std::format("{}: \"{}\", {} named areas", g_level.asset, g_level.name, g_level.areas.size())
+                                      : std::format("{} isn't among the level table's {} rows", g_level.asset, rows.size()));
+    return g_level;
+}
+
+std::string tag_of(Obj flag) { return engine::name_field(engine::struct_prop(flag, "SpawnPointTag"), "TagName").value_or("None"); }
+
+// The tags of the flags used in this level. Read at most once a second.
+const std::set<std::string>& used_tags(Obj pawn) {
+    static std::set<std::string> tags;
+    static uint64_t at = 0;
+    static engine::Ref world;
+    const auto w = engine::ref(engine::world());
+    if (at && now_ms() - at < 1000 && w == world) return tags;
+    at = now_ms();
+    world = w;
+    std::set<std::string> now;
+    Obj gi = engine::obj_prop(engine::world(), "OwningGameInstance");
+    const auto here = engine::name_struct_map_find(gi, "UnlockedSpawnPoints", level(pawn).asset);
+    for (const auto& t : engine::struct_array_field(here, "SpawnPointTags")) now.insert(engine::name_field(t, "TagName").value_or("None"));
+    if (now != tags) {
+        std::string line;
+        for (const auto& t : now) line += " " + t;
+        log::write("places", "flags used here:" + (line.empty() ? std::string(" none") : line));
+        tags = std::move(now);
+    }
+    return tags;
+}
+
+// ---- What's known ----
+
+void keep(Place p) {
+    const auto it = std::find_if(g_places.begin(), g_places.end(), [&](const Place& o) { return o.id == p.id; });
+    if (it != g_places.end()) {
+        *it = std::move(p);
+        return;
+    }
+    log::write("places", std::format("new place: {} ({}) at {:.0f} {:.0f} {:.0f}", p.name, p.id, p.at.x, p.at.y, p.at.z));
+    g_places.push_back(std::move(p));
+}
+
+void gather(const route::Body& b) {
+    const auto& used = used_tags(b.pawn);
+    for (Obj a : engine::actors_of_class(b.pawn, kFlag)) {
+        const std::string tag = tag_of(a);
+        if (!used.contains(tag)) continue;
+        const auto& areas = level(b.pawn).areas;
+        const auto name = areas.find(tag);
+        const auto at = nav::target_point(a, b.feet);
+        if (name == areas.end() || name->second.empty() || !at) continue;
+        keep({tag, name->second, *at, engine::ref(a), true});
+    }
+    for (Obj a : engine::actors_of_class(b.pawn, kExit)) {
+        const std::string id = engine::name(a);
+        if (std::any_of(g_places.begin(), g_places.end(), [&](const Place& p) { return p.id == id; })) continue;
+        const auto p = nav::pingable(a, b.feet);
+        if (!p || std::hypot(p->at.x - b.feet.x, p->at.y - b.feet.y) > kExitRange || !route::in_sight(b, p->at, a)) continue;
+        keep({id, p->name, p->at, engine::ref(a), false});
+    }
+}
+
+double distance(const route::Body& b, const Vec3& at) { return std::hypot(at.x - b.feet.x, at.y - b.feet.y, at.z - b.feet.z); }
+
+// ---- Ways on ----
+
+std::string_view direction_word(const route::Body& b, const Vec3& at) {
+    const double dx = at.x - b.feet.x, dy = at.y - b.feet.y;
+    if (route::compass_mode()) return strings::compass_points[static_cast<size_t>(core::compass_sector(core::relative_bearing(dx, dy, route::north_yaw())))];
+    return strings::directions[static_cast<size_t>(core::direction_sector(core::relative_bearing(dx, dy, b.yaw)))];
+}
+
+std::string_view move_word(core::Move m) {
+    switch (m) {
+        case core::Move::Ladder: return strings::ladder;
+        case core::Move::Rope: return strings::rope;
+        case core::Move::Climb: return strings::climbing_wall;
+        default: return {};
+    }
+}
+
+// What leads on besides the ground: ladders, ropes, grapples, climbing walls, jump spots, and doors that
+// aren't open. Only those in sight.
+std::vector<std::string> other_ways(const route::Body& b) {
+    struct One {
+        double distance;
+        std::string words;
+    };
+    std::vector<One> found;
+    for (const auto& t : route::traversal_points(b)) {
+        const double across = std::hypot(t.at.x - b.feet.x, t.at.y - b.feet.y);
+        if (across > (t.grapple ? std::max(kGrappleRange, t.reach + 200) : kLinkRange) || std::fabs(t.at.z - b.feet.z) > 1500) continue;
+        if (!route::in_sight(b, t.at, engine::resolve(t.actor), nullptr, t.grapple ? 300 : 75)) continue;
+        const std::string what = t.grapple ? std::string(strings::grapple_point)
+                                 : t.jump  ? std::string(strings::way_jump)
+                                           : strings::leads(move_word(t.move), t.up);
+        found.push_back({across, core::MessageBuilder().add(across < 100 ? strings::here : direction_word(b, t.at)).add(what).build()});
+    }
+    for (Obj d : doors::all(b.pawn)) {
+        if (!doors::listed(d) || doors::state(d) == doors::State::Open) continue;
+        const auto at = nav::target_point(d, b.feet);
+        if (!at) continue;
+        const double across = std::hypot(at->x - b.feet.x, at->y - b.feet.y);
+        if (across > kLinkRange || std::fabs(at->z - b.feet.z) > 500 || !route::in_sight(b, {at->x, at->y, at->z + 70}, d)) continue;
+        found.push_back({across, core::MessageBuilder().add(across < 100 ? strings::here : direction_word(b, *at)).add(doors::door_name(d)).add(doors::state_word(d)).build()});
+    }
+    std::sort(found.begin(), found.end(), [](const One& x, const One& y) { return x.distance < y.distance; });
+    std::vector<std::string> out;
+    for (auto& f : found) {
+        if (std::find(out.begin(), out.end(), f.words) == out.end()) out.push_back(std::move(f.words));
+    }
+    return out;
+}
+
+// The ways on, if they've been worked out from about here.
+std::optional<std::string> ways_words(const route::Body& b) {
+    const route::WaysOn* w = route::ways_on();
+    if (!w || distance(b, w->from) > kWaysHold) return std::nullopt;
+    std::vector<std::pair<double, std::string>> ground;
+    for (const auto& o : w->ways) {
+        const Vec3 at{o.way.mouth.x, o.way.mouth.y, o.way.mouth.z};
+        // From left to right, and the way back last.
+        const double turn = o.came_from ? 360 : core::relative_bearing(at.x - b.feet.x, at.y - b.feet.y, b.yaw);
+        ground.push_back({turn, core::describe_way(o.way, {direction_word(b, at), o.low, o.walked, o.came_from})});
+    }
+    std::sort(ground.begin(), ground.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+    std::vector<std::string> all;
+    for (auto& g : ground) all.push_back(std::move(g.second));
+    for (auto& o : other_ways(b)) all.push_back(std::move(o));
+    return strings::ways_on(all);
+}
+
+}  // namespace
+
+const std::vector<Place>& known() { return g_places; }
+
+std::string flag_label(Obj flag) {
+    Obj pawn = engine::player_pawn();
+    if (!pawn) return std::string(strings::expedition_flag);
+    const std::string tag = tag_of(flag);
+    if (!used_tags(pawn).contains(tag)) return core::MessageBuilder().add(strings::expedition_flag).add(strings::flag_unused).build();
+    const auto& areas = level(pawn).areas;
+    const auto it = areas.find(tag);
+    return it == areas.end() || it->second.empty() ? std::string(strings::expedition_flag) : strings::named_flag(it->second);
+}
+
+void where_am_i() {
+    const auto b = route::body();
+    if (!b) {
+        speech::speak(strings::not_in_world, speech::Kind::Answer);
+        return;
+    }
+    const bool world_map = route::on_world_map(b->controller);
+    std::vector<std::string> parts{level(b->pawn).name};
+    if (!world_map) {
+        gather(*b);
+        const Place* near = nullptr;
+        for (const Place& p : g_places) {
+            if (p.flag && (!near || distance(*b, p.at) < distance(*b, near->at))) near = &p;
+        }
+        parts.push_back(near ? core::MessageBuilder().add(near->name).add(nav::offset_to(near->at)).build() : std::string(strings::place_unknown));
+        route::want_ways();
+        const auto ways = ways_words(*b);
+        if (ways) parts.push_back(*ways);
+        g_ways_asked = ways ? 0 : now_ms();
+    }
+    speech::speak(strings::sentences(parts), speech::Kind::Answer);
+}
+
+void frame() {
+    static uint64_t last = 0;
+    const uint64_t now = now_ms();
+    if (now - last < kTickMs) return;
+    last = now;
+    if (const auto w = engine::ref(engine::world()); !(w == g_world)) {
+        g_world = w;
+        g_places.clear();
+        g_nearest.reset();
+        g_level = {};
+        g_level_read = false;
+        g_level_tried = g_gathered = g_ways_asked = 0;
+    }
+    if (battle::active()) return;
+    const auto b = route::body();
+    if (!b || route::on_world_map(b->controller)) return;
+    if (g_ways_asked) {
+        route::want_ways();
+        if (const auto ways = ways_words(*b)) {
+            g_ways_asked = 0;
+            if (!ways->empty()) speech::speak(*ways, speech::Kind::Event);
+        } else if (now - g_ways_asked > kWaysWaitMs) {
+            g_ways_asked = 0;
+            log::write("places", "no ways on worked out in time");
+        }
+    }
+    if (now - g_gathered < kGatherMs || !route::quiet_reason(*b).empty()) return;
+    g_gathered = now;
+    gather(*b);
+    std::vector<std::pair<std::string, double>> flags;
+    for (const Place& p : g_places) {
+        if (p.flag) flags.push_back({p.name, distance(*b, p.at)});
+    }
+    if (const std::string name = g_nearest.update(flags); !name.empty()) speech::speak(strings::near_place(name), speech::Kind::Event);
+}
+
+}  // namespace e33::ui::places

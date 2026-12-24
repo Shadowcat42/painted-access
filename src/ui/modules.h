@@ -11,6 +11,7 @@
 
 #include "core/config.h"
 #include "core/explore.h"
+#include "core/ways.h"
 #include "speech/speech.h"
 #include "ui/widgets.h"
 
@@ -258,8 +259,25 @@ struct TraversalPoint {
     // Grapples: how far the grapple is from the far edge of its throw area, across and up or down,
     // so it's heard from anywhere it can be thrown from. 0 for the rest.
     double reach = 0, reach_height = 0;
+    core::Move move = core::Move::Climb;
+    bool up = false;  // leads up from here (else down, or across)
 };
 std::vector<TraversalPoint> traversal_points(const Body& b);
+// The ways on from where the player stands (core/ways.h; docs/navigation.md, "Ways on"), only those whose
+// mouth is in sight. Worked out while someone asks (want_ways, each tick), again every 3 m.
+struct WaysOn {
+    engine::Vec3 from;    // where they were worked out
+    uint64_t serial = 0;  // counts them
+    struct One {
+        core::Way way;
+        bool low = false;        // the game crouches the player there
+        bool walked = false;     // been there this visit
+        bool came_from = false;  // the latest of those
+    };
+    std::vector<One> ways;
+};
+void want_ways();
+const WaysOn* ways_on();  // null until known, and once they no longer hold
 // Guide to a fixed point (a mark) rather than an actor. On arrival, autowalk turns the camera to
 // `face_yaw` if given.
 void start_point(engine::Vec3 at, std::string name, bool walk, std::optional<double> face_yaw);
@@ -272,6 +290,21 @@ void toggle();
 void frame();  // every engine tick; runs at about 20 Hz
 void play_wall_sample(core::HumDir d);  // the sound glossary: half a second of that direction's hum
 }  // namespace explore
+
+// Named places: the expedition flags' areas, the level's exits seen, and "where am I". (places.cpp)
+namespace places {
+struct Place {
+    std::string id;    // stays the same while the level is loaded
+    std::string name;  // as the scanner says it
+    engine::Vec3 at;
+    engine::Ref actor;  // may have unloaded: `at` still holds
+    bool flag = false;
+};
+const std::vector<Place>& known();  // seen this visit, still there or not
+std::string flag_label(Obj flag);   // "Sanctuary Maze, expedition flag"; the name only once it's been used
+void where_am_i();
+void frame();  // every engine tick; runs at about 4 Hz
+}  // namespace places
 
 // Optional assists beyond parity, all off by default: wider defense windows, strike reach, the
 // strike ping, enemy awareness. (assists.cpp)
@@ -331,7 +364,14 @@ std::string skill_extra(Obj entry);  // an entry of a skill's extra-effects row 
 bool open();                      // such a page is up
 void on_review(core::Command c);  // fighter: section; line: a line in it
 void speak_resource();            // how much the player has of what this page spends
+Obj focused_owner();              // the widget the focused button is part of, while such a page is up; else null
 }  // namespace review
+
+// What the focused weapon looks like, on the pages that show its picture. (looks.cpp)
+namespace looks {
+bool available();  // a weapon has focus
+void speak();
+}  // namespace looks
 
 // The expedition flag's menu: its title, the party's health, elixirs and tints. (rest_point.cpp)
 namespace rest_point {

@@ -170,4 +170,7 @@ TEST_CASE("explore settings: defaults and ini round trip") {
     c.nav.explore_enemies = false;
     CHECK_FALSE(parse_config(config_text(c)).nav.explore_enemies);
     CHECK(d.nav.explore_enemies);
+    c.nav.explore_ways = false;
+    CHECK_FALSE(parse_config(config_text(c)).nav.explore_ways);
+    CHECK(d.nav.explore_ways);
 }

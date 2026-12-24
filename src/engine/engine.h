@@ -95,6 +95,12 @@ std::vector<std::pair<StructRef, Obj>> struct_object_map_prop(Obj o, std::string
 // The row an FDataTableRowHandle (DataTable, RowName) names, typed by the table's RowStruct;
 // empty if the table or the row isn't there. Reads the table's RowMap directly.
 StructRef data_table_row(StructRef handle);
+std::vector<StructRef> data_table_rows(Obj table);  // every row of a UDataTable
+// A TMap field from gameplay tags to texts: each tag's name and its text.
+std::vector<std::pair<std::string, std::string>> tag_text_map_field(StructRef s, std::string_view field);
+// An object's TMap property from names to structs: the struct for `key`, empty if it isn't there.
+StructRef name_struct_map_find(Obj o, std::string_view prop, std::string_view key);
+std::vector<StructRef> struct_array_field(StructRef s, std::string_view field);  // a TArray of structs
 
 std::optional<bool> bool_field(StructRef s, std::string_view field);
 // A TWeakObjectPtr field, resolved: null if unset or the object is gone.
@@ -196,6 +202,7 @@ struct Hit {
     Vec3 impact;                     // the contact point
     Vec3 normal;                     // the surface's normal at the contact
     Obj actor;                       // what was hit (its component's owner)
+    Obj component;                   // the very component
 };
 
 // Traces that see the world the way the player's capsule collides with it: by the capsule's own
@@ -217,6 +224,9 @@ public:
     // The game's own free-aim ray in the world (WorldInteractive channel): the first thing it hits
     // is what the crosshair is on, if that thing is a target.
     std::optional<Hit> aim_ray(const Vec3& a, const Vec3& b);
+    // The game's own free-aim ray in battle (MouseTargeting channel): the first thing it hits is
+    // where the shot lands.
+    std::optional<Hit> shot_ray(const Vec3& a, const Vec3& b);
     const std::string& profile() const { return profile_; }
     // Actors every later query looks through (ActorsToIgnore), besides the pawn: the characters, so
     // the remembered map holds only what doesn't walk off. Pass only actors valid this tick.

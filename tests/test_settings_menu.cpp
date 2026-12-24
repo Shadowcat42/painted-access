@@ -55,7 +55,7 @@ TEST_CASE("settings menu: opening and moving through categories") {
 
 TEST_CASE("settings menu: a switch flips and says its new value") {
     auto m = in_category(3);  // Navigation: auto moves, ledge guard, beacon, cue volume, direction words, climbing wall guidance
-    CHECK(m.press(MenuKey::Down).speech == "Ledge guard, on, 2 of 15");
+    CHECK(m.press(MenuKey::Down).speech == "Ledge guard, on, 2 of 16");
     const auto r = m.press(MenuKey::Confirm);
     CHECK(r.changed);
     CHECK(r.speech == "off");
@@ -66,7 +66,7 @@ TEST_CASE("settings menu: a switch flips and says its new value") {
 TEST_CASE("settings menu: direction words switch between camera and compass") {
     auto m = in_category(3);
     for (int i = 0; i < 3; ++i) m.press(MenuKey::Down);
-    CHECK(m.press(MenuKey::Down).speech == "Direction words, camera, 5 of 15");
+    CHECK(m.press(MenuKey::Down).speech == "Direction words, camera, 5 of 16");
     const auto r = m.press(MenuKey::Confirm);
     CHECK(r.changed);
     CHECK(r.speech == "compass");
@@ -77,7 +77,7 @@ TEST_CASE("settings menu: direction words switch between camera and compass") {
 TEST_CASE("settings menu: climbing wall guidance cycles both ways") {
     auto m = in_category(3);
     for (int i = 0; i < 4; ++i) m.press(MenuKey::Down);
-    CHECK(m.press(MenuKey::Down).speech == "Climbing wall guidance, speech and sounds, 6 of 15");
+    CHECK(m.press(MenuKey::Down).speech == "Climbing wall guidance, speech and sounds, 6 of 16");
     CHECK(m.press(MenuKey::Right).speech == "speech");
     CHECK(m.press(MenuKey::Right).speech == "sounds");
     CHECK(m.press(MenuKey::Right).speech == "off");
@@ -96,8 +96,8 @@ TEST_CASE("settings menu: numbers step and stop at their limits") {
     CHECK(top.speech == "100 percent");
     for (int i = 0; i < 10; ++i) m.press(MenuKey::Left);
     CHECK(m.config().nav.cue_volume == 0);
-    CHECK(m.press(MenuKey::Up).speech == "Guide beacon, on, 3 of 15");
-    CHECK(m.press(MenuKey::Down).speech == "Sound cue volume, off, 4 of 15");
+    CHECK(m.press(MenuKey::Up).speech == "Guide beacon, on, 3 of 16");
+    CHECK(m.press(MenuKey::Down).speech == "Sound cue volume, off, 4 of 16");
 }
 
 TEST_CASE("settings menu: damage cycles both ways") {
@@ -188,7 +188,7 @@ TEST_CASE("config text: what the menu writes reads back the same") {
     c.pad[idx(Command::DropMark)] = Button::RStickDown;
     c.pad[idx(Command::Explore)].reset();  // right stick down's default
     c.read_dialogue = false;
-    c.keys[idx(Command::Settings)] = 'N';
+    c.keys[idx(Command::Settings)] = 'M';
     const Config r = parse_config(config_text(c));
     CHECK(r.problems.empty());
     CHECK(r.names == ButtonNames::Xbox);
@@ -223,7 +223,7 @@ TEST_CASE("settings menu: speech switches and the sound glossary") {
     g.open();
     for (int i = 0; i < 7; ++i) g.press(MenuKey::Down);
     const auto cat = g.press(MenuKey::Confirm);
-    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 29");
+    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 30");
     g.press(MenuKey::Down);
     const auto r = g.press(MenuKey::Confirm);
     CHECK(r.play_cue == 1);
@@ -239,24 +239,27 @@ TEST_CASE("settings menu: assists start off, awareness cycles both ways") {
     CHECK_FALSE(m.config().assists.strike_reach);
     CHECK_FALSE(m.config().assists.strike_ping);
     const auto first = m.press(MenuKey::Up);
-    CHECK(first.speech == "Wider dodge and parry windows, off, 1 of 7");
+    CHECK(first.speech == "Wider dodge and parry windows, off, 1 of 8");
     const auto on = m.press(MenuKey::Confirm);
     CHECK(on.changed);
     CHECK(on.speech == "on");
     CHECK(m.config().assists.wider_windows);
-    CHECK(m.press(MenuKey::Down).speech == "Dodge and parry cue, off, 2 of 7");
-    CHECK(m.press(MenuKey::Down).speech == "Dodge and parry cue, time before the hit, 300 milliseconds, 3 of 7");
+    CHECK(m.press(MenuKey::Down).speech == "Dodge and parry cue, off, 2 of 8");
+    CHECK(m.press(MenuKey::Down).speech == "Dodge and parry cue, time before the hit, 300 milliseconds, 3 of 8");
     CHECK(m.press(MenuKey::Right).speech == "325 milliseconds");
     CHECK(m.config().assists.press_lead == 325);
-    CHECK(m.press(MenuKey::Down).speech == "Longer strike reach, off, 4 of 7");
-    CHECK(m.press(MenuKey::Down).speech == "Strike range ping, off, 5 of 7");
-    CHECK(m.press(MenuKey::Down).speech == "Enemies don't wander, off, 6 of 7");
-    CHECK(m.press(MenuKey::Down).speech == "Enemy awareness, normal, 7 of 7");
+    CHECK(m.press(MenuKey::Down).speech == "Longer strike reach, off, 4 of 8");
+    CHECK(m.press(MenuKey::Down).speech == "Strike range ping, off, 5 of 8");
+    CHECK(m.press(MenuKey::Down).speech == "Enemies don't wander, off, 6 of 8");
+    CHECK(m.press(MenuKey::Down).speech == "Enemy awareness, normal, 7 of 8");
     CHECK(m.press(MenuKey::Right).speech == "reduced");
     CHECK(m.press(MenuKey::Right).speech == "none");
     CHECK(m.press(MenuKey::Right).speech == "normal");
     CHECK(m.press(MenuKey::Left).speech == "none");
     CHECK(m.config().assists.awareness == Awareness::None);
+    CHECK(m.press(MenuKey::Down).speech == "Guide: hold X to have a jump or climb done for you, off, 8 of 8");
+    CHECK(m.press(MenuKey::Confirm).speech == "on");
+    CHECK(m.config().assists.jump_help);
 }
 
 TEST_CASE("config text: assists read back the same") {
@@ -268,6 +271,7 @@ TEST_CASE("config text: assists read back the same") {
     c.assists.strike_reach = true;
     c.assists.strike_ping = true;
     c.assists.enemies_stay = true;
+    c.assists.jump_help = true;
     c.assists.awareness = Awareness::Reduced;
     const Config r = parse_config(config_text(c));
     CHECK(r.problems.empty());
@@ -278,6 +282,7 @@ TEST_CASE("config text: assists read back the same") {
     CHECK(r.assists.strike_reach);
     CHECK(r.assists.strike_ping);
     CHECK(r.assists.enemies_stay);
+    CHECK(r.assists.jump_help);
     CHECK(r.assists.awareness == Awareness::Reduced);
     CHECK(parse_config("[assists]\nenemy_awareness = None\n").assists.awareness == Awareness::None);
     const Config bad = parse_config("[assists]\nenemy_awareness = sleepy\n");

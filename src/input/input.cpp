@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 
+#include "core/hold_or_tap.h"
 #include "core/ledge_guard.h"
 #include "core/pad_filter.h"
 #include "core/strings.h"
@@ -136,14 +137,19 @@ struct Pad {
 std::atomic<bool> g_walk_on{false};
 std::atomic<float> g_walk_x{0}, g_walk_y{0};
 std::atomic<bool> g_walk_override{false};
+std::atomic<bool> g_walk_leaning{false};  // the push the walk began with isn't the player taking over
 constexpr int kPlayerStickDeadzone = 9000;  // beyond this the player is steering: give control back
 
 void apply_walk(XINPUT_GAMEPAD& g) {
     if (!g_walk_on.load()) return;
     if (std::abs(g.sThumbLX) > kPlayerStickDeadzone || std::abs(g.sThumbLY) > kPlayerStickDeadzone) {
-        g_walk_on = false;
-        g_walk_override = true;
-        return;
+        if (!g_walk_leaning.load()) {
+            g_walk_on = false;
+            g_walk_override = true;
+            return;
+        }
+    } else {
+        g_walk_leaning = false;
     }
     g.sThumbLX = static_cast<SHORT>(std::clamp(g_walk_x.load(), -1.0f, 1.0f) * 32767);
     g.sThumbLY = static_cast<SHORT>(std::clamp(g_walk_y.load(), -1.0f, 1.0f) * 32767);
@@ -183,6 +189,18 @@ void apply_injected(XINPUT_GAMEPAD& g) {
         }
     }
     if (mask) apply(g, 0, mask);
+}
+
+// The jump assist's X.
+std::atomic<bool> g_jump_armed{false};
+std::atomic<uint64_t> g_jump_held_at{0};
+core::HoldOrTap g_jump_button;  // under g_pad_mutex
+
+void apply_jump_hold(XINPUT_GAMEPAD& g) {
+    const auto out = g_jump_button.update(GetTickCount64(), g_jump_armed.load(), g.wButtons & XINPUT_GAMEPAD_A);
+    if (out.held) g_jump_held_at = GetTickCount64();
+    if (out.hide) g.wButtons &= static_cast<WORD>(~XINPUT_GAMEPAD_A);
+    if (out.press) g.wButtons |= XINPUT_GAMEPAD_A;
 }
 
 using GetStateFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
@@ -249,6 +267,7 @@ DWORD WINAPI get_state_detour(DWORD user, XINPUT_STATE* state) {
         g_player_x = state->Gamepad.sThumbLX / 32767.0f;
         g_player_y = state->Gamepad.sThumbLY / 32767.0f;
         g_player_read = GetTickCount64();
+        apply_jump_hold(state->Gamepad);
         apply_walk(state->Gamepad);
         apply_block(state->Gamepad);
         apply_injected(state->Gamepad);
@@ -419,10 +438,22 @@ void set_walk_stick(bool on, float x, float y) {
     g_walk_x = x;
     g_walk_y = y;
     if (on && !g_walk_on.load()) g_walk_override = false;
+    if (!on) g_walk_leaning = false;
     g_walk_on = on;
 }
 
 bool take_stick_override() { return g_walk_override.exchange(false); }
+
+void set_walk_stick_from_push() {
+    g_walk_leaning = true;
+    set_walk_stick(true, 0, 0);
+}
+
+void arm_jump_hold(bool on) { g_jump_armed = on; }
+bool take_jump_hold() {
+    const uint64_t at = g_jump_held_at.exchange(0);
+    return at && GetTickCount64() - at < 500;  // not one left over from another route
+}
 
 uint32_t square_presses() { return g_square_presses.load(); }
 

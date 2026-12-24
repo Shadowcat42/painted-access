@@ -26,6 +26,8 @@ enum class Cue : uint8_t {
     Petank, PetankBase,
     // Assists: an enemy within strike reach; dodge or parry now; jump now.
     Strike, Defend, DefendJump,
+    // Explore: a way on from a fork.
+    Way,
     Count
 };
 inline constexpr size_t kCueCount = static_cast<size_t>(Cue::Count);

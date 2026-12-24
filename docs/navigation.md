@@ -1030,10 +1030,48 @@ name), rewritten on each change; `[marks] added / renamed / deleted` in the log.
 
 Settings (`[navigation]`): `explore` (on at start; off by default until tested), and one switch per
 kind: `explore_walls`, `explore_things` (loot and objects), `explore_people`, `explore_exits`,
-`explore_enemies`, `explore_traversal`, `explore_breakables`. The sound glossary has all nine new sounds.
+`explore_enemies`, `explore_traversal`, `explore_breakables`, `explore_ways`. The sound glossary has all nine new sounds.
 
 Fixed in code, to tune after play: the 2 m wall range, the 20 m ping range, 12 things at once
 (6 in turn), the 0.6 s beat, the 80 ms gap and the pitch steps, the list gathered every 2 s.
+
+### Places (2026-12-23, not tried in the game yet)
+
+`src/ui/places.cpp`, `core::NearestPlace`. The game names a level's areas only through its expedition
+flags: a flag's `SpawnPointTag` has a name in `SubAreas` of the level's row in the level table
+(`FL_jRPG_CustomFunctionLibrary.GetLevelDataDT`, the row whose `LevelAssetName` is the world's name).
+A flag is used once its tag is in the game instance's `UnlockedSpawnPoints` for the level. Its
+`Activated` is something else: whether the pole is shown. Only a used flag is named, since the player
+learns the name from its menu. Positions are kept for the visit, so they hold when a flag unloads; a flag
+that hasn't loaded yet isn't known, used or not.
+
+"Near X" is said when another used flag becomes the nearest by 15 m, within 100 m, not for the first
+one after loading and not at the flag itself. The game doesn't mark where an area ends, so it's never
+"in X".
+
+### Ways on (2026-12-23, not tried in the game yet)
+
+`src/core/ways.*` (tested), run by `nav_route.cpp` (`ways_frame`), used by explore and `places.cpp`.
+A second survey takes in the walked ground within 35 m (`PlanRequest::ground_only`), sorted into 1 m
+slices by walking distance. Slices split into pieces where the ground does, and each piece is followed
+outwards: one that goes deep enough is a way, and pieces that meet again behind a pillar are one. A way
+counts only if its mouth is within 25 m and in sight. Strips under 1.2 m wide that end or come back to
+other ground are gaps behind rocks, not ways; narrow ones that lead on count.
+
+The survey shares the big one's 2 ms in 10. The sorting took 10-50 ms offline, so it's on its own thread,
+which uses only the finished survey. It lists the mouths it needs checked for sight and is run again with
+the answers. Worked out again every 3 m while explore is on or "where am I" was asked. Each is logged:
+`[nav] ways on from ...: N in T ms`.
+
+Explore plays `way.wav` towards each once, left to right, the way back last, at three ways or more with
+the third within 20 m (`core::ForkWatch`; again after 25 m away). "Where am I" says them, with ropes,
+ladders, grapples, climbing walls, jump spots and doors that aren't open, if in sight. "Walked" is ground
+walked this visit. Where a way leads, or that it ends, is never said.
+
+Offline, against a player's written walkthrough of the Sanctuary Maze: the forks it describes on the
+ground were found, except the shallow chest alcove in the Attack Lifesteal cave. The flower field's edge
+gives 5-6 ways, too many. The Manor gave no false forks; Flying Waters had a few narrow ways that are
+probably false.
 
 ### Explore mode: test checklist
 
@@ -1176,6 +1214,49 @@ a locked or remapped stick would have needed the keyboard handled separately.
 
 Not checked in game yet: the snap, the north values against what a sighted player's compass shows,
 and whether any game turn is missed or any player turn announced (a mouse that the hook misses).
+
+## Ledges a jump falls short of (2026-12-24)
+
+The caged chest in the Ancient Sanctuary (13137 62509 21573; the cage's locks were all gone): every route
+ended under it, 3 m below. The way up starts at the bottom of the rope (12746 60494), goes by two mantles and
+a sprint jump onto the platform by 12400 61800, a sprint jump onto an `SM_Mantle` ledge (11925 62275 21350),
+then a jump to the next `SM_Mantle` ledge, 2.8 m on and 89 cm up (11925 62575), and walks round. That last one
+was refused: a ledge low enough to land on was only tried as a landing, and the jump falls short of it.
+`try_jump` now also tries `jump_climb` when a landing above a step's height is out of a jump's reach.
+
+Offline: the chest is found from the rope's bottom and from under it, same routes in Flying Waters and the
+manor. The game's own check (`leg` lines, below) had found every step up to the refused one.
+
+**In play (2026-12-24): reached and looted.** Autowalk missed six times on the way, each time without the jump
+rising. Two causes:
+- Five presses came while the character was still climbing the ledge before (0.5 to 1.4 s in). `ready_for_jump` now
+  stands still until the game would take a jump: `CanJump` and `IsCapabilityAllowed(2)`, as its own script asks, and
+  ALS's MovementState and MovementAction. With it, autowalk did the whole climb at the first try.
+- The sprint jump was pressed as the feet left the edge: falling began 33 ms after the press. It happened again with
+  the jump assist. The game ran at 30 frames a second, 21 cm a frame at a sprint, and looked 30 cm ahead.
+  `takeoff_lead` now looks two frames' run ahead when that's more. Not tried yet.
+
+### Why the copies kept disagreeing with the game
+
+Three times a route was "found" offline and not in the game: the mine balls, the mirrored OBJ shapes, and
+this. Each time the copy was wrong without anything saying so. Here `cook.py` took junk near the start of a
+mesh file for its collision: numbers like 1e-44, so the shape was a speck. 798 placed things in the Sanctuary
+were specks (721 of them `SM_Rock_Goblu_J_Medium`) and 1862 in Flying Waters; the manor had none. A first fix
+for this chest (climbs at angles between the eight directions) was for a route through a rock the copy
+lacked. It was taken out again.
+
+- `cook.py` skips shapes under 3 cm; `inst.py` prints HOLES IN THE COPY with what has no shape.
+- `Climbable_Prop` SM_Mantle pieces are solid (the game's check stands on them); `inst.py` had them as
+  climbable only, so there was nothing to stand on.
+- At the climb: 39 of 136 spots matched the game's highest surface within 20 cm before, 136 of 136 after
+  (`assets/levels/ancientsanctuary/cage_live_2026-12-24.txt`).
+- Still without a shape: some trees (315 beeches in the Sanctuary), crates, boards, small props. Their
+  collision isn't a triangle mesh, or isn't found.
+- **Before calling a route found from a copy, compare the copy with the game there**: spot lines, and `leg`
+  lines (`leg x y z tx ty tz label`), which have the live planner plan each step and log how far it gets.
+
+The Sanctuary's lower area (chests at 25430 49920, 30800 56670, 34535 58940 and 33972 53515, and the flag at
+23770 52940) is behind the painted boulder at 19785 50343: with it in the copy, no way; without, a route.
 
 ## Level exits (2026-12-21)
 

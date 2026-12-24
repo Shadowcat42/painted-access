@@ -44,6 +44,14 @@ std::vector<MenuEvent> take_menu_events();
 // player moves the stick themselves it switches off, and take_stick_override() reports it once.
 void set_walk_stick(bool on, float x = 0, float y = 0);
 bool take_stick_override();
+// The same, but a stick already pushed counts only once it has been let go (the jump assist starts with
+// the player leaning towards the jump).
+void set_walk_stick_from_push();
+
+// The jump assist. While armed, a press of X that starts is held back until it's a tap (the game then
+// gets it) or a hold, which take_jump_hold() reports once and the game never sees.
+void arm_jump_hold(bool on);
+bool take_jump_hold();
 
 // The game's window has the focus (another window in front: false).
 bool game_in_front();

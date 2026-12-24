@@ -25,6 +25,13 @@ float aim_pitch(const AimOffset& o, double half_vfov);
 // Time between pulses: quicker as the crosshair gets closer (120 ms on target, 600 ms at 40 degrees or more).
 int aim_interval_ms(const AimOffset& o);
 
+// A hit shape's radius in the world, from its own size and its x, y, z scale, as Unreal sizes it: a
+// ball by its smallest scale, a capsule by the larger of x and y, a box each side by its own (the
+// mean of its half-sides stands for it).
+double ball_radius(double radius, double sx, double sy, double sz);
+double capsule_radius(double radius, double sx, double sy);
+double box_radius(double ex, double ey, double ez, double sx, double sy, double sz);
+
 // Half the angle a sphere of `radius` subtends at `distance` (same units), in degrees.
 double angular_radius(double radius, double distance);
 // The crosshair is on a point: within its angular radius, and never stricter than min_deg (a tiny

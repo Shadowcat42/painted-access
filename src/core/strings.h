@@ -6,6 +6,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace e33::strings {
 
@@ -26,6 +27,7 @@ inline constexpr std::string_view feature_commands = "mod commands";
 inline constexpr std::string_view feature_settings = "the settings menu";
 inline constexpr std::string_view feature_nav = "navigation";
 inline constexpr std::string_view feature_explore = "explore sounds";
+inline constexpr std::string_view feature_places = "place names";
 inline constexpr std::string_view feature_combat_cues = "combat cues";
 inline constexpr std::string_view feature_input_type = "input detection";
 inline constexpr std::string_view feature_focus = "menu reading";
@@ -239,6 +241,7 @@ inline std::string charge(std::string_view kind, std::string_view count) { retur
 inline std::string rank_gauge(std::string_view rank, int percent) { return std::format("{}, {}%", rank, percent); }
 inline constexpr std::string_view no_mechanic = "No gauge";
 inline constexpr std::string_view nothing_to_spend = "Nothing to spend here";
+inline constexpr std::string_view no_look = "No description of this weapon yet";  // its picture is new to the mod
 inline std::string amount(std::string_view n, std::string_view what) { return std::format("{} {}", n, what); }
 // The character and Pictos pages show "12 / 30" beside the Lumina icon.
 inline std::string lumina_used(std::string_view used, std::string_view all) { return std::format("{} of {} Lumina Points used", used, all); }
@@ -262,12 +265,12 @@ inline constexpr std::array<std::string_view, 20> xbox_buttons = {
     "right stick up", "right stick down", "right stick left", "right stick right"};
 
 // In core::Command order.
-inline constexpr std::array<std::string_view, 30> command_names = {
+inline constexpr std::array<std::string_view, 32> command_names = {
     "next item", "previous item", "next category", "previous category", "where is it",
     "guide me", "autowalk", "facing", "snap camera to compass", "snap camera left", "snap camera right", "ledge guard", "objective", "help", "settings", "repeat last line", "reset speech",
     "next fighter", "previous fighter", "next detail", "previous detail", "character gauge",
     "explore sounds", "drop mark", "delete mark", "rename mark",
-    "buttons on this screen", "what you have to spend", "HP", "AP"};
+    "buttons on this screen", "what you have to spend", "HP", "AP", "where am I", "describe the weapon"};
 
 inline constexpr std::string_view mod_layer = "mod";
 
@@ -361,6 +364,7 @@ inline constexpr std::string_view set_explore_exits = "Explore: exits";
 inline constexpr std::string_view set_explore_traversal = "Explore: ladders, ropes, grapples, jump spots and climbing walls";
 inline constexpr std::string_view set_explore_enemies = "Explore: enemies";
 inline constexpr std::string_view set_explore_breakables = "Explore: crates and barrels to smash";
+inline constexpr std::string_view set_explore_ways = "Explore: ways on at forks";
 inline constexpr std::string_view set_wider_windows = "Wider dodge and parry windows";
 inline constexpr std::string_view set_press_cue = "Dodge and parry cue";
 inline constexpr std::string_view set_press_lead = "Dodge and parry cue, time before the hit";
@@ -368,6 +372,7 @@ inline constexpr std::string_view set_strike_reach = "Longer strike reach";
 inline constexpr std::string_view set_strike_ping = "Strike range ping";
 inline constexpr std::string_view set_enemies_stay = "Enemies don't wander";
 inline constexpr std::string_view set_awareness = "Enemy awareness";
+inline std::string set_jump_help(std::string_view jump) { return std::format("Guide: hold {} to have a jump or climb done for you", jump); }
 inline constexpr std::string_view set_update_check = "Check for updates when the game starts";
 inline constexpr std::string_view set_check_now = "Check for updates now";
 // In Awareness's order.
@@ -427,7 +432,7 @@ inline std::string height(int m, bool up) { return std::format("{} {}", metres(m
 inline std::string facing(std::string_view compass) { return std::format("Facing {}", compass); }
 
 // Scanner categories, in the order next category cycles through them.
-inline constexpr std::array<std::string_view, 7> categories = {"Everything", "People", "Objects", "Exits", "Enemies", "Story triggers", "Marks"};
+inline constexpr std::array<std::string_view, 8> categories = {"Everything", "People", "Objects", "Exits", "Enemies", "Story triggers", "Places", "Marks"};
 inline std::string category(std::string_view name, size_t count) {
     return count ? std::format("{}, {}", name, count) : std::format("{}, none nearby", name);
 }
@@ -492,6 +497,7 @@ inline constexpr std::string_view route_no_further = "Can't find a way any furth
 // After route_no_further, when the target is overhead or underfoot: "it's 3 metres above".
 inline std::string target_height(int m, bool up) { return std::format("it's {} {}", metres(m), up ? above : below); }
 inline constexpr std::string_view move_failed = "That didn't work; trying another way.";
+inline constexpr std::string_view jump_help_failed = "That didn't work.";
 // Autowalk couldn't move on along a climbing wall: the player climbs on, with the ways said.
 inline constexpr std::string_view climb_yours = "Autowalk stopped on the wall; climbing is yours.";
 // Moves, as the guide names them. Buttons are the player's own button names.
@@ -528,6 +534,33 @@ inline constexpr std::string_view rope = "rope";
 inline constexpr std::string_view grapple_point = "grapple point";
 inline constexpr std::string_view climbing_wall = "climbing wall";
 inline constexpr std::string_view expedition_flag = "Expedition flag";
+inline constexpr std::string_view flag_unused = "not used yet";
+inline std::string named_flag(std::string_view area) { return std::format("{}, expedition flag", area); }
+// Where am I: "Ancient Sanctuary. Sanctuary Maze, 60 metres, northwest. Ways on: ahead, wide; left, narrow."
+inline std::string near_place(std::string_view name) { return std::format("Near {}", name); }
+inline constexpr std::string_view place_unknown = "No named place nearby";
+inline std::string sentences(const std::vector<std::string>& parts) {
+    std::string s;
+    for (const auto& p : parts) {
+        if (!p.empty()) s += (s.empty() ? "" : ". ") + p;
+    }
+    return s;
+}
+inline std::string ways_on(const std::vector<std::string>& ways) {
+    std::string s;
+    for (const auto& w : ways) s += (s.empty() ? "Ways on: " : "; ") + w;
+    return s;
+}
+inline constexpr std::string_view way_jump = "jump spot";
+inline constexpr std::string_view way_low = "low";
+inline constexpr std::string_view way_narrow = "narrow";
+inline constexpr std::string_view way_wide = "wide";
+inline constexpr std::string_view way_up = "going up";
+inline constexpr std::string_view way_down = "going down";
+inline constexpr std::string_view way_drop = "down a ledge";
+inline constexpr std::string_view way_walked = "walked";
+inline constexpr std::string_view way_back = "where you came from";
+inline std::string leads(std::string_view thing, bool up) { return std::format("{} {}", thing, up ? "up" : "down"); }
 // Plugs in a passage that only Paint Break (a free-aim upgrade) breaks; Verso's drawing uses a candy jar.
 inline constexpr std::string_view painted_boulder = "painted boulder";
 inline constexpr std::string_view candy_jar = "candy jar";
@@ -619,7 +652,7 @@ inline std::string now(std::string_view what) { return std::format("Now: {}", wh
 inline constexpr std::string_view ledge_guard_on = "Ledge guard on.";
 inline constexpr std::string_view ledge_guard_off = "Ledge guard off.";
 inline constexpr std::string_view cues_off = "Navigation sounds are off in the settings.";
-inline constexpr std::array<std::string_view, 29> cue_names = {
+inline constexpr std::array<std::string_view, 30> cue_names = {
     "edge warning", "warning for a drop that sends you back to a checkpoint", "jump coming up", "ladder, rope, grapple or climbing wall coming up",
     "beacon, towards the next turn", "arrived",
     "climbing wall: a way on from your handhold, one each, panned left or right and higher for up",
@@ -631,7 +664,8 @@ inline constexpr std::array<std::string_view, 29> cue_names = {
     "explore: a crate, barrel or lamp to smash",
     "explore: a Pétank, quicker while it runs", "explore: a Pétank's glowing base",
     "an enemy, from its direction: slow in explore, quicker from the assist once it's within strike reach",
-    "assist: dodge or parry now", "assist: jump now"};
+    "assist: dodge or parry now", "assist: jump now",
+    "explore: a fork, one for each way on, from its direction"};
 
 // ---- Explore mode ----
 inline constexpr std::string_view explore_on = "Explore sounds on.";

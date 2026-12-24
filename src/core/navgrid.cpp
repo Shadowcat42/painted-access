@@ -397,6 +397,7 @@ void Planner::start(NavGrid& grid, const PlanRequest& r) {
     clipped_ = false;
     frontier_ = 0;
     by_column_.clear();
+    stepped_.clear();
     raw_.clear();
     route_.clear();
     exits_.clear();
@@ -721,7 +722,8 @@ void Planner::try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int 
     // first floor that rises above that again, within the jump's height.
     constexpr double kNone = -1e18;
     double pit = kNone;
-    auto jump_to = [&](int k, int jx, int jy, double land) {
+    // True if the landing is out of any jump's reach.
+    auto jump_to = [&](int k, int jx, int jy, double land) -> bool {
         const double dz = land - n.z;
         double dist = k * unit;  // centre to centre: the gap at its widest
         const auto sprint = jump_reach(L, L.sprint_speed, dz);
@@ -764,7 +766,7 @@ void Planner::try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int 
         double runup = 0, speed = 0;
         if (!standing) {
             const auto rj = running_jump(o, n, dx, dy, dist, dz);
-            if (!rj) return;  // the nearest landing is out of reach; farther ones are too
+            if (!rj) return true;  // the nearest landing is out of reach; farther ones are too
             m = rj->move;
             runup = rj->runup;
             speed = rj->speed;
@@ -782,11 +784,11 @@ void Planner::try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int 
             const int kend = static_cast<int>(std::ceil(carry / unit));
             for (int kk = k + 1; kk <= kend; ++kk) {
                 const auto& fl2 = grid_->column(o, n.ix + dx * kk, n.iy + dy * kk, land);
-                if (std::none_of(fl2.begin(), fl2.end(), [&](double f) { return std::fabs(f - land) <= L.step_height; })) return;
+                if (std::none_of(fl2.begin(), fl2.end(), [&](double f) { return std::fabs(f - land) <= L.step_height; })) return false;
             }
         }
         const P3 b{grid_->centre(jx), grid_->centre(jy), land};
-        if (!arc_ok(o, a, b, key, node_key(jx, jy, land))) return;
+        if (!arc_ok(o, a, b, key, node_key(jx, jy, land))) return false;
         // A gap is empty at shin and knee height; something there is standing in the way.
         auto up = [](const P3& p, double d) { return P3{p.x, p.y, p.z + d}; };
         const bool over = !o.clear(up(a, 30), up(b, 30)) || !o.clear(up(a, L.step_height + 10), up(b, L.step_height + 10));
@@ -794,6 +796,7 @@ void Planner::try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int 
         push(key, jx, jy, land, m, std::hypot(dist, dz) + (m == Move::Jump ? kCostJump : kCostSprintJump) + (over ? kCostHurdle : 0), 0, -1, over,
              standing);
         push_runup_ = 0;
+        return false;
     };
     bool below = false;
     for (int k = 1; k <= kmax; ++k) {
@@ -830,7 +833,10 @@ void Planner::try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int 
             pit = std::max(pit, lowest_high);
             continue;          // still over the gap
         }
-        jump_to(k, jx, jy, land);
+        // A ledge above that the jump falls short of can still be grabbed on the way down. Only ledges too
+        // high to land on were climbed: 89 cm up and 2.8 m off was given up on (the Ancient Sanctuary's
+        // caged chest, 2026-12-24).
+        if (jump_to(k, jx, jy, land) && land - n.z > L.step_height) jump_climb(o, key, n, dx, dy, k, land);
         // A floor below is maybe the gap's bottom (the first column had no floor to tell): a ledge beyond
         // it may still be climbed onto. By Flying Waters' second wall the jump down was all it found.
         if (land >= n.z - L.step_height) return;
@@ -861,16 +867,20 @@ void Planner::expand(WorldOracle& o, uint64_t key) {
         }
         if (walk) {
             const P3 b{bx, by, wz};
-            if (walk_ok(o, a, b, key, node_key(jx, jy, wz), kEdgeWalk)) push(key, jx, jy, wz, Move::Walk, len + std::fabs(wz - n.z) * 0.5, 0, -1);
+            if (walk_ok(o, a, b, key, node_key(jx, jy, wz), kEdgeWalk)) {
+                if (req_.ground_only) stepped_.push_back({key, node_key(jx, jy, wz)});
+                push(key, jx, jy, wz, Move::Walk, len + std::fabs(wz - n.z) * 0.5, 0, -1);
+            }
             continue;
         }
+        const bool ground_only = req_.ground_only;
 
         // Mantle up onto a ledge: the lowest floor above a step and within the mantle's reach.
         bool up = false;
         double uz = 0;
         for (double f : fl) {
             const double dz = f - n.z;
-            if (L.can_jump && dz > L.step_height && dz <= climb_max(L) && (!up || f < uz)) {
+            if (L.can_jump && !ground_only && dz > L.step_height && dz <= climb_max(L) && (!up || f < uz)) {
                 uz = f;
                 up = true;
             }
@@ -910,7 +920,7 @@ void Planner::expand(WorldOracle& o, uint64_t key) {
         }
 
         // Jump across a gap: nothing to walk onto here.
-        try_jump(o, key, n, d[0], d[1]);
+        if (!ground_only) try_jump(o, key, n, d[0], d[1]);
     }
 
     // Where the player has walked from here: proof that it can be, whatever the traces say.
@@ -930,6 +940,7 @@ void Planner::expand(WorldOracle& o, uint64_t key) {
         }
     }
 
+    if (req_.ground_only) return;
     // The game's own traversal points that start here.
     for (int li : grid_->links_near(a, s.cell * 2)) {
         const Link l = grid_->links()[static_cast<size_t>(li)];
@@ -1044,6 +1055,11 @@ PlanStatus Planner::run(WorldOracle& o) {
         open_.pop_back();
         Node& n = nodes_.at(top.key);
         if (n.closed || top.g > n.g + 1e-6) continue;
+        if (top.g > req_.max_cost) {  // a survey of the ground close by: done
+            clipped_ = true;
+            open_.clear();
+            break;
+        }
         n.closed = true;
         frontier_ = n.g;
         const P3 p = pos(n);
@@ -1068,6 +1084,28 @@ PlanStatus Planner::run(WorldOracle& o) {
     }
     finish(best_, PlanStatus::Partial);
     return run(o);
+}
+
+std::vector<Planner::Spot> Planner::spots(std::vector<std::pair<int, int>>& joined) const {
+    std::vector<std::pair<double, uint64_t>> order;
+    for (const auto& [k, n] : nodes_) {
+        if (n.closed) order.push_back({n.g, k});
+    }
+    std::sort(order.begin(), order.end());
+    std::unordered_map<uint64_t, int> index;
+    for (const auto& [g, k] : order) index.emplace(k, static_cast<int>(index.size()));
+    std::vector<Spot> out;
+    joined.clear();
+    for (const auto& [g, k] : order) {
+        const Node& n = nodes_.at(k);
+        const auto parent = n.has_parent ? index.find(n.parent) : index.end();
+        out.push_back({pos(n), g, parent == index.end() ? -1 : parent->second, n.move == Move::Drop ? n.drop : 0});
+    }
+    for (const auto& [a, b] : stepped_) {
+        const auto i = index.find(a), j = index.find(b);
+        if (i != index.end() && j != index.end()) joined.push_back({i->second, j->second});
+    }
+    return out;
 }
 
 std::optional<Planner::Reach> Planner::reached(const P3& at, double radius, double height) const {

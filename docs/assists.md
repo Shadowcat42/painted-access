@@ -172,3 +172,20 @@ than normal, or the strike ping, is on.
 
 To check in game: `[assists] awareness` lines as enemies come into the level; that an enemy in
 "none" doesn't turn to you, and that touching it still starts a battle.
+
+## Jumps and climbs on a hold (`jump_help`)
+
+The user's idea (2026-12-24): guide says what to do, but a small ledge wants a direction finer than words
+give; they fell about seven times from one hop by hand. "The idea is that if you just tap, you wanna do it yourself."
+
+Guide on, standing still (under 100 cm/s) within 3 m (by the route) of the take-off of a jump, sprint jump or mantle: X is
+held back from the game (`core::HoldOrTap`). Let go within 300 ms, the game gets the press then; held on,
+autowalk's own code does that one move (`g_r.assist`), then control returns once the player stands. On the
+move nothing is held back, so running jumps aren't late. Tap or hold makes no difference to the game's jump
+(always 96-99 cm), so nothing is lost by it. A stick already pushed towards the jump doesn't cancel it;
+letting go and pushing again does. The route isn't replanned meanwhile. Controller only.
+
+**In play (2026-12-24):** 8 holds on the Sanctuary's cage climb, 7 done; it got the player to the top. The miss was a
+sprint jump pressed as the feet left the edge (`takeoff_lead` in nav_route.cpp now allows for the frame rate; not
+tried yet). Within 1.5 m was too near: several presses 2 to 3 m off just hopped. Log: `[nav] jump assist: ...`, `done`, `failed`, `cancelled`. Without guide it
+does nothing: finding the landing from where the player faces would be a second step.

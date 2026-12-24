@@ -344,6 +344,7 @@ bool applies_in(core::Command c, core::CommandContext now) {
         case core::Command::NextLine:
         case core::Command::PreviousLine: return now == core::CommandContext::Battle || results::open() || review::open();
         case core::Command::Resource: return review::open();
+        case core::Command::Describe: return looks::available();
         default: return true;
     }
 }
@@ -399,10 +400,17 @@ void run_commands() {
             case core::Command::Resource:
                 review::speak_resource();
                 break;
+            case core::Command::Describe:
+                looks::speak();
+                break;
             case core::Command::NextItem:
             case core::Command::PreviousItem:
                 if (cues::world_aiming()) cues::select_world_target(c == core::Command::NextItem ? 1 : -1);
                 else nav::on_command(c);
+                break;
+            case core::Command::WhereAmI:
+                if (module_off("places")) speech::speak(strings::feature_fault(strings::feature_places), speech::Kind::Answer);
+                else places::where_am_i();
                 break;
             case core::Command::Explore:
                 if (module_off("explore")) speech::speak(strings::feature_fault(strings::feature_explore), speech::Kind::Answer);
@@ -457,6 +465,7 @@ void on_tick() {
     timed("settings", strings::feature_settings, [] { menu_frame(); });
     timed("nav frame", strings::feature_nav, [] { nav::frame(); });
     timed("explore", strings::feature_explore, [] { explore::frame(); });
+    timed("places", strings::feature_places, [] { places::frame(); });
     timed("combat cues", strings::feature_combat_cues, [] { cues::frame(); });
     timed("press cue", strings::feature_press_cue, [] { press_cue::frame(); });
     timed("assists", strings::feature_assists, [] { assists::frame(); });

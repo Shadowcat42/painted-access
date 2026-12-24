@@ -44,7 +44,8 @@ the game belongs there and gets a doctest.
   points only at the nearest live story point, standing in for what level design shows a sighted player.
 - Game text is spoken verbatim, apart from removing rich-text markup.
 - All wording the mod writes itself lives in `src/core/strings.h`. Never inline an English
-  string anywhere else.
+  string anywhere else. The one exception is the table of weapon descriptions, `src/core/weapon_looks.cpp`,
+  written from the game's pictures: look at the picture again before changing what one says is there.
 - **Every spoken line names its kind** (`speech::Kind`, no default; the user's design, 2026-12-16,
   as in the reference mods). Interrupting follows from the kind, never from timing alone:
   - `Answer`: the reply to the player's input (focus moves, values, battle selections and targets,

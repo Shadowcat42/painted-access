@@ -336,9 +336,22 @@ weak: the damage numbers and the game's hit sounds tell the player what pays off
   "WeakSpot" in a name are dropped, never spoken. With no known word: kind ("body", "head", "legs",
   "part") and where it sits as the camera sees it ("upper left"). Numbered when two are alike,
   "gone" when nothing is left to hit. Up/down picks
-  the point the tone follows; a higher tick plays while the crosshair is on it (within the
-  angular size of its shapes). Each enemy's parts are logged once per aim: name, kind, multiplier,
-  bone, radius.
+  the point the tone follows; a higher tick plays while the crosshair is on it: the game's own shot
+  ray (ComputeFreeAim3rdPersonTargetLocation, MouseTargeting channel; Tracer::shot_ray) meets one of
+  its shapes. Separate targets also count within their angular size. Each enemy's parts are logged
+  once per aim (name, kind, multiplier, bone, radius), and each shot: what was chosen and what the ray was on.
+  "Gone" asks K2_IsCollisionEnabled; until 2026-12-24 it asked for a name that doesn't exist, so
+  spent targets stayed listed as live.
+- Catapult Sakapatate (BP_EnemyBattle_AS_PotatobagMage): two parts, one at each end of its
+  catapult, both on PotatoBagMage_HeadAC_Bone001 (hence "head", "head 2"). Both handlers run the
+  same code on one shared count (WeakSpotHP 3): the third hit on either breaks the catapult, it
+  explodes, and both switch off. They are thin plates (25 and 20 cm to each side, 55 and 45 cm up),
+  which the ball estimate took as 45 and 37 cm. In the logs to 2026-12-24 only "head 2" was hit;
+  two shots with "head" chosen hit nothing at all, most likely past the plate **[to check]**.
+  A shape's size follows Unreal's scaling rules (core::ball_radius and beside it), as many shapes are
+  scaled unevenly: the Ultimate Sakapatate's shoulder, a 50 cm ball with z scale 14, counted as 7 m
+  and always read as on target (2026-12-24). Flat or long boxes are still taken as a ball of their
+  mean half-side.
 - Survey of all enemy battle Blueprints: tools/assetdump/freeaim_survey.py over assets/enemies.
   The exports (168 MB, git-ignored) and the table (freeaim_survey.md) are in assets/enemies.
   Results (2026-12-14): 91 of 447 enemy Blueprints have parts or separate targets.

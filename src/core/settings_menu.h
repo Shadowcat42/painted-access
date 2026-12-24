@@ -56,8 +56,8 @@ private:
         AnnounceLayer, ButtonNames, ModButton, HoldMs, Damage,
         AutoMoves, LedgeGuard, Beacon, CueVolume, Directions, ClimbGuide, PadCommand, KeyCommand,
         Dialogue, Subtitles, GlossaryCue,
-        Explore, ExplorePings, ExploreWalls, ExploreThings, ExplorePeople, ExploreExits, ExploreTraversal, ExploreEnemies, ExploreBreakables,
-        WiderWindows, PressCue, PressLead, StrikeReach, StrikePing, EnemiesStay, Awareness,
+        Explore, ExplorePings, ExploreWalls, ExploreThings, ExplorePeople, ExploreExits, ExploreTraversal, ExploreEnemies, ExploreBreakables, ExploreWays,
+        WiderWindows, PressCue, PressLead, StrikeReach, StrikePing, EnemiesStay, Awareness, JumpHelp,
         UpdateCheck, CheckNow
     };
     struct Item {

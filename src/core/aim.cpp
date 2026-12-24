@@ -40,6 +40,16 @@ int aim_interval_ms(const AimOffset& o) {
     return static_cast<int>(120 + (600 - 120) * angle / 40.0);
 }
 
+double ball_radius(double radius, double sx, double sy, double sz) {
+    return radius * std::min({std::abs(sx), std::abs(sy), std::abs(sz)});
+}
+
+double capsule_radius(double radius, double sx, double sy) { return radius * std::max(std::abs(sx), std::abs(sy)); }
+
+double box_radius(double ex, double ey, double ez, double sx, double sy, double sz) {
+    return (ex * std::abs(sx) + ey * std::abs(sy) + ez * std::abs(sz)) / 3;
+}
+
 double angular_radius(double radius, double distance) {
     if (distance <= 0) return 90;
     return std::atan2(radius, distance) * kDeg;

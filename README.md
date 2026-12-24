@@ -95,13 +95,16 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 | Guide me to it (again to stop) | Square | Home |
 | Walk me to it (again to stop) | Triangle | End |
 | Current objective, and select the way to it | D-pad right | F8 |
+| Where am I: the nearest place with a name, and the ways on from here | D-pad left | N |
 | Which way am I facing | R3 | Insert |
 | Turn the camera to a compass point | right stick up, left or right | none |
 | Ledge guard on or off | D-pad up | F6 |
 | Explore sounds on or off | right stick down | L |
 | Make, rename or delete a mark | none | K, H or J |
 
-The scanner's categories are Everything, People, Objects, Exits, Enemies, Story triggers and Marks.
+The scanner's categories are Everything, People, Objects, Exits, Enemies, Story triggers, Places and Marks.
+Places are the expedition flags you've used, by the name of their area, the exits you've seen, and your
+marks. With explore sounds on, a fork plays a sound towards each way on that's in sight.
 
 **In battle, and for reviewing menu pages**
 
@@ -110,6 +113,7 @@ The scanner's categories are Everything, People, Objects, Exits, Enemies, Story 
 | Next or previous fighter, or section | right stick right or left | `]` or `[` |
 | Next or previous line | right stick down or up | Page Down or Page Up |
 | In menus: how much you have to spend (Chroma, points, materials) | X | `\` |
+| In menus, on a weapon: what it looks like | Square | Home |
 | In battle: the current character's HP | X | `\` |
 | In battle: their AP | Square | Home |
 | In battle: their own gauge | Triangle | End |
@@ -136,6 +140,8 @@ take effect at once and are saved.
   - A ping from an enemy you could strike.
   - Enemies that don't wander.
   - Enemies that notice you less easily, or not at all.
+  - With guide on, a jump or climb done for you: stand still within 3 metres of one guide names, and hold X on the
+    controller. Tap it to jump yourself.
 - **Controller commands** and **Keyboard commands:** change any command.
 - **Sound glossary:** plays each of the mod's sounds by name.
 - **Updates:** turn the check at the start off, or check now.

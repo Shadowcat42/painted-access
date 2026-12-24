@@ -28,6 +28,9 @@ Other packed files (config `.ini` files and the like) come out as they are:
 dotnet run -c Release --project tools/assetdump -- raw assets Config/DefaultEngine.ini
 ```
 
+`rawin <out dir> <list file>` does the same for the exact paths named in a file, one a line (a level's
+`_Generated_` files).
+
 To find which assets use a name (a widget class, a function, a property), search every asset's
 bytes; it takes a few minutes and lists the matching paths:
 

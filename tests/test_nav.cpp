@@ -1294,6 +1294,32 @@ TEST_CASE("jumps across a gap onto a ledge higher than a jump rises, if the game
     }
 }
 
+TEST_CASE("grabs a ledge a jump could land on, but falls short of") {
+    // The way to the caged chest in the Ancient Sanctuary: a ledge 90 cm up, 2.5 m on, with little room
+    // to run. The jump doesn't carry onto it, but the hands reach it.
+    TestWorld w;
+    w.floors_at = [](double x, double y) {
+        if (x >= 0 && x < 100 && y >= -100 && y < 50) return std::vector<double>{0};
+        if (x >= 0 && x < 100 && y >= 300 && y < 700) return std::vector<double>{90};
+        return std::vector<double>{-400};
+    };
+    w.solids.push_back({0, -100, -400, 100, 50, 0});
+    w.solids.push_back({0, 300, -400, 100, 700, 90});
+    bool grabs = true;
+    w.climbable_at = [&](const P3&) { return grabs; };
+    {
+        NavGrid g(this_game());
+        Planner p;
+        REQUIRE(plan(w, g, p, {60, 0, 0}, {60, 600, 90}) == PlanStatus::Found);
+        const auto& r = p.route();
+        CHECK(std::any_of(r.begin(), r.end(), [](const Waypoint& x) { return x.climb; }));
+    }
+    grabs = false;  // nothing to hold on to
+    NavGrid g(this_game());
+    Planner p;
+    CHECK(plan(w, g, p, {60, 0, 0}, {60, 600, 90}) == PlanStatus::Partial);
+}
+
 TEST_CASE("with fall resets off, a drop of any height is taken") {
     TestWorld w;
     w.floors_at = [](double x, double) { return std::vector<double>{x < 500 ? 0.0 : -1500.0}; };

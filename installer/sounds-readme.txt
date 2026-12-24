@@ -26,6 +26,7 @@ loot.wav: something to pick up or open.
 thing.wav: something else to use.
 person.wav: a person.
 exit.wav: an exit.
+way.wav: a way on at a fork, one after another, each from its direction.
 breakable.wav: a crate, barrel or lamp to smash.
 petank.wav: a Pétank, a Nevron that runs away. Quicker while it runs.
 petank_base.wav: the glowing base a Pétank has to be driven onto.

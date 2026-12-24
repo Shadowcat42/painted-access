@@ -30,6 +30,25 @@ edges.
 What changed during development, newest first. **Spoilers:** it names characters, places and enemies.
 Some of it was changed again later, so older entries may no longer be true.
 
+- New assist, off at first: with guide on, stand still at a jump or climb it names and hold X, and that one
+  move is done for you: the run-up, the jump, the steering and the grab. Then you have control again. A tap
+  is your own jump, as before.
+- Autowalk waits until the game takes a jump: straight after a climb its press did nothing, and it sometimes
+  walked off the edge. Sprint jumps are pressed a little earlier when the game runs at a low frame rate.
+  From standing, it now backs up for a running jump.
+- Routes grab a ledge that a jump falls just short of. In the Ancient Sanctuary, every route to the caged
+  chest ended right under it.
+- Weapon descriptions: with a weapon focused, hold Select and press Square, or press Home, to hear what it
+  looks like. Works in the weapons list, on the character page, in shops and at the Curator.
+- Where am I (hold Select and press D-pad left, or N): the level, the nearest expedition flag you've used
+  by the name of its area, and the ways on you can see from here: "Ways on: ahead, wide; left, narrow,
+  going up; behind, where you came from". If you already had a command on that button, it stays, and you
+  can choose another button for this one in the settings.
+- Explore sounds: reaching a fork plays a sound towards each way on, one after another. It has its own
+  switch, and is in the sound glossary.
+- Expedition flags you've used are named by their area, "Sanctuary Maze, expedition flag"; others say
+  "not used yet". "Near Sanctuary Maze" is said when another flag becomes the nearest.
+- The scanner has a Places category: flags you've used, exits you've seen, and your marks.
 - Pictos and skills pages: moving between panels says which one you're in, "Equipped Pictos", "All
   Pictos" or "Luminas", "Equipped skills" or "All skills". While equipping, the mod says what to choose
   next ("Choose a slot for Burning Mark", "Choose a Picto for slot 3"), then "equipped" once it's done, or

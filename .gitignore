@@ -12,3 +12,6 @@ tools/assetdump/bin/
 tools/assetdump/obj/
 tools/assetdump/oo2core_9_win64.dll
 assets/
+
+# The local skill player (records battle skills to describe them); never published.
+/dev/

@@ -9,6 +9,9 @@
 //   it is and lower when behind you. Only things in sight and within 20 m; the nearest dozen ping
 //   together, or the nearest few in turn (explore_pings).
 //
+// - Forks: on reaching one, a sound towards each way on in sight, once, one after another, from left to
+//   right and the way the player came last (route::ways_on; docs/navigation.md, "Ways on").
+//
 // - Pétanks and their bases, each on its own beat, so one can be driven to its base by ear.
 //
 // Quiet while guide or autowalk runs (they have their own sounds), in battle, in the mod's text
@@ -26,6 +29,7 @@
 #include "core/explore.h"
 #include "core/nav_math.h"
 #include "core/strings.h"
+#include "core/ways.h"
 #include "log.h"
 #include "speech/speech.h"
 #include "ui/modules.h"
@@ -384,6 +388,47 @@ void petanks_frame(const route::Body& b, uint64_t now) {
     }
 }
 
+// ---- Forks ----
+
+constexpr uint64_t kWayGapMs = 280;     // between two ways' sounds
+constexpr double kWayRange = 3500;      // cm: the ways are worked out this far
+constexpr double kWayStale = 400;       // cm from where they were worked out: a fork passed at a run isn't told late
+
+core::ForkWatch g_forks;
+uint64_t g_ways_heard = 0;     // the serial of the last ones looked at
+std::vector<Vec3> g_way_queue;  // still to sound
+uint64_t g_way_next = 0;
+
+void ways_frame(const route::Body& b, uint64_t now) {
+    route::want_ways();
+    const route::WaysOn* w = route::ways_on();
+    if (w && w->serial != g_ways_heard) {
+        g_ways_heard = w->serial;
+        std::vector<core::Way> ways;
+        for (const auto& o : w->ways) ways.push_back(o.way);
+        if (std::hypot(w->from.x - b.feet.x, w->from.y - b.feet.y) < kWayStale && g_forks.reached({w->from.x, w->from.y, w->from.z}, ways)) {
+            std::vector<std::pair<double, Vec3>> order;
+            for (const auto& o : w->ways) {
+                const Vec3 at{o.way.mouth.x, o.way.mouth.y, o.way.mouth.z};
+                order.push_back({o.came_from ? 360 : core::relative_bearing(at.x - b.feet.x, at.y - b.feet.y, b.yaw), at});
+            }
+            std::sort(order.begin(), order.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+            g_way_queue.clear();
+            for (const auto& o : order) g_way_queue.push_back(o.second);
+            g_way_next = now;
+            log::write("explore", std::format("fork: {} ways", g_way_queue.size()));
+        }
+    }
+    if (g_way_queue.empty() || now < g_way_next) return;
+    g_way_next = now + kWayGapMs;
+    const Vec3 at = g_way_queue.front();
+    g_way_queue.erase(g_way_queue.begin());
+    const double dx = at.x - b.feet.x, dy = at.y - b.feet.y, rise = at.z - b.feet.z;
+    const double bearing = core::relative_bearing(dx, dy, b.yaw);
+    audio::play(audio::Cue::Way, static_cast<float>(std::sin(bearing * std::numbers::pi / 180.0)), core::ping_pitch(bearing, rise),
+                core::ping_gain(std::hypot(dx, dy, rise), kWayRange));
+}
+
 // Why explore is quiet now, or empty when it may sound. Logged when it changes.
 std::string explore_quiet_reason(const route::Body& b) {
     if (route::active()) return "guide or autowalk is on";
@@ -412,6 +457,8 @@ void toggle() {
     g_refreshed = 0;
     g_schedule.reset();
     g_chorus.reset();
+    g_forks.reset();
+    g_way_queue.clear();
 }
 
 void play_wall_sample(HumDir d) {
@@ -453,6 +500,7 @@ void frame() {
     }
     if (!why.empty()) {
         silence();
+        g_way_queue.clear();
         g_refreshed = 0;  // look again as soon as it may sound
         return;
     }
@@ -463,6 +511,8 @@ void frame() {
     look(*b, now);
     if (!together()) turns_frame(*b, now);
     g_sounding = true;
+    engine::set_stage("explore: ways on");
+    if (g_cfg.nav.explore_ways) ways_frame(*b, now);
     engine::set_stage("explore: Pétanks");
     petanks_frame(*b, now);
 }

@@ -6,6 +6,7 @@
 
 #include <cmath>
 
+#include "core/hold_or_tap.h"
 #include "core/config.h"
 #include "core/level_north.h"
 #include "core/nav_math.h"
@@ -15,14 +16,49 @@ using namespace e33::core;
 
 // ---- Settings ----
 
-TEST_CASE("defaults: Share is the mod button, PlayStation names, D-pad left free") {
+TEST_CASE("hold or tap: a tap goes to the game on release, a hold never does") {
+    HoldOrTap b;
+    CHECK_FALSE(b.update(0, true, false).hide);
+    CHECK(b.update(10, true, true).hide);
+    CHECK(b.update(100, true, true).hide);
+    auto o = b.update(120, true, false);  // let go early: a tap
+    CHECK_FALSE(o.hide);
+    CHECK(o.press);
+    CHECK_FALSE(b.update(120 + HoldOrTap::kTapMs, true, false).press);
+
+    CHECK(b.update(1000, true, true).hide);
+    int holds = 0;
+    for (uint64_t t = 1010; t < 2000; t += 10) {
+        o = b.update(t, t < 1500, true);  // no longer armed once the move is under way: still hidden
+        CHECK(o.hide);
+        CHECK_FALSE(o.press);
+        holds += o.held;
+    }
+    CHECK(holds == 1);
+    o = b.update(2000, true, false);
+    CHECK_FALSE(o.hide);
+    CHECK_FALSE(o.press);
+}
+
+TEST_CASE("hold or tap: a press begun while not armed is the game's throughout") {
+    HoldOrTap b;
+    CHECK_FALSE(b.update(0, false, true).hide);
+    for (uint64_t t = 10; t < 1000; t += 10) {
+        const auto o = b.update(t, true, true);
+        CHECK_FALSE(o.hide);
+        CHECK_FALSE(o.held);
+    }
+}
+
+TEST_CASE("defaults: Share is the mod button, PlayStation names") {
     const Config c = default_config();
     CHECK(c.mod_button == Button::Share);
     CHECK(c.hold_ms == 100);
     CHECK(c.button_name(Button::Cross) == "X");
     CHECK(c.commands_for_button(Button::R1) == std::vector{Command::NextItem});
     CHECK(c.commands_for_button(Button::DpadUp) == std::vector{Command::LedgeGuard});
-    CHECK(c.commands_for_button(Button::DpadLeft).empty());
+    CHECK(c.commands_for_button(Button::DpadLeft) == std::vector{Command::WhereAmI});
+    CHECK(c.commands_for_key('N') == std::vector{Command::WhereAmI});
     CHECK(c.commands_for_button(Button::DpadRight) == std::vector{Command::Objective});
     CHECK(c.commands_for_button(Button::DpadDown) == std::vector{Command::ScreenButtons});
     CHECK(c.commands_for_button(Button::Circle) == std::vector{Command::RepeatLast});
@@ -34,7 +70,7 @@ TEST_CASE("defaults: Share is the mod button, PlayStation names, D-pad left free
     CHECK_FALSE(c.announce_mod_layer);
     // X, Square and Triangle: exploring, then menus and battle.
     CHECK(c.commands_for_button(Button::Cross) == std::vector{Command::WhereIsItem, Command::Resource, Command::Hp});
-    CHECK(c.commands_for_button(Button::Square) == std::vector{Command::Guide, Command::Ap});
+    CHECK(c.commands_for_button(Button::Square) == std::vector{Command::Guide, Command::Ap, Command::Describe});
     CHECK(c.commands_for_button(Button::Triangle) == std::vector{Command::AutoWalk, Command::Mechanic});
     CHECK(c.commands_for_key(0xDC) == std::vector{Command::WhereIsItem, Command::Resource, Command::Hp});  // backslash
     CHECK(c.problems.empty());
@@ -340,4 +376,11 @@ TEST_CASE("navigation settings") {
     const Config m = parse_config("[navigation]\ndirections = north\n");
     CHECK(m.nav.directions == DirectionWords::Camera);
     CHECK(m.problems.size() == 1);
+}
+
+TEST_CASE("config: an older ini's own bindings win over a newer command's defaults") {
+    const Config c = parse_config("[controller_commands]\nhelp = dpad_left\n[keyboard_commands]\nhelp = n\n");
+    CHECK(c.commands_for_button(Button::DpadLeft) == std::vector{Command::Help});
+    CHECK(c.commands_for_key('N') == std::vector{Command::Help});
+    CHECK_FALSE(c.pad[static_cast<size_t>(Command::WhereAmI)].has_value());
 }

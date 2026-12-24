@@ -6,6 +6,7 @@
 //   assetdump list <filter...>            asset paths containing every filter (case-insensitive)
 //   assetdump dump <out dir> <filter...>  each matching asset as <out dir>/<path>.json
 //   assetdump raw <out dir> <filter...>   any matching packed file as it is (config .ini files)
+//   assetdump rawin <out dir> <list file> the packed files named in the list, as they are
 //   assetdump find <type> <filter...>     exports whose type contains <type>, one JSON line each on
 //                                         stdout (name, type, its properties); writes no files
 //
@@ -35,7 +36,7 @@ static string GameDir(string repo) {
     return dir;
 }
 
-if (args.Length < 2 || (args[0] != "list" && args[0] != "dump" && args[0] != "raw" && args[0] != "find" && args[0] != "findin" && args[0] != "grep" && args[0] != "mesh" && args[0] != "land")) {
+if (args.Length < 2 || (args[0] != "list" && args[0] != "dump" && args[0] != "raw" && args[0] != "rawin" && args[0] != "find" && args[0] != "findin" && args[0] != "grep" && args[0] != "mesh" && args[0] != "land")) {
     Console.Error.WriteLine("usage: assetdump list <filter...> | assetdump dump <out dir> <filter...>");
     return 2;
 }
@@ -76,6 +77,16 @@ if (args[0] == "raw") {
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllBytes(file, provider.SaveAsset(p));
         Console.WriteLine(file);
+    }
+    return 0;
+}
+
+if (args[0] == "rawin") {
+    foreach (var p in File.ReadLines(args[2]).Where(l => l.Length > 0)) {
+        if (!provider.Files.ContainsKey(p)) { Console.Error.WriteLine($"not found: {p}"); continue; }
+        var file = Path.Combine(args[1], p);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllBytes(file, provider.SaveAsset(p));
     }
     return 0;
 }

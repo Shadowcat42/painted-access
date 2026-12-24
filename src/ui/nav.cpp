@@ -225,7 +225,7 @@ std::string offset_words(const Player& p, const Vec3& to) {
 // ---- Categories ----
 
 // Marks aren't actors: the player's own spots (explore mode), listed from the marks file.
-enum Category { kEverything = 0, kPeople, kObjects, kExits, kEnemies, kTriggers, kMarks, kCategoryCount };
+enum Category { kEverything = 0, kPeople, kObjects, kExits, kEnemies, kTriggers, kPlaces, kMarks, kCategoryCount };
 static_assert(kCategoryCount == strings::categories.size());
 
 // Class name -> category, or -1. By name, not address: classes unload, and another can be made at
@@ -521,7 +521,7 @@ std::string label_for(Obj a, int cat) {
                 break;
             }
             if (engine::is_a(a, "BP_jRPG_SavePointDialog_C")) {
-                mb.add(strings::expedition_flag);
+                mb.add(places::flag_label(a));
                 break;
             }
             if (engine::is_a(a, "BP_GPE_InteractibleMovingPlatform_C")) {
@@ -650,12 +650,14 @@ struct Item {
     std::string group;  // enemies: the group they fight in
     int rank = 1;       // 0: can be walked to, 1: not known, 2: behind something shut, 3: no way
     double order = 0;   // within a rank: how far, by the way there where it's known
+    std::string place;  // a named place's id (places.cpp): where it is holds after its actor unloads
 };
 
 int g_category = kEverything;
 std::vector<Item> g_items;
 engine::Ref g_selected;
 int g_selected_mark = -1;  // a mark is selected (g_selected is then empty)
+std::string g_selected_place;  // a named place is selected (g_selected is its actor)
 
 // ---- Marks ----
 
@@ -729,11 +731,19 @@ bool lock_in_sight(Obj a) { return a && engine::is_a(a, "BP_FreeAimTarget_Button
 size_t g_reachable = 0;  // of g_items
 
 void scan(const Player& p) {
-    if (g_category == kMarks) {
+    if (g_category == kMarks || g_category == kPlaces) {
         g_items.clear();
+        g_reachable = 0;
+        if (g_category == kPlaces) {
+            for (const auto& pl : places::known()) {
+                Item it{pl.actor, kPlaces, pl.name, flat_distance(p.pos, pl.at)};
+                it.place = pl.id;
+                g_items.push_back(std::move(it));
+            }
+        }
         for (size_t i : g_marks.in_level(level_name())) {
             const auto& mk = g_marks.all()[i];
-            g_items.push_back({{}, kMarks, mk.name, flat_distance(p.pos, mark_pos(mk)), static_cast<int>(i)});
+            g_items.push_back({{}, g_category, mk.name, flat_distance(p.pos, mark_pos(mk)), static_cast<int>(i)});
         }
         std::sort(g_items.begin(), g_items.end(), [](const Item& a, const Item& b) { return a.distance < b.distance; });
         return;
@@ -757,7 +767,7 @@ void scan(const Player& p) {
     for (Obj a : actors) {
         const int cat = category_of(a);
         if (cat < 0) continue;
-        if (g_category == kEverything ? cat == kTriggers || cat == kMarks : cat != g_category) continue;
+        if (g_category == kEverything ? cat == kTriggers : cat != g_category) continue;
         const auto tp = find_target_point(a, p.pos);
         if (!tp) continue;
         const double d = flat_distance(p.pos, tp->pos);
@@ -842,14 +852,25 @@ void scan(const Player& p) {
 
 int selected_index() {
     for (size_t i = 0; i < g_items.size(); ++i) {
-        if (g_items[i].mark >= 0 ? g_items[i].mark == g_selected_mark : g_selected_mark < 0 && g_items[i].ref == g_selected) {
+        const Item& it = g_items[i];
+        if (it.mark >= 0 ? it.mark == g_selected_mark : !it.place.empty() ? it.place == g_selected_place : g_selected_mark < 0 && it.ref == g_selected) {
             return static_cast<int>(i);
         }
     }
     return -1;
 }
 
+// Where a named place is, its actor loaded or not.
+std::optional<Vec3> place_pos(const std::string& id) {
+    if (id.empty()) return std::nullopt;
+    for (const auto& pl : places::known()) {
+        if (pl.id == id) return pl.at;
+    }
+    return std::nullopt;
+}
+
 std::optional<Vec3> item_pos(const Player& p, const Item& it) {
+    if (!it.place.empty()) return place_pos(it.place);
     if (it.mark >= 0) {
         if (static_cast<size_t>(it.mark) >= g_marks.all().size()) return std::nullopt;
         return mark_pos(g_marks.all()[static_cast<size_t>(it.mark)]);
@@ -876,6 +897,7 @@ std::string describe_item(const Player& p, const Item& it) {
 void pick(const Item& it) {
     g_selected = it.ref;
     g_selected_mark = it.mark;
+    g_selected_place = it.place;
     g_selected_name = it.name;
     g_selected_category = it.category;
 }
@@ -884,7 +906,7 @@ void select(const Player& p, int index, bool with_category) {
     std::string text;
     if (with_category) {
         text = strings::category(strings::categories[static_cast<size_t>(g_category)], g_items.size());
-        if (g_category != kMarks && route::surveyed() && g_reachable < g_items.size()) {
+        if (g_category != kMarks && g_category != kPlaces && route::surveyed() && g_reachable < g_items.size()) {
             text = core::MessageBuilder().add(text).add(strings::within_reach(g_reachable)).build();
         }
     }
@@ -1044,6 +1066,7 @@ void delete_mark() {
     if (route::active()) route::stop();
     g_marks.remove(*i);
     g_selected_mark = -1;
+    g_selected_place.clear();
     g_selected = {};
     g_items.clear();
     log::write("marks", std::format("deleted \"{}\"", name));
@@ -1071,6 +1094,7 @@ bool objective_entrance(const Player& p, const std::optional<std::string>& text)
     if (!best) return false;
     g_selected = engine::ref(best);
     g_selected_mark = -1;
+    g_selected_place.clear();
     g_selected_name = entrance_label(best, p.pawn);
     g_selected_category = kExits;
     core::MessageBuilder mb;
@@ -1150,6 +1174,7 @@ void objective(const Player& p) {
     if (best) {
         g_selected = engine::ref(best);
         g_selected_mark = -1;
+        g_selected_place.clear();
         g_selected_name = std::string(strings::objective_target);
         g_selected_category = kTriggers;
         mb.add(strings::objective_place(offset_words(p, best_pos)));
@@ -1199,13 +1224,13 @@ void on_command(Command c) {
             }
             Obj a = engine::resolve(g_selected);
             const auto tp = a ? find_target_point(a, p->pos) : std::nullopt;
-            const auto pos = tp ? std::optional<Vec3>(tp->pos) : std::nullopt;
+            const auto pos = tp ? std::optional<Vec3>(tp->pos) : place_pos(g_selected_place);
             if (!pos) {
                 speech::speak(g_selected.p ? strings::target_gone : strings::nothing_selected, speech::Kind::Answer);
                 break;
             }
             log::write("nav", std::format("where: player {:.0f} {:.0f} {:.0f}, target {} at {:.0f} {:.0f} {:.0f}, camera yaw {:.0f}",
-                                          p->pos.x, p->pos.y, p->pos.z, engine::name(a), pos->x, pos->y, pos->z, p->yaw));
+                                          p->pos.x, p->pos.y, p->pos.z, a ? engine::name(a) : g_selected_place, pos->x, pos->y, pos->z, p->yaw));
             core::MessageBuilder mb;
             mb.add(g_selected_name);
             mb.add(offset_words(*p, *pos));
@@ -1226,7 +1251,8 @@ void on_command(Command c) {
                 break;
             }
             Obj target = engine::resolve(g_selected);
-            if (!target) speech::speak(g_selected.p ? strings::target_gone : strings::nothing_selected, speech::Kind::Answer);
+            if (const auto at = target ? std::nullopt : place_pos(g_selected_place)) route::start_point(*at, g_selected_name, walk, std::nullopt);
+            else if (!target) speech::speak(g_selected.p ? strings::target_gone : strings::nothing_selected, speech::Kind::Answer);
             else route::start(g_selected, g_selected_name, walk);
             break;
         }

@@ -34,6 +34,8 @@ enum class Command : uint8_t {
     Explore, DropMark, DeleteMark, RenameMark,
     ScreenButtons,
     Resource, Hp, Ap,
+    WhereAmI,
+    Describe,
     Count
 };
 
@@ -78,6 +80,7 @@ struct NavConfig {
     bool explore_traversal = true;   // ladders, ropes, grapples, jump spots, climbing walls
     ExplorePings explore_pings = ExplorePings::Together;
     bool explore_enemies = true;     // enemies to fight
+    bool explore_ways = true;        // at a fork, a sound towards each way on
     bool explore_breakables = true;  // crates, barrels and lamps that can be smashed (quieter)
 };
 
@@ -103,6 +106,7 @@ struct AssistConfig {
     bool enemies_stay = false;   // world enemies don't wander; they still chase if they notice you
     bool strike_ping = false;    // a ping from an enemy within strike reach
     Awareness awareness = Awareness::Normal;
+    bool jump_help = false;      // guide: holding X at a jump or climb does that one move for the player
 };
 
 struct Config {

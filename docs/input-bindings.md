@@ -33,7 +33,8 @@ names: X, Circle, Square, Triangle, Select, Start (the ini keeps its ids: cross,
 
 The player's own layout, made the defaults on 2026-12-12 (2026-12-17: Stop dropped, since guide
 and autowalk stop when pressed again; repeat moved to Circle; help left to the settings menu and F1).
-D-pad left is free. In the settings menu the commands are grouped: Navigation, Explore
+D-pad left is "where am I" (2026-12-23); an ini that already has another command there keeps it, and
+"where am I" then has only its key. In the settings menu the commands are grouped: Navigation, Explore
 and marks, Battle and menu pages, General.
 
 Each command works in one or more situations (`CommandContext`, `src/core/config.h`), and only one
@@ -49,7 +50,7 @@ common can share a button:
 Scanner, guide, autowalk, camera, ledge guard, objective, explore and mark commands: World. Next /
 previous fighter and detail: Battle and Menu (one set for both, the user's call, 2026-12-22; in a
 menu without buffers they do nothing). HP, AP and character gauge: Battle. What you have to spend:
-Menu, on the same pages. The rest work everywhere. A press
+Menu, on the same pages. Describe the weapon: Menu, with a weapon focused. The rest work everywhere. A press
 with nothing to do says nothing (also the user's call: those inputs are free for other commands
 there later); the log has "[input] nothing to do here for ...".
 
@@ -60,6 +61,7 @@ there later); the log has "[input] nothing to do here for ...".
 | where is it (selected item's distance and direction) | X | `\` |
 | guide me (spoken turns along the path; again to stop) | Square | Home |
 | autowalk (again to stop) | Triangle | End |
+| where am I: level, nearest used flag, ways on in sight | D-pad left | `N` |
 | facing (compass) | R3 | Insert |
 | snap camera to compass | right stick up | none |
 | snap camera left / right (next compass point) | right stick left / right | none |
@@ -76,6 +78,7 @@ there later); the log has "[input] nothing to do here for ...".
 | AP, in battle: the same way | Square | Home |
 | character gauge, in battle: the same way (Overcharge, Stains, Stance, Foretell, Rank, Mask) | Triangle | End |
 | what you have to spend, on the menu pages with buffers: see below | X | `\` |
+| describe the focused weapon: what its picture looks like (`src/ui/looks.cpp`) | Square | Home |
 | explore sounds on/off (wall hum and pings; docs/navigation.md, Explore mode) | right stick down | L |
 | drop mark (then type its name; Enter saves, Escape cancels) | none | K |
 | delete the selected mark (press twice) | none | J |

@@ -18,6 +18,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "core/traversal.h"
@@ -262,6 +263,10 @@ struct PlanRequest {
     // No goal: find everywhere that can be reached, nearest first, and what lies behind shut doors
     // after that. Asked with reached().
     bool survey = false;
+    // Only walking and stepping or dropping down: no jumps, climbs or traversal points. For the ways on
+    // from here (core/ways.h), which stops at `max_cost` cm of walking.
+    bool ground_only = false;
+    double max_cost = 1e18;
 };
 
 class Planner {
@@ -303,6 +308,15 @@ public:
     }
     bool exhausted() const { return req_.survey && status_ == PlanStatus::Found && !clipped_; }
     const P3& from() const { return req_.start; }
+    // Everywhere a ground_only survey has been, the start first, nearest first; and which of them can be
+    // walked between directly (pairs of indices). Reads nothing of the map: it may run on another thread.
+    struct Spot {
+        P3 at;
+        double cost = 0;  // cm to walk from the start
+        int parent = -1;  // the spot it was reached from
+        double drop = 0;  // cm fallen on the way from there
+    };
+    std::vector<Spot> spots(std::vector<std::pair<int, int>>& joined) const;
 
 private:
     // A survey goes everywhere that's open before it looks past any shut door.
@@ -375,6 +389,7 @@ private:
     size_t expansions_ = 0;
     bool clipped_ = false;
     std::unordered_map<uint64_t, std::vector<uint64_t>> by_column_;  // a survey's nodes
+    std::vector<std::pair<uint64_t, uint64_t>> stepped_;  // a ground_only survey's: walked between directly
     std::vector<Waypoint> raw_, route_;
     size_t si_ = 0, sj_ = 0, sbest_ = 0;  // smoothing progress
     PlanStatus final_ = PlanStatus::Idle;

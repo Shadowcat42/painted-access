@@ -78,6 +78,7 @@ core::Pcm tone_for(Cue c) {
         case Cue::Strike: return tones({{440, 440, 40, 10}, {880, 880, 60, 0}}, 0.5);      // a quick up-octave tap
         case Cue::Defend: return tones({{1000, 1000, 45, 0}});                              // one firm click
         case Cue::DefendJump: return tones({{500, 1100, 90, 0}});                           // a quick rise
+        case Cue::Way: return tones({{260, 520, 120, 0}, {520, 520, 110, 0}}, 0.45);         // a soft swell, up an octave
         default: return {};
     }
 }
@@ -109,6 +110,7 @@ std::string_view cue_id(Cue c) {
         case Cue::Strike: return "strike";
         case Cue::Defend: return "defend";
         case Cue::DefendJump: return "defend_jump";
+        case Cue::Way: return "way";
         default: return "?";
     }
 }

@@ -45,6 +45,8 @@ add_library(e33core STATIC
     src/core/level_north.cpp
     src/core/traversal.cpp
     src/core/navgrid.cpp
+    src/core/ways.cpp
+    src/core/places.cpp
     src/core/climb.cpp
     src/core/herd.cpp
     src/core/ledge_guard.cpp
@@ -57,6 +59,7 @@ add_library(e33core STATIC
     src/core/json.cpp
     src/core/update.cpp
     src/core/wav.cpp
+    src/core/weapon_looks.cpp
 )
 target_include_directories(e33core PUBLIC src)
 
@@ -75,8 +78,10 @@ add_executable(e33core_tests
     tests/test_attack_cue.cpp
     tests/test_settings_menu.cpp
     tests/test_explore.cpp
+    tests/test_ways.cpp
     tests/test_update.cpp
     tests/test_wav.cpp
+    tests/test_weapon_looks.cpp
 )
 target_include_directories(e33core_tests PRIVATE third_party/doctest)
 target_link_libraries(e33core_tests PRIVATE e33core)
@@ -109,6 +114,7 @@ add_library(paintedaccess SHARED
     src/ui/results.cpp
     src/ui/sheet.cpp
     src/ui/review.cpp
+    src/ui/looks.cpp
     src/ui/rest_point.cpp
     src/ui/merchant.cpp
     src/ui/curator.cpp
@@ -122,6 +128,7 @@ add_library(paintedaccess SHARED
     src/ui/petank.cpp
     src/ui/nav_route.cpp
     src/ui/explore.cpp
+    src/ui/places.cpp
     src/ui/assists.cpp
     src/ui/press_cue.cpp
     src/audio/audio.cpp

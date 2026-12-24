@@ -64,6 +64,10 @@ constexpr std::array<CommandDefault, kCommandCount> kCommands{{
     // The current character's, in battle.
     {"hp", Button::Cross, "\\", CommandContext::Battle},
     {"ap", Button::Square, "home", CommandContext::Battle},
+    // The level, the nearest place with a name, and the ways on from here (places.cpp).
+    {"where_am_i", Button::DpadLeft, "n", CommandContext::World},
+    // What the focused weapon looks like (looks.cpp).
+    {"describe", Button::Square, "home", CommandContext::Menu},
 }};
 
 // Ini ids. Xbox names are accepted as aliases for the same positions.
@@ -418,6 +422,7 @@ Config parse_config(std::string_view text) {
                 else bad(l, "use together or in_turn");
             }
             else if (key == "exploreenemies") set_flag(n.explore_enemies);
+            else if (key == "exploreways") set_flag(n.explore_ways);
             else if (key == "explorebreakables") set_flag(n.explore_breakables);
             else bad(l, "unknown setting");
         } else if (l.section == "assists") {
@@ -442,6 +447,7 @@ Config parse_config(std::string_view text) {
             else if (key == "strikereach") set_flag(a.strike_reach);
             else if (key == "enemiesstay") set_flag(a.enemies_stay);
             else if (key == "strikeping") set_flag(a.strike_ping);
+            else if (key == "jumphelp") set_flag(a.jump_help);
             else if (key == "enemyawareness") {
                 const std::string v = normalise(l.value);
                 if (v == "normal") a.awareness = Awareness::Normal;
@@ -577,6 +583,8 @@ std::string config_text(const Config& d) {
         "explore_people = " + flag(d.nav.explore_people) + "\n"
         "explore_exits = " + flag(d.nav.explore_exits) + "\n"
         "explore_traversal = " + flag(d.nav.explore_traversal) + "\n"
+        "# At a fork, one sound towards each way on in sight, one after another (way.wav).\n"
+        "explore_ways = " + flag(d.nav.explore_ways) + "\n"
         "# Enemies (strike.wav; strike_ping below plays it twice as fast once one is in reach).\n"
         "explore_enemies = " + flag(d.nav.explore_enemies) + "\n"
         "# Crates, barrels and lamps you can smash: a quieter knock (breakable.wav), after everything else.\n"
@@ -605,6 +613,9 @@ std::string config_text(const Config& d) {
         "# and take twice as long to notice you. none: they never notice you; walking into one, or\n"
         "# striking it, still starts the battle.\n"
         "enemy_awareness = " + std::string(awareness_id(d.assists.awareness)) + "\n"
+        "# With guide on, stand still at a jump or climb it names and hold X (Cross): that one move is\n"
+        "# done for you, then you have control again. A tap is your own jump, as always.\n"
+        "jump_help = " + flag(d.assists.jump_help) + "\n"
         "\n"
         "[updates]\n"
         "# When the game starts, ask GitHub whether a newer Painted Access is out, and if so show its\n"
@@ -625,7 +636,7 @@ std::string config_text(const Config& d) {
         "[controller_commands]\n"
         "# Hold the mod button and press one of these. none = unbound.\n"
         "# Commands that never work at the same time may share a button: one for exploring, and one for\n"
-        "# battles or menus (from next_fighter to mechanic, resource, hp and ap).\n";
+        "# battles or menus (from next_fighter to mechanic, resource, hp, ap and describe).\n";
     for (size_t i = 0; i < kCommandCount; ++i) {
         s += std::format("{} = {}\n", kCommands[i].id, d.pad[i] ? button_id(*d.pad[i]) : "none");
     }
