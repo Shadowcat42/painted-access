@@ -63,7 +63,7 @@ To install by hand instead, unzip `PaintedAccess-<version>.zip` into
 `Sandfall\Binaries\Win64\` in the game folder.
 
 `version.dll` goes next to the game's exe, because Windows looks for it there. Everything else is in
-the `paintedaccess` folder beside it: your settings, marks and log, the sounds, and this readme.
+the `paintedaccess` folder beside it: your settings, marks, hidden items and log, the sounds, and this readme.
 
 When you start the game, you should hear "Painted Access loaded."
 
@@ -101,8 +101,10 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 | Ledge guard on or off | D-pad up | F6 |
 | Explore sounds on or off | right stick down | L |
 | Make, rename or delete a mark | none | K, H or J |
+| Hide or unhide the selected person or thing | hold X for half a second | Delete |
 
-The scanner's categories are Everything, People, Objects, Exits, Enemies, Story triggers, Places and Marks.
+The scanner's categories are Everything, People, Objects, Exits, Enemies, Story triggers, Places, Marks and
+Hidden. Hidden lists what you've hidden in this level; it stays out of the other categories and the explore sounds.
 Places are the expedition flags you've used, by the name of their area, the exits you've seen, and your
 marks. With explore sounds on, a fork plays a sound towards each way on that's in sight.
 
@@ -165,6 +167,9 @@ copy of your sounds: unzipping over them replaces them.
 - Some screens and features were built from the game's data and haven't been met in play yet.
 - Routes sometimes fail or stop short, above all where there's a lot of climbing. If one does, a
   [bug report](https://github.com/Shadowcat42/painted-access/issues) with the log helps a lot.
+- The scanner takes a while to work out what you can walk to: often half a minute, and up to a few minutes in big
+  areas. It starts again when you've moved on. Until it's done, the order is partly a guess, and something you can't
+  get to may not say "no way found" yet. In a new place, standing still for a bit helps. You can use the scanner meanwhile.
 - The sound shortly before a hit (an assist) doesn't know every attack, so silence doesn't mean
   you're safe.
 - Many of the mod's sounds are placeholders. You can [use your own](#changing-the-sounds).

@@ -38,6 +38,7 @@ struct MoveLimits {
     double mantle_min = 50;           // ALS MantleComponent.GroundedTraceSettings.MinLedgeHeight
     double mantle_max = 250;          // ... MaxLedgeHeight
     double air_mantle_min = 0, air_mantle_max = 0;  // FallingTraceSettings: mantling in the air, above where the feet are then
+    double air_mantle_reach = 0;      // ... and how far in front of the body's middle: ReachDistance (this game: 70)
     double capsule_radius = 35;
     double capsule_half_height = 90;
     // PerchRadiusThreshold (ALS: 20): standing on an edge holds while the floor touches the capsule's

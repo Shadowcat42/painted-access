@@ -26,12 +26,23 @@ enum class Button : uint8_t {
 inline constexpr size_t kButtonCount = static_cast<size_t>(Button::Count);
 constexpr uint32_t bit(Button b) { return 1u << static_cast<unsigned>(b); }
 
+// What sets off a command while the mod button is held: a button pressed, or one held kChordHoldMs. The two are
+// separate bindings, so one button can have a command on each.
+struct Chord {
+    Button button{};
+    bool hold = false;
+    constexpr Chord() = default;
+    constexpr Chord(Button b, bool held = false) : button(b), hold(held) {}
+    friend constexpr bool operator==(const Chord&, const Chord&) = default;
+};
+inline constexpr uint64_t kChordHoldMs = 500;
+
 // Mod commands. Order matches strings::command_names.
 enum class Command : uint8_t {
     NextItem, PreviousItem, NextCategory, PreviousCategory, WhereIsItem,
     Guide, AutoWalk, Facing, SnapCamera, SnapCameraLeft, SnapCameraRight, LedgeGuard, Objective, Help, Settings, RepeatLast, ResetSpeech,
     NextFighter, PreviousFighter, NextLine, PreviousLine, Mechanic,
-    Explore, DropMark, DeleteMark, RenameMark,
+    Explore, DropMark, DeleteMark, RenameMark, HideItem,
     ScreenButtons,
     Resource, Hp, Ap,
     WhereAmI,
@@ -121,13 +132,14 @@ struct Config {
     AssistConfig assists;
     bool update_check = true;    // [updates] check: look for a new version when the game starts
     std::array<std::string, kButtonCount> button_names;      // what speech calls each button
-    std::array<std::optional<Button>, kCommandCount> pad{};  // chord button, pressed while the mod button is held
+    std::array<std::optional<Chord>, kCommandCount> pad{};   // pressed or held while the mod button is held
     std::array<int, kCommandCount> keys{};                   // virtual-key code, 0 = none
     std::vector<std::string> problems;                       // lines that could not be used, for the log
 
     std::string_view button_name(Button b) const { return button_names[static_cast<size_t>(b)]; }
     // Every command on this input; no two work in the same context.
-    std::vector<Command> commands_for_button(Button b) const;
+    std::vector<Command> commands_for_button(Chord c) const;
+    std::string chord_name(Chord c) const;  // "X", "hold X"
     std::vector<Command> commands_for_key(int vk) const;
 };
 
@@ -154,6 +166,8 @@ std::string_view button_id(Button b);
 std::string_view climb_guide_id(ClimbGuide g);  // its ini value
 std::string_view awareness_id(Awareness a);     // its ini value
 std::optional<Button> parse_button(std::string_view name);  // PlayStation or Xbox names
+std::string chord_id(Chord c);                              // "cross", "hold cross"
+std::optional<Chord> parse_chord(std::string_view name);
 std::optional<int> parse_key(std::string_view name);        // 0 for "none"
 std::string key_ini_name(int vk);
 // Unreal's key names: "Gamepad_FaceButton_Bottom" -> Cross. Triggers' axis names count too.

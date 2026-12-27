@@ -47,43 +47,102 @@ constexpr auto kOpenSettle = std::chrono::milliseconds(150);
 // The icon the map opens on is said after the opening line rather than over it.
 constexpr auto kOpening = std::chrono::milliseconds(1500);
 
-// The HUD's camp prompt (WBP_WorldMapPromptContainer): there once camping is unlocked, greyed while
-// it isn't possible (in the air, on water, an enemy within 10 m, some zones). The controller's tick
-// works that out and hands it to the UI manager, whose CanCamp is what the prompt shows; those calls
-// stay inside the game's scripts, so it's looked at 5 times a second.
-core::SettledFlag g_camp(1000);
+// The HUD's prompts for camping and for Esquie (WBP_WorldMapPromptContainer): each there once it's unlocked,
+// greyed while it isn't possible (camping: in the air, on water, an enemy within 10 m, some zones; Esquie: no
+// room for him, or riding, no ground to get off on; his third is for taking off and landing). The controller's tick works that out and hands it to the UI
+// manager, whose CanCamp and CanMount are what the prompts show; those calls stay inside the game's scripts, so
+// they're looked at 5 times a second.
+struct Prompt {
+    const char* what;     // for the log
+    const char* widget;
+    const char* can;      // the UI manager's flag
+    const char* action;
+    core::SettledFlag flag{1000};
+    bool button_said = false;
+    std::string last_why{};
+};
+Prompt g_camp{"camp", "WBP_TextualInputActionBinding_Camp", "CanCamp", "WorldMap_CampAction"};
+Prompt g_ride{"Esquie", "WBP_TextualInputActionBinding_Mount", "CanMount", "WorldMap_MountAction"};
+// Taking off or landing, whichever is next: the game's tick puts either answer in CanLand.
+Prompt g_land{"take-off/landing", "WBP_TextualInputActionBinding_TakeOffLand", "CanLand", "JumpAction"};
 
-void camp_tick() {
-    static uint64_t last = 0;
-    static bool button_said = false;
+// Whether the prompt's state is worth saying now, and which.
+std::optional<bool> prompt_frame(Prompt& p, const route::Body& body, uint64_t now) {
+    Obj hud = engine::obj_prop(body.controller, "ExplorationHUDWidget");
+    Obj overlay = engine::obj_prop(hud, "HUDOverlay");
+    Obj corner = engine::obj_prop(hud, "WorldMapHUDContainer");
+    Obj prompt = engine::obj_prop(engine::obj_prop(hud, "WBP_WorldMapPromptContainer"), p.widget);
+    const auto can = engine::bool_prop(engine::obj_prop(body.controller, "BP_WorldMapUIManager"), p.can);
+    const char* why = !can ? "can't be read" : !overlay || !corner || !prompt ? "not found"
+                      : hidden(overlay) || hidden(corner) ? "HUD hidden" : hidden(prompt) ? "not shown" : "";
+    if (why != p.last_why) {
+        p.last_why = why;
+        log::write("screen", std::format("{} prompt: {}", p.what, *why ? why : "on screen"));
+    }
+    if (*why) {
+        p.flag.interrupt();
+        return std::nullopt;
+    }
+    const auto say = p.flag.update(now, *can);
+    if (say) log::write("screen", std::format("{} prompt: {}", p.what, *say ? "possible" : "greyed"));
+    return say;
+}
+
+void say_prompt(Prompt& p, std::string_view words, bool with_button) {
+    std::string text(words);
+    if (with_button && !p.button_said) {
+        p.button_said = true;
+        if (const std::string key = bindings::for_action(p.action); !key.empty()) text = strings::binding(key, text);
+    }
+    speech::speak(text, speech::Kind::Event);
+}
+
+void prompts_tick() {
+    static uint64_t last = 0, swapped = 0;
+    static bool riding = false, flying = false, fly_buttons = false;
     const auto now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
     if (now - last < 200) return;
     last = now;
     const auto body = route::body();
-    if (!body || !route::quiet_reason(*body).empty()) return g_camp.interrupt();
-    if (!route::on_world_map(body->controller)) return g_camp.reset();  // in a level
-    Obj hud = engine::obj_prop(body->controller, "ExplorationHUDWidget");
-    Obj overlay = engine::obj_prop(hud, "HUDOverlay");
-    Obj corner = engine::obj_prop(hud, "WorldMapHUDContainer");
-    Obj prompt = engine::obj_prop(engine::obj_prop(hud, "WBP_WorldMapPromptContainer"), "WBP_TextualInputActionBinding_Camp");
-    const auto can = engine::bool_prop(engine::obj_prop(body->controller, "BP_WorldMapUIManager"), "CanCamp");
-    const char* why = !can ? "can't be read" : !overlay || !corner || !prompt ? "not found"
-                      : hidden(overlay) || hidden(corner) ? "HUD hidden" : hidden(prompt) ? "not unlocked" : "";
-    static std::string last_why;
-    if (why != last_why) {
-        last_why = why;
-        log::write("screen", std::format("camp prompt: {}", *why ? why : "on screen"));
+    if (!body || !route::quiet_reason(*body).empty()) {
+        g_camp.flag.interrupt();
+        g_ride.flag.interrupt();
+        g_land.flag.interrupt();
+        return;
     }
-    if (*why) return g_camp.interrupt();
-    const auto say = g_camp.update(now, *can);
-    if (!say) return;
-    log::write("screen", std::format("camp prompt: {}", *say ? "possible" : "greyed"));
-    std::string text(*say ? strings::can_camp : strings::cannot_camp);
-    if (*say && !button_said) {
-        button_said = true;
-        if (const std::string key = bindings::for_action("WorldMap_CampAction"); !key.empty()) text = strings::binding(key, text);
+    if (!route::on_world_map(body->controller)) {  // in a level
+        g_camp.flag.reset();
+        g_ride.flag.reset();
+        g_land.flag.reset();
+        return;
     }
-    speech::speak(text, speech::Kind::Event);
+    if (body->riding != riding || body->flying != flying) {  // the same prompts say the other thing now
+        riding = body->riding;
+        flying = body->flying;
+        swapped = now;
+        g_ride.flag.reset();
+        g_land.flag.reset();
+        if (flying && !fly_buttons) {  // the HUD's two prompts for the air, the first time
+            const std::string up = bindings::for_action("WorldMap_FlyMovementUpAction"), down = bindings::for_action("WorldMap_FlyMovementDownAction");
+            if (!up.empty() && !down.empty()) {
+                fly_buttons = true;
+                speech::speak(strings::sentences({strings::binding(up, strings::fly_up), strings::binding(down, strings::fly_down)}), speech::Kind::Event);
+            }
+        }
+    }
+    const bool just = swapped && now - swapped < 5000;
+    if (const auto say = prompt_frame(g_camp, *body, now)) say_prompt(g_camp, *say ? strings::can_camp : strings::cannot_camp, *say);
+    if (const auto say = prompt_frame(g_ride, *body, now)) {
+        // Just got on or off: that the other is possible goes without saying.
+        if (!(*say && just)) say_prompt(g_ride, riding ? (*say ? strings::can_dismount : strings::cannot_dismount) : (*say ? strings::can_ride : strings::cannot_ride), *say && !riding);
+    }
+    // For 3 s after take-off or landing the game itself refuses the other.
+    if (swapped && now - swapped < 3000) return g_land.flag.reset();
+    if (const auto say = prompt_frame(g_land, *body, now)) {
+        // The button the first time even so: it isn't said anywhere else.
+        if (*say && just && g_land.button_said) return;
+        say_prompt(g_land, flying ? (*say ? strings::can_land : strings::cannot_land) : (*say ? strings::can_take_off : strings::cannot_take_off), *say);
+    }
 }
 
 }  // namespace
@@ -143,7 +202,7 @@ std::string controls() {
 }
 
 void tick() {
-    camp_tick();
+    prompts_tick();
     if (!g_map.p) return;
     if (!live_map()) {
         // Closed. The widget is kept and activated again the next time.

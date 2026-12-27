@@ -34,6 +34,9 @@ inline constexpr std::string_view feature_focus = "menu reading";
 inline constexpr std::string_view feature_screens = "screen reading";
 inline constexpr std::string_view feature_battle = "battle reading";
 inline constexpr std::string_view feature_assists = "assists";
+inline constexpr std::string_view feature_boulders = "boulder sounds";
+inline constexpr std::string_view feature_volley = "beach volleyball";
+inline constexpr std::string_view feature_race = "the race";
 inline constexpr std::string_view feature_press_cue = "the dodge and parry cue";
 
 // Roles, appended after a control's label.
@@ -193,7 +196,8 @@ inline constexpr std::string_view side_right = "right";
 inline std::string sided(std::string_view side, std::string_view word) { return std::format("{} {}", side, word); }
 
 inline std::string numbered(std::string_view name, int n) { return std::format("{} {}", name, n); }
-inline std::string aim_point_gone(std::string_view name) { return std::format("{}, gone", name); }
+// The mod's number where the game numbers people of that name itself ("Gestral Kid 1").
+inline std::string own_number(std::string_view name, int n) { return std::format("{}, number {}", name, n); }
 // World free-aim targets by what they look like, from the class name (case-insensitive part),
 // checked in order (tools/assetdump/worldaim_survey.py lists every target class). Jar, Portier and
 // enemies use the game's own names instead.
@@ -223,7 +227,8 @@ inline std::string switches_to(std::string_view stance) { return std::format("sw
 inline std::string mask_steps(int n) { return n < 0 ? std::format("mask wheel back {}", -n) : std::format("mask wheel {}", n); }
 inline std::string generates(std::string_view stains) { return std::format("Generates {}", stains); }
 inline constexpr std::string_view mech_stance = "Stance";
-inline constexpr std::string_view mech_foretell = "Foretell";
+// Sciel's gauge counts her Sun, Moon and Twilight charges; Foretell itself is a status on enemies.
+inline constexpr std::string_view mech_charges = "Charges";
 inline constexpr std::string_view mech_perfection = "Rank";
 inline constexpr std::string_view mech_mask = "Mask";
 inline constexpr std::string_view mech_none = "none";
@@ -265,11 +270,11 @@ inline constexpr std::array<std::string_view, 20> xbox_buttons = {
     "right stick up", "right stick down", "right stick left", "right stick right"};
 
 // In core::Command order.
-inline constexpr std::array<std::string_view, 32> command_names = {
+inline constexpr std::array<std::string_view, 33> command_names = {
     "next item", "previous item", "next category", "previous category", "where is it",
     "guide me", "autowalk", "facing", "snap camera to compass", "snap camera left", "snap camera right", "ledge guard", "objective", "help", "settings", "repeat last line", "reset speech",
     "next fighter", "previous fighter", "next detail", "previous detail", "character gauge",
-    "explore sounds", "drop mark", "delete mark", "rename mark",
+    "explore sounds", "drop mark", "delete mark", "rename mark", "hide or unhide selected item",
     "buttons on this screen", "what you have to spend", "HP", "AP", "where am I", "describe the weapon"};
 
 inline constexpr std::string_view mod_layer = "mod";
@@ -389,7 +394,7 @@ inline constexpr std::string_view damage_instant = "instant";
 inline constexpr std::string_view unbound = "unbound";
 inline std::string milliseconds(int ms) { return std::format("{} milliseconds", ms); }
 inline std::string press_button_for(std::string_view what, std::string_view cancel) {
-    return std::format("Press a button for {}. {} cancels.", what, cancel);
+    return std::format("Press or hold a button for {}. {} cancels.", what, cancel);
 }
 inline std::string press_key_for(std::string_view what) {
     return std::format("Press a key for {}. Escape cancels, Backspace unbinds.", what);
@@ -432,7 +437,7 @@ inline std::string height(int m, bool up) { return std::format("{} {}", metres(m
 inline std::string facing(std::string_view compass) { return std::format("Facing {}", compass); }
 
 // Scanner categories, in the order next category cycles through them.
-inline constexpr std::array<std::string_view, 8> categories = {"Everything", "People", "Objects", "Exits", "Enemies", "Story triggers", "Places", "Marks"};
+inline constexpr std::array<std::string_view, 9> categories = {"Everything", "People", "Objects", "Exits", "Enemies", "Story triggers", "Places", "Marks", "Hidden"};
 inline std::string category(std::string_view name, size_t count) {
     return count ? std::format("{}, {}", name, count) : std::format("{}, none nearby", name);
 }
@@ -463,6 +468,17 @@ inline constexpr std::string_view map_close_first = "Close the map first.";
 // Camping, as the world map's prompt shows it. The button only the first time.
 inline constexpr std::string_view can_camp = "Can camp";
 inline constexpr std::string_view cannot_camp = "Can't camp";
+// Esquie, as the prompt beside it shows him.
+inline constexpr std::string_view can_ride = "Can summon Esquie";
+inline constexpr std::string_view cannot_ride = "Can't summon Esquie";
+inline constexpr std::string_view can_dismount = "Can dismount";
+inline constexpr std::string_view cannot_dismount = "Can't dismount";
+inline constexpr std::string_view can_take_off = "Can take off";
+inline constexpr std::string_view cannot_take_off = "Can't take off";
+inline constexpr std::string_view can_land = "Can land";
+inline constexpr std::string_view cannot_land = "Can't land";
+inline constexpr std::string_view fly_up = "up";
+inline constexpr std::string_view fly_down = "down";
 // The world map's bridges, switched on from one end.
 inline constexpr std::string_view bridge = "Bridge";
 inline constexpr std::string_view bridge_on = "activated";
@@ -494,16 +510,51 @@ inline constexpr std::string_view route_partial = "No full route found; going as
 inline constexpr std::string_view route_partial_looking = "No full route yet; going as far as I can.";
 inline constexpr std::string_view route_full_found = "Full route found.";
 inline constexpr std::string_view route_no_further = "Can't find a way any further.";
+// Something to smash shuts the only way: said when the route is found ("crate"), and at its end with where it is.
+inline std::string way_blocked(std::string_view what) { return std::format("The way there is blocked: {}. Going up to it.", what); }
+inline std::string blocks_the_way(std::string_view what, std::string_view where) { return std::format("In the way: {}, {}", what, where); }
+// What stops it there, on the world map.
+inline constexpr std::string_view rough_ground = "rough ground, can't be walked";
+inline constexpr std::string_view water_ahead = "water in the way";
+inline constexpr std::string_view deep_water_ahead = "deep water in the way";
+// Getting on or off Esquie with guide on.
+inline constexpr std::string_view new_route_riding = "Riding, new route";
+inline constexpr std::string_view new_route_walking = "On foot, new route";
+inline constexpr std::string_view new_route_flying = "Flying, straight to it";
+inline constexpr std::string_view new_route_landed = "Landed, new route";
+inline constexpr std::string_view no_autowalk_riding = "No autowalk while riding";
 // After route_no_further, when the target is overhead or underfoot: "it's 3 metres above".
 inline std::string target_height(int m, bool up) { return std::format("it's {} {}", metres(m), up ? above : below); }
+// Flying: the target's height from the player ("40 metres below"), being over it, and the player's own height.
+inline std::string height_off(int m, bool up) { return std::format("{} {}", metres(m), up ? above : below); }
+inline std::string flying_over(std::string_view name) { return std::format("Over {}", name); }
+// Something solid between the player and the target, in the air.
+inline std::string go_up(int m) { return std::format("Go up, about {}", metres(m)); }
+inline constexpr std::string_view high_enough = "High enough";
+inline constexpr std::string_view round_left = "Blocked ahead, go round to the left";
+inline constexpr std::string_view round_right = "Blocked ahead, go round to the right";
+inline constexpr std::string_view blocked_ahead = "Blocked ahead";
+inline std::string own_height(int m, bool water) { return std::format("{} above the {}", metres(m), water ? "water" : "ground"); }
 inline constexpr std::string_view move_failed = "That didn't work; trying another way.";
 inline constexpr std::string_view jump_help_failed = "That didn't work.";
 // Autowalk couldn't move on along a climbing wall: the player climbs on, with the ways said.
+// A falling boulder hit the climber: they drop to the ground.
+inline constexpr std::string_view knocked_off = "Knocked off.";
 inline constexpr std::string_view climb_yours = "Autowalk stopped on the wall; climbing is yours.";
 // Moves, as the guide names them. Buttons are the player's own button names.
 inline std::string drop_down(int m) { return std::format("drop down, about {}", metres(m)); }
 // Guide, when the player is held up at a step too high to walk up.
 inline std::string jump_step(std::string_view jump) { return std::format("jump up the step, {}", jump); }
+// Platforms that go to and fro, and wheels that turn (Gestral Beach). Guide, before a jump onto such a platform;
+// aboard; and on stepping onto a wheel.
+inline std::string when_platform(std::string_view move) { return std::format("when the platform is close, {}", move); }
+inline constexpr std::string_view ride_across = "ride across";
+inline std::string ride_then(std::string_view move) { return std::format("Ride across, then {}", move); }
+inline std::string_view spinning(bool right) { return right ? "Spinning, turning right" : "Spinning, turning left"; }
+// Fell where the game puts the player back at the start.
+inline constexpr std::string_view sent_back = "Back at the start";
+// A long fall onto something lower: how much height it lost.
+inline std::string fell(int m) { return std::format("Fell {}", metres(m)); }
 inline std::string climb_ledge(std::string_view jump) { return std::format("climb the ledge, {}", jump); }
 // over: something standing in the way rather than a gap.
 inline std::string jump_gap(std::string_view jump, bool over) { return std::format("{}, {}", over ? "jump over it" : "jump the gap", jump); }
@@ -652,7 +703,7 @@ inline std::string now(std::string_view what) { return std::format("Now: {}", wh
 inline constexpr std::string_view ledge_guard_on = "Ledge guard on.";
 inline constexpr std::string_view ledge_guard_off = "Ledge guard off.";
 inline constexpr std::string_view cues_off = "Navigation sounds are off in the settings.";
-inline constexpr std::array<std::string_view, 30> cue_names = {
+inline constexpr std::array<std::string_view, 39> cue_names = {
     "edge warning", "warning for a drop that sends you back to a checkpoint", "jump coming up", "ladder, rope, grapple or climbing wall coming up",
     "beacon, towards the next turn", "arrived",
     "climbing wall: a way on from your handhold, one each, panned left or right and higher for up",
@@ -665,7 +716,29 @@ inline constexpr std::array<std::string_view, 30> cue_names = {
     "explore: a Pétank, quicker while it runs", "explore: a Pétank's glowing base",
     "an enemy, from its direction: slow in explore, quicker from the assist once it's within strike reach",
     "assist: dodge or parry now", "assist: jump now",
-    "explore: a fork, one for each way on, from its direction"};
+    "explore: a fork, one for each way on, from its direction",
+    "narrow ground: the side you're drifting to, higher towards the edge", "a moving platform within a jump", "a moving platform leaving",
+    "climbing: a boulder falling from above, from the side it's on; its pitch drops until it reaches you", "climbing: a boulder has gone past you",
+    "beach volleyball: a ball on its way, from the side it will land on", "beach volleyball: a fireball, twice the damage",
+    "beach volleyball: four beats as the ball comes, the last as it comes into reach",
+    "beach volleyball: a beat with you in place to strike it straight ahead"};
+
+// ---- Beach volleyball ----
+inline std::string volley_start(int mine, int theirs) { return std::format("Your raft {}, enemy raft {}", mine, theirs); }
+inline std::string volley_raft(bool mine, int left) {
+    const std::string_view raft = mine ? "Your raft" : "Enemy raft";
+    return left > 0 ? std::format("{} {}", raft, left) : std::format("{} destroyed", raft);
+}
+
+// ---- The race on Gestral Beach ----
+inline constexpr std::string_view finish_line = "Finish line";
+// As the clock passes each medal's time: 0 gold, 1 silver, 2 bronze.
+inline std::string race_past(size_t medal) {
+    constexpr std::array<std::string_view, 3> medals = {"gold", "silver", "bronze"};
+    return std::format("Too late for {}", medals.at(medal));
+}
+inline constexpr std::string_view race_cancelled = "Race cancelled";
+inline std::string race_time(int seconds) { return seconds == 1 ? std::string("1 second") : std::format("{} seconds", seconds); }
 
 // ---- Explore mode ----
 inline constexpr std::string_view explore_on = "Explore sounds on.";
@@ -679,6 +752,11 @@ inline std::string delete_again(std::string_view name) { return std::format("Pre
 inline std::string mark_deleted(std::string_view name) { return std::format("{} deleted", name); }
 inline constexpr std::string_view no_mark_selected = "Select a mark first, in the Marks category.";
 inline constexpr std::string_view marks_unsaved = "Couldn't save the marks file.";
+// Taking one person or thing out of the lists and the explore sounds, and putting it back.
+inline std::string now_hidden(std::string_view name) { return std::format("{} hidden", name); }
+inline std::string now_unhidden(std::string_view name) { return std::format("{} unhidden", name); }
+inline std::string cant_hide(std::string_view name) { return std::format("{} can't be hidden", name); }
+inline constexpr std::string_view hidden_unsaved = "Couldn't save the hidden items file.";
 // The text prompt.
 inline constexpr std::string_view char_space = "space";
 inline constexpr std::string_view text_blank = "blank";

@@ -632,6 +632,7 @@ void on_focus_received(Obj self) {
     g_focus_seen = true;
     const Obj owner = owning_user_widget(self);
     if (is_selector_part(self, owner)) return;
+    if (tile_lists::on_focus(self, owner)) return;
     review::on_focus(self, owner);
     prompts::on_focus(self);
     rest_point::before_focus();
@@ -675,6 +676,7 @@ void on_focus_received(Obj self) {
 }
 
 void tick() {
+    if (Obj button = tile_lists::stuck()) on_focus_received(button);
     loadout::tick();
     if (g_held && std::chrono::steady_clock::now() - g_held->at > kHoldMax) release_held("page never activated");
     if (g_rescue_screen.p && std::chrono::steady_clock::now() >= g_rescue_at) rescue_focus();

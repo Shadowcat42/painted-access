@@ -87,11 +87,20 @@ private:
 std::string describe_offset(double dx, double dy, double dz, double camera_yaw_deg,
                             std::optional<double> compass_north = std::nullopt);
 
+// Where the scanner puts something it doesn't know the way to yet: the distance across (cm), plus three times the
+// height beyond 3 m. By distance across alone, someone in the street straight below a roof came before the grapple
+// point beside the player (Lumiere's rooftops, 2026-12-27).
+double unsettled_order(double flat, double dz);
+
 // Readable name from an engine object name: "BP_Chest_Regular_C_UAID_0017A0B1_123" -> "Chest Regular",
 // "NPC_GestralMerchant_2" -> "Gestral Merchant", "BP_JRPG_NPC_Dialog_NPC_Lumiere_Benoit_C" -> "Lumiere Benoit".
 std::string readable_name(std::string_view raw);
 // An encounter's enemy names, repeats counted, in first-seen order: {"Lancelier", "Portier",
 // "Lancelier"} -> "2 Lancelier, Portier". Empty names are skipped.
 std::string enemy_group(const std::vector<std::string>& names);
+// What to call a talking character: `own`, the name set for them, or the one the subtitles will show, from
+// `speakers`, who else than the party speaks in their conversation. Only a single speaker is surely them, and a
+// name that says less than their own ("Gestral" for "Gestral Kid") doesn't replace it.
+std::string talker_name(const std::string& own, const std::vector<std::string>& speakers);
 
 }  // namespace e33::core

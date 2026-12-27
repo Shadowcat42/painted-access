@@ -40,6 +40,10 @@ enum Event : int {
     kDoorMoved = 14,     // a door, gate or barrier finished moving (its timeline ended)
     kLevelPart = 15,     // a data layer changed: the game put in or took out a part of the level
     kPlatform = 16,      // a moving platform set off or stopped
+    kBoulder = 17,       // boulders dropped down a climbing wall
+    kLeaveSlots = 19,    // the Pictos page: a move sideways off an equipped slot
+    kLampLit = 40,       // the Lampmaster's Lamp Trial: one of its lamps flashed
+    kVolleyShot = 30,    // Gestral Beach volleyball: the enemy sent a ball
     kPreConstruct = 10,  // UserWidget::PreConstruct: chapter title cards, which no screen event announces
 };
 
@@ -111,6 +115,9 @@ void on_event(Obj self, int event_id) {
         case kPlatform:
             route::on_platform(self);
             break;
+        case kBoulder:
+            boulders::on_spawn(self);
+            break;
         case kActionBanner:
             battle::on_action_banner_hidden(self);
             break;
@@ -120,6 +127,11 @@ void on_event(Obj self, int event_id) {
         case kConstruct:
             cues::on_construct(self);
             battle::on_damage_popup(self);
+            race::on_construct(self);
+            volley::on_construct(self);
+            break;
+        case kVolleyShot:
+            volley::on_shot(self);
             break;
         case kSubtitle:
             screens::on_subtitle(self);
@@ -130,6 +142,12 @@ void on_event(Obj self, int event_id) {
         case kQteWindow:
             cues::on_qte_window(self);
             screens::on_appeared(self);
+            break;
+        case kLampLit:
+            cues::on_lamp_lit(self);
+            break;
+        case kLeaveSlots:
+            tile_lists::on_leave_slots(self);
             break;
         default:
             break;
@@ -155,13 +173,13 @@ void speak_help(const std::function<bool(core::Command)>& now = nullptr) {
         if (now && !now(c)) continue;
         if (!now && !core::overlap(where, core::CommandContext::World)) {
             std::string inputs;
-            if (g_config.pad[i]) inputs = std::string(g_config.button_name(*g_config.pad[i]));
+            if (g_config.pad[i]) inputs = g_config.chord_name(*g_config.pad[i]);
             if (g_config.keys[i]) inputs += (inputs.empty() ? "" : " or ") + core::key_spoken_name(g_config.keys[i]);
             auto& list = where == core::CommandContext::Battle ? battle : where == core::CommandContext::Menu ? menus : both;
             if (!inputs.empty()) append(list, strings::binding(inputs, name));
             continue;
         }
-        if (g_config.pad[i]) append(chords, strings::binding(g_config.button_name(*g_config.pad[i]), name));
+        if (g_config.pad[i]) append(chords, strings::binding(g_config.chord_name(*g_config.pad[i]), name));
         if (g_config.keys[i]) append(keys, strings::binding(core::key_spoken_name(g_config.keys[i]), name));
     }
     std::string text = strings::help_controller(g_config.button_name(g_config.mod_button), chords);
@@ -187,6 +205,7 @@ void apply_settings(const core::Config& c) {
     route::set_config(c);
     explore::set_config(c);
     assists::set_config(c);
+    volley::set_config(c);
     press_cue::set_config(c);
     audio::set_volume(c.nav.cue_volume / 100.0);
     std::ofstream out{g_ini_path, std::ios::binary | std::ios::trunc};
@@ -223,9 +242,10 @@ bool is_modifier(int vk) {
 core::MenuReply menu_event(const input::MenuEvent& e) {
     using core::Button;
     using core::MenuKey;
+    if (e.up && g_menu.capture() != core::Capture::PadButton) return {};
     switch (g_menu.capture()) {
         case core::Capture::PadButton:
-            if (e.pad) return g_menu.pad_button(e.button);
+            if (e.pad) return e.up ? g_menu.pad_up(e.button) : g_menu.pad_down(e.button, GetTickCount64());
             return e.vk == VK_ESCAPE ? g_menu.cancel() : core::MenuReply{};
         case core::Capture::Key:
             if (!e.pad) return is_modifier(e.vk) ? core::MenuReply{} : g_menu.key(e.vk);
@@ -278,6 +298,7 @@ void close_prompt(std::optional<std::string> result) {
 
 void prompt_event(const input::MenuEvent& e) {
     using core::Button;
+    if (e.up) return;
     if (e.pad) {
         if (e.button == Button::Cross) close_prompt(g_entry.text());
         else if (e.button == Button::Circle) close_prompt(std::nullopt);
@@ -302,6 +323,10 @@ void menu_frame() {
         return;
     }
     if (!g_menu_open) return;
+    if (const core::MenuReply r = g_menu.pad_time(GetTickCount64()); r.changed || !r.speech.empty()) {
+        if (r.changed) apply_settings(g_menu.config());
+        speech::speak(r.speech, speech::Kind::Answer);
+    }
     for (const auto& e : input::take_menu_events()) {
         const core::MenuReply r = menu_event(e);
         if (r.changed) apply_settings(g_menu.config());
@@ -328,7 +353,8 @@ core::CommandContext context_now() {
     s.map_screen = world_map::open();
     if (!s.buffers && !s.battle && !s.map_screen) {
         const auto b = route::body();
-        s.held = !b || !route::held_reason(*b).empty();
+        // The race's countdown holds the controls too, but guide and autowalk can be started in it.
+        s.held = !b || (!race::counting() && !route::held_reason(*b).empty());
     }
     return core::context_now(s);
 }
@@ -347,6 +373,17 @@ bool applies_in(core::Command c, core::CommandContext now) {
         case core::Command::Describe: return looks::available();
         default: return true;
     }
+}
+
+// Buttons whose held command works here: a press of these waits for the release. In battle, say, they don't.
+void tell_holdable() {
+    uint32_t buttons = 0;
+    const auto now = context_now();
+    for (size_t i = 0; i < core::kCommandCount; ++i) {
+        const auto& chord = g_config.pad[i];
+        if (chord && chord->hold && applies_in(static_cast<core::Command>(i), now)) buttons |= core::bit(chord->button);
+    }
+    input::set_holdable(buttons);
 }
 
 void run_commands() {
@@ -461,18 +498,24 @@ void timed(const char* what, std::string_view spoken, Fn&& fn) {
 // Commands run about every frame (5 ms), so a mod button press is acted on at once; the readers poll every
 // 100 ms, which is plenty for them and keeps the per-frame cost down.
 void on_tick() {
+    timed("classes", strings::feature_nav, [] { engine::classes_frame(); });  // first: the mapping gives it its time
     timed("commands", strings::feature_commands, [] { run_commands(); });
     timed("settings", strings::feature_settings, [] { menu_frame(); });
+    timed("race", strings::feature_race, [] { race::frame(); });  // before the route it affects
     timed("nav frame", strings::feature_nav, [] { nav::frame(); });
     timed("explore", strings::feature_explore, [] { explore::frame(); });
     timed("places", strings::feature_places, [] { places::frame(); });
     timed("combat cues", strings::feature_combat_cues, [] { cues::frame(); });
     timed("press cue", strings::feature_press_cue, [] { press_cue::frame(); });
     timed("assists", strings::feature_assists, [] { assists::frame(); });
+    timed("boulders", strings::feature_boulders, [] { boulders::frame(); });
+    timed("volley", strings::feature_volley, [] { volley::frame(); });
+    timed("focus", strings::feature_focus, [] { tile_lists::frame(); });
     static auto last = std::chrono::steady_clock::time_point{};
     const auto now = std::chrono::steady_clock::now();
     if (now - last < std::chrono::milliseconds(100)) return;
     last = now;
+    timed("commands", strings::feature_commands, [] { tell_holdable(); });
     timed("input type", strings::feature_input_type, [] { bindings::keyboard(); });  // logs each switch
     timed("focus", strings::feature_focus, [] { focus::tick(); });
     timed("screens", strings::feature_screens, [] { screens::tick(); });
@@ -510,8 +553,11 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     route::set_config(config);
     explore::set_config(config);
     assists::set_config(config);
+    volley::set_config(config);
     press_cue::set_config(config);
     nav::set_marks_path(ini_path.parent_path() / "paintedaccess_marks.txt");
+    nav::set_hidden_path(ini_path.parent_path() / "paintedaccess_hidden.txt");
+    nav::set_numbers_path(ini_path.parent_path() / "paintedaccess_numbers.txt");
     route::set_spots_path(ini_path.parent_path() / "paintedaccess_spots.txt");
     engine::watch_function("BP_OnFocusReceived", kFocusReceived);
     engine::watch_function("BP_OnActivated", kActivated);
@@ -537,6 +583,8 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     engine::watch_function("OnDataLayerStateChanged", kLevelPart);
     engine::watch_function("OnPlatformMovementStart", kPlatform);
     engine::watch_function("OnPlatformMovementEnd", kPlatform);
+    engine::watch_function("SpawnBoulder", kBoulder);  // by its timer; the very first is unseen by the hook
+    engine::watch_function("ShootProjectile", kVolleyShot);  // on a timer, so it passes through
     // Popups are created and added to the viewport, so their Construct event passes through the
     // hook (every Blueprint widget's does; on_construct checks the class). The QTE ring's appear
     // animation ends through an animation delegate, which also passes through it.
@@ -550,6 +598,11 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     engine::watch_function("OnSubtitleWidgetCreated_BP", kSubtitle);
     engine::watch_function("BndEvt__BP_jRPG_Character_World_BP_FallDetectorComponent_K2Node_ComponentBoundEvent_2_OnKillByFallDetected__DelegateSignature", kFallKill);
     engine::watch_function("BndEvt__BP_jRPG_MapTeleportPoint_TeleportBox_K2Node_ComponentBoundEvent_0_ComponentBeginOverlapSignature__DelegateSignature", kEntrance);
+    // The Pictos page's own navigation, run when a move leaves an equipped slot sideways.
+    engine::watch_function("DoCustomNavigationPictoSlots", kLeaveSlots);
+    // The Lamp Trial: the ritual's sequence calls these once per flash (the Alpha has its own).
+    engine::watch_function("Idle2LampEvent", kLampLit);
+    engine::watch_function("FXLampPuzzle_EventKey", kLampLit);
     // Not BP_OnHovered: it fires for whatever the mouse pointer rests on, which doubled every line.
     engine::set_event_handler(on_event);
     engine::set_tick_handler(on_tick, 5);  // ~every frame (the hook fires many times per frame); see on_tick

@@ -87,6 +87,7 @@ HitPopup take_popups(void* stats) {
 // A status as its icon shows it: the name, and the number some icons carry. Burn, Blight and
 // Barbapapa put a counter widget (WBP_Buff_*StackCounter, in the slot's Overlay_CustomizationContainer)
 // on their icon; its TextBlock_Count shows the stack total only when it is over 1 (UpdateCount).
+// Foretell's (WBP_BuffWidget_Foretell) is named TextBlock_Counter and always shows. No other buff has one.
 // No icon or panel shows turns left (WBP_jRPG_BuffSlot is an icon; WBP_BuffInfoPanel shows name,
 // stat arrows and description), so turns are never read.
 struct Status {
@@ -99,6 +100,7 @@ std::string icon_count(Obj slot) {
     for (Obj child : panel_children(engine::obj_prop(slot, "Overlay_CustomizationContainer"))) {
         if (!child || hidden(child)) continue;
         Obj text = engine::obj_prop(child, "TextBlock_Count");
+        if (!text) text = engine::obj_prop(child, "TextBlock_Counter");
         if (text && !hidden(text)) return text_of(text);
     }
     return {};
@@ -119,6 +121,14 @@ std::vector<Status> shown_statuses(Obj stats) {
 }
 // Per fighter (stats component): the statuses last seen, to announce what's gained and what ends.
 std::unordered_map<void*, std::vector<Status>> g_statuses;  // keyed by stats component pointer, validated each tick
+// A status whose number is still moving, by buff: said once it holds, so a skill that spends one
+// Foretell per hit gives where it ends, not a countdown.
+struct MovingCount {
+    std::string count;
+    Clock::time_point since{};
+};
+std::unordered_map<void*, MovingCount> g_moving_counts;
+constexpr auto kCountSettle = std::chrono::milliseconds(500);
 
 struct CharInfo {
     std::string name;
@@ -501,10 +511,26 @@ void check_statuses(Obj manager) {
                 return nullptr;
             };
             core::MessageBuilder mb;
-            // Gained, or its icon's number changed ("Burn 5" after "Burn 3").
+            // Gained, or its icon's number changed ("Burn 5" after "Burn 3") and has settled.
+            std::vector<Status> said;
             for (const Status& x : now) {
                 const Status* was = find(it->second, x.buff);
-                if (!was || was->count != x.count) mb.add(x.spoken());
+                if (was && was->count == x.count) {
+                    g_moving_counts.erase(x.buff);
+                    said.push_back(x);
+                    continue;
+                }
+                if (!x.count.empty()) {
+                    MovingCount& m = g_moving_counts[x.buff];
+                    if (m.count != x.count) m = {x.count, Clock::now()};
+                    if (Clock::now() - m.since < kCountSettle) {
+                        if (was) said.push_back(*was);
+                        continue;
+                    }
+                    g_moving_counts.erase(x.buff);
+                }
+                mb.add(x.spoken());
+                said.push_back(x);
             }
             for (const Status& x : it->second) if (!find(now, x.buff)) mb.add(strings::status_ended(x.name));
             if (!mb.empty()) {
@@ -512,6 +538,7 @@ void check_statuses(Obj manager) {
                 log::write("battle", std::format("status {}", line));
                 speech::speak(line, speech::Kind::Event);
             }
+            now = std::move(said);
         }
         g_statuses[stats.p] = std::move(now);
     }
@@ -858,7 +885,7 @@ std::string mechanic_line(Obj fighter) {
             if (!n.empty() && n != "0") mb.add(strings::charge(kind, n));
         }
         const std::string list = mb.build();
-        return named(strings::mech_foretell, list.empty() ? strings::mech_none : std::string_view(list));
+        return named(strings::mech_charges, list.empty() ? strings::mech_none : std::string_view(list));
     }
     if (engine::is_a(mech, "WBP_Perfection_Letter_Gauge_C")) {
         const std::string_view rank = pick(strings::ranks, engine::byte_prop(engine::obj_prop(mech, "PerfectionComponent"), "CurrentRank").value_or(0));
@@ -995,6 +1022,7 @@ void on_review_inner(core::Command c) {
         }
         g_review.fighter = engine::ref(fighters[k]);
         g_review.line = 0;
+        if (cues::battle_aiming()) cues::choose_aim_line(fighters[k], 0);
         if (moving_fighter || it == fighters.end()) {
             core::MessageBuilder mb;
             if (fighters[k] == engine::resolve(g_hud)) mb.add(strings::damage_log);
@@ -1008,9 +1036,11 @@ void on_review_inner(core::Command c) {
     }
     Obj f = engine::resolve(g_review.fighter);
     const auto lines = buffer_lines(f, manager);
+    if (cues::battle_aiming()) g_review.line = cues::aim_line(f);  // a spent target shifts the lines
     if (c == core::Command::NextLine && g_review.line + 1 < lines.size()) ++g_review.line;
     if (c == core::Command::PreviousLine && g_review.line > 0) --g_review.line;
     g_review.line = std::min(g_review.line, lines.size() - 1);
+    if (cues::battle_aiming()) cues::choose_aim_line(f, g_review.line);
     log::write("battle", std::format("review line {} -> \"{}\"", g_review.line, lines[g_review.line]));
     speech::speak(lines[g_review.line], speech::Kind::Answer);
 }
@@ -1038,6 +1068,7 @@ void reset_battle() {
     g_instant_word.clear();
     g_skill_buffers.clear();
     g_statuses.clear();
+    g_moving_counts.clear();
     g_banner_said.clear();
     g_banner_gone.clear();
     g_tooltip_name.clear();
@@ -1175,7 +1206,6 @@ bool active() {
     return manager && !engine::obj_array_prop(manager, "Enemies").empty();
 }
 Obj manager() { return active() ? engine::resolve(g_manager) : Obj{}; }
-size_t reviewed_line() { return g_review.line; }
 Obj reviewed_fighter() {
     Obj f = engine::resolve(g_review.fighter);
     return engine::is_a(f, "BP_jRPG_Character_Battle_Base_C") ? f : Obj{};

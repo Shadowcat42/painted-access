@@ -28,6 +28,12 @@ enum class Cue : uint8_t {
     Strike, Defend, DefendJump,
     // Explore: a way on from a fork.
     Way,
+    // Narrow ground: the side the player has drifted to (a loop). A moving platform within a jump, and leaving.
+    Balance, PlatformNear, PlatformAway,
+    // A climb with falling boulders: one coming down (a loop), and gone past.
+    Boulder, BoulderPast,
+    // Beach volleyball: a ball sent, a fireball, its beats as it comes, and those where the player stands in its way.
+    Ball, FireBall, BallBeat, BallHere,
     Count
 };
 inline constexpr size_t kCueCount = static_cast<size_t>(Cue::Count);
@@ -42,10 +48,10 @@ void set_volume(double volume);  // 0..1, from the next cue on
 // gain 0..1 on top of the cue volume (pings quieter with distance).
 void play(Cue c, float pan = 0, float pitch = 1, float gain = 1);
 
-// Looping sounds (explore mode's wall hum): slot 0..kLoopSlots-1 plays cue c over and over, at
+// Looping sounds (explore mode's wall hum in slots 0-3, the balance tone in 4, falling boulders in 5-7): slot 0..kLoopSlots-1 plays cue c over and over, at
 // gain (0 = silent), pan and pitch, until changed. Call again whenever any of them changes; the
 // voice starts on the first call with gain above 0. stop_loops silences every slot.
-inline constexpr size_t kLoopSlots = 4;
+inline constexpr size_t kLoopSlots = 8;
 void set_loop(size_t slot, Cue c, float gain, float pan, float pitch);
 void stop_loops();
 

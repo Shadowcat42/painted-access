@@ -118,7 +118,7 @@ TEST_CASE("settings menu: button names switch every button's name") {
 
 TEST_CASE("settings menu: binding a chord swaps with the command that had it") {
     auto m = in_group(5, 0);  // controller commands, navigation: first is next item (R1)
-    CHECK(m.press(MenuKey::Confirm).speech == "Press a button for Next item. Select cancels.");
+    CHECK(m.press(MenuKey::Confirm).speech == "Press or hold a button for Next item. Select cancels.");
     CHECK(m.capture() == Capture::PadButton);
     const auto r = m.pad_button(Button::L1);  // previous item's
     CHECK(r.changed);
@@ -126,6 +126,46 @@ TEST_CASE("settings menu: binding a chord swaps with the command that had it") {
     CHECK(m.config().pad[idx(Command::NextItem)] == Button::L1);
     CHECK(m.config().pad[idx(Command::PreviousItem)] == Button::R1);
     CHECK(m.capture() == Capture::None);
+}
+
+TEST_CASE("settings menu: a hold is a binding of its own") {
+    auto m = in_group(5, 0);
+    m.press(MenuKey::Confirm);
+    CHECK(m.pad_up(Button::Cross).speech.empty());  // the X that chose the command, let go
+    CHECK(m.pad_down(Button::L1, 1000).speech.empty());
+    CHECK(m.pad_time(1000 + kChordHoldMs - 1).speech.empty());
+    auto r = m.pad_time(1000 + kChordHoldMs);
+    CHECK(r.changed);
+    CHECK(r.speech == "hold L1");
+    CHECK(m.config().pad[idx(Command::NextItem)] == Chord(Button::L1, true));
+    CHECK(m.config().pad[idx(Command::PreviousItem)] == Button::L1);  // kept
+    CHECK(m.pad_up(Button::L1).speech.empty());
+
+    m.press(MenuKey::Confirm);  // the hold X that hide has: they swap
+    m.pad_down(Button::Cross, 3000);
+    CHECK(m.pad_time(4000).speech == "hold X, Hide or unhide selected item now on hold L1");
+
+    m.press(MenuKey::Confirm);  // let go early: a press
+    m.pad_down(Button::R1, 5000);
+    CHECK(m.pad_time(5100).speech.empty());
+    CHECK(m.pad_up(Button::R1).speech == "R1");
+
+    m.press(MenuKey::Confirm);
+    CHECK(m.pad_down(Button::Share, 6000).speech == "Cancelled");
+    CHECK(m.capture() == Capture::None);
+    m.press(MenuKey::Confirm);
+    m.pad_down(Button::L2, 7000);
+    m.cancel();
+    CHECK(m.pad_time(9000).speech.empty());
+}
+
+TEST_CASE("settings menu: the mod button takes a held binding's button too") {
+    auto m = in_category(1);
+    m.press(MenuKey::Confirm);
+    const auto r = m.pad_down(Button::Cross, 0);  // at once: a mod button isn't held or pressed
+    CHECK(r.changed);
+    CHECK(m.config().pad[idx(Command::HideItem)] == Chord(Button::Share, true));
+    CHECK(m.config().pad[idx(Command::WhereIsItem)] == Button::Share);
 }
 
 TEST_CASE("settings menu: a battle command may share a world command's button") {
@@ -187,6 +227,7 @@ TEST_CASE("config text: what the menu writes reads back the same") {
     c.nav.directions = DirectionWords::Compass;
     c.pad[idx(Command::DropMark)] = Button::RStickDown;
     c.pad[idx(Command::Explore)].reset();  // right stick down's default
+    c.pad[idx(Command::Help)] = Chord(Button::DpadLeft, true);
     c.read_dialogue = false;
     c.keys[idx(Command::Settings)] = 'M';
     const Config r = parse_config(config_text(c));
@@ -223,7 +264,7 @@ TEST_CASE("settings menu: speech switches and the sound glossary") {
     g.open();
     for (int i = 0; i < 7; ++i) g.press(MenuKey::Down);
     const auto cat = g.press(MenuKey::Confirm);
-    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 30");
+    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 39");
     g.press(MenuKey::Down);
     const auto r = g.press(MenuKey::Confirm);
     CHECK(r.play_cue == 1);

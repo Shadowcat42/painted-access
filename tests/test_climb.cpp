@@ -81,6 +81,26 @@ TEST_CASE("walls that fork are left to the player") {
     }
 }
 
+TEST_CASE("a wall got on in the middle, with a top at each end, is two climbs") {
+    // The race on Gestral Beach: 0 left top - 1 - 2 bottom - 3 right top.
+    auto h = chain({{0, -150, 360}, {0, -100, 200}, {0, 0, 0}, {0, 100, 200}});
+    h[0].top = h[2].bottom = h[3].top = true;
+    const auto p = single_path_climbs(h);
+    REQUIRE(p.size() == 4);
+    size_t from_bottom = 0;
+    for (const auto& c : p) {
+        const bool up = c.holds.front() == 2;
+        from_bottom += up;
+        CHECK(up != (c.holds.back() == 2));
+        CHECK(exits_up(h[c.holds.back()]) == up);
+        CHECK(c.holds.size() == (c.holds.front() == 0 || c.holds.back() == 0 ? 3 : 2));
+    }
+    CHECK(from_bottom == 2);
+    // A bottom hold passed on the way up isn't one.
+    h[3].pos.z = -200;
+    CHECK(single_path_climbs(h).empty());
+}
+
 TEST_CASE("separate walls are found separately, and one-way links count both ways") {
     std::vector<Hold> h(4);
     h[0].links = {1};  // only one way in the data

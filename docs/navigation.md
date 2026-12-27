@@ -327,6 +327,7 @@ holds; links in the data all go both ways):
 
 - Walls with a single way through (a chain, no hold with more than two links, its two ends its
   only entry holds) become links both ways, from one end's `EnterExitLocation` to the other's.
+  A wall got on in the middle, at a bottom hold with both ways on going up, is two climbs (only Gestral Beach's race has one).
   The log says `N climbing-wall handholds loaded; M walls with a single way through`.
 - Autowalk walks into the entry hold's trigger, turns the camera to the hold's yaw (facing the
   wall), presses Square, then on each hold points the stick at the next one on screen, and at
@@ -462,6 +463,15 @@ assets/doors/manor and all); untested in game.
   Grilles in one place are one gate ("partly open" while some are shut).
 - **Switches** (`BP_InteractionObject_Lever`): in the manor a pan, a bust, a candlestick, ornaments
   and a book. Named by their model (`strings::switch_meshes`); `HasActivatedGPEs` is "used".
+- **Fake walls** (the manor): checked in play by the user (reported 2026-12-25): guide's routes go through them as if
+  they weren't there. Whether that gives a secret away is the user's to decide.
+  The one looked at in the data (Manor_Main_WP, about 809 8781 1580, upper landing) is a painting: two planes, 2.6 by
+  2.7 m, that ignore `Pawn`, in an `SM_Frame_B` like the others. Its picture (`MI_Painting_Levels_H_E`) also hangs in
+  two other places, so nothing in the picture, frame or its lamp marks it (20 of 112 frames have a lamp near). No prompt, sound
+  or effect was found within 6 m. Low wood panelling runs across under it, so it takes a jump or mantle.
+- **Giant Bell Alley's bell** (`BP_GPE_MovingBell`): scenery, from its script and settings (2026-12-25). Bell and clapper
+  have no collision, so it can't block or hit anything. It swings, and rings after one to three swings until the
+  Sakapatate there (`LD_BattleSakapatate`) has been fought; then it only swings.
 - The end of a door's timeline passes the hook: the ground is mapped afresh and the state said.
 - **Siege doors** (`BP_GPE_SiegeDoor`, 2026-12-21, theoretical: not tried in the game): two in the Forgotten
   Battlefield, 9.4 m apart, listed as one door; one in the Monolith's climb. Each swings 90 degrees on a
@@ -510,7 +520,14 @@ straight distance, so the player tried one after another and never picked the re
 - `PlanRequest::survey`: a search with no goal. It goes everywhere, nearest first, and then past shut
   doors (`kCostShut`), noting the first one on the way. `Planner::reached(spot, radius, height)`
   answers from it; `exhausted()` says it saw everything rather than stopping at 160 m or 60,000 places.
-- `survey_frame` runs it while no route is being searched for: 2 ms, at most every 10 ms. It starts
+- **Reading the links** (`keep_map`, every 10 s) asks for about a dozen classes, most of them not loaded in any one level.
+  `engine::find_class` used to walk every object for each of those, comparing names as text, again every 60 s, all in
+  one tick: 0.2 to 0.6 s with the game standing still, once a minute, not in battles but as one ended (2026-12-25). Now
+  `core::ClassIndex` lists the loaded classes, and `engine::classes_frame` keeps it current: 1 ms in 10 out of the
+  mapping's share, telling a class by its own class's pointer, then 2 s of rest. A class asked for the first time and
+  not in the list still gets one full walk at once. Log: `looked for class`, `the background look for new classes`,
+  `reading the level's links took` (a new longest). Not tried in the game yet.
+- `survey_frame` runs it while no route is being searched for: 4 ms (2 until 2026-12-25), at most every 10 ms. It starts
   again when the ground changes, a link appears or goes, the player is 5 m (or 2 m of height) from
   where it began, or they stand somewhere it didn't reach. The last finished one keeps answering, but
   "no way" is only said while nothing has changed since.
@@ -522,9 +539,22 @@ straight distance, so the player tried one after another and never picked the re
 - **Big enemies**: a target's height is its body's middle, and a route has to end within 1.9 m under
   it. A Luster's is 1.93 m up, so no floor under it counted and three searches (15, 15 and 8 s) went
   through everything in range. `at_person_height` lowers bodies taller than a person's.
+- **People behind something, and wide ones** (2026-12-25, not tried in the game yet): a route had to end within 150 cm of a character's
+  middle. Limonsol sits behind a table with an invisible wall in front (a generated box at -1023 1352), so nobody gets
+  nearer than 199: two guides, 21 s and 7 s, ended in "no way" on open ground, and the scanner had them after everyone
+  reachable. The game offers to talk once the player overlaps the person's `InteractionRange` sphere (200 cm for most; set from
+  `InteractionRadius`), so a route to someone may end where the two touch (`core::talk_radius`), and where that sphere is off
+  to one side it's the goal. Others by both bodies' width (`core::reach_radius`): the widest gestrals are 220 cm in radius.
+  In that log the game offered it from 387 cm.
 - `reach_of`: Yes (with the walking cost), Unknown, Shut (with the door), No. The scanner sorts by
   that, then by walking cost or distance. Nothing is hidden: the map can be wrong. Guide and
   autowalk say what's in the way first; asked again within 15 s they go as far as they can.
+- **Not known yet** (2026-12-27; played the same day on Lumière's rooftops, where it worked): sorted by `core::unsettled_order`, the distance across plus three times the
+  height beyond 3 m; by distance across alone, the street 20 m under Lumière's rooftops was mixed in with the grapple points.
+  Not while flying or on the world map. Checked on an offline copy (`assets/levels/lumiere`, `sim.exe scan x y z name`):
+  from five grapple landings the nearest grapple points come first once the survey has got to them. The copy lacks the opening garden's floor.
+  Known and left as it is: the last finished survey still answers after a scene or a descent, so on the street after Sophie's scene
+  grapple points 91 and 118 m off came before things 3 m away, for about ten seconds.
 - **Walked ground is proof** (`NavGrid::add_trail`): each 50 cm step the player makes on the ground is
   a way both ways, whatever the traces say, kept until the level changes. Not on things that move. A
   gate that shuts drops the steps within 2.5 m. Walking where the survey saw no way is logged with
@@ -539,6 +569,11 @@ straight distance, so the player tried one after another and never picked the re
 - Two crouching flaws found on the way, by reading: while the player crouched, their crouched size was
   taken for the standing one (`standing_half_height`), and the room check asked 112 cm for a 106 cm
   body (that passage has about 115). `core::body_check` now sizes the check in one place.
+
+- **After a warp** (2026-12-25, not tried in the game yet): the survey under way and the last finished one are dropped and a new one begins
+  where the player is (`core::WarpWatch`; log: "moved without walking"). Golgra took the player from her house to the
+  arena, 73 m, during a survey that ran for 214 s, and until a new one was well on its way, people 58 to 147 m away came
+  before Limonsol at 18 m. Until the new one gets anywhere the list goes by straight distance.
 
 ### Keeping the map true (2026-12-20, not tried in the game yet)
 
@@ -729,6 +764,57 @@ beside it, so at an edge the two can differ.
 The scanner learned `BP_MantaRay_Spline` because it names `BPI_Interaction`, but it doesn't answer
 `OnInteractionRequested`; `learn_usable` now asks for that.
 
+### Crates that shut the way (2026-12-25, played the same day)
+
+A chest over Gestral Village (-3630 13826 1682) is on a path the game closes with stacks of crates and barrels, at
+z 960, 1260 and 1660. The map knew them as solid, so guide ended at the rock under the chest with "can't find a way".
+
+- When a search has been everywhere it could (not when it was cut short) and met some `BP_EnviroDestructible_Props_C`
+  that still stand, it looks once more with them all ignored (`look_past_crates`). That map is `NavGrid::over`:
+  the real one with only the crates' columns, and the steps and jumps near them, looked at afresh. The real map isn't changed.
+- `core::blocked_by` finds the first crate in that route and ends it 1.5 m before it. Guide says "In the way: crate"
+  and where; once something the map met is gone (`g_remapped`) it plans again.
+- Not in the scanner's list: a second survey for it would double the work, and the village's own survey took 39 s.
+- Offline copy: `assets/levels/gestralvillage` (`pick.py`, `cook.py`, `inst.py`, `sim2.exe crates x y z`). With the crates
+  no way (18,000 places); without, found in about 2 s; the first in the way is at -3083 12090 964. The copy lacks some
+  small props, and has not been compared with the game there.
+- First play (`logs/paintedaccess-chest-2026-12-25.log`): the chest was reached, in five minutes. Three faults, fixed the
+  same day, the fixes not tried in the game yet:
+  - At the crate, guide pointed at the target itself: "In the way: barrel, 3 metres, northwest", then "south", 20 m back
+    down. It points at what stands in the way now, and says nothing at a stop while a further route is looked for.
+  - Each crate smashed, and each step off the route, began with the ordinary search, which went everywhere for 5 to 18 s
+    before the crates were tried. Once crates have shut a target off, the look past them comes first (`g_shut_off`); in that
+    log it took 0.03 to 0.7 s, twice about 3 s.
+  - Autowalk pushed at a tight corner whose middle was 18 cm further than the wall let it go (12 cm counts as there), and
+    each stall began the running search again, so it never ended. Held still 0.7 s, 45 cm counts (`core::Pinned`), and a
+    stall leaves a running search alone.
+
+### Numbers for shared names (2026-12-25, not tried in the game yet)
+
+With the subtitles' names many people in Gestral Village are just "Gestral". Those who share a name get a number, "Gestral 3",
+which stays theirs in every session (`core::NameNumbers`, by `lasting_id`; `paintedaccess_numbers.txt`). They're given when
+the scanner first lists a level, nearest first, and later ones get the next free number. Where the game has numbered names of its
+own ("Gestral Kid 1"), the mod's is said as "Gestral Kid, number 2". A name only counts as shared once two with it are there at the
+same time: camp keeps each character as several actors, one for each scene.
+
+### Names from the conversation (2026-12-25, works in the game)
+
+The scanner went by each person's `DialogueCharacter`, but the subtitles show the speaker each line of the conversation
+gives (`StartRichDialogueLines`). In Gestral Village the gambler at the casino is "Gestral" by the first and "Gestral Gambler" by
+the second, and those with none set were called by their class ("Gestral Skinny Main"). `conversation_speakers` reads who
+speaks from the script of `DialogueToPlay` (`engine::script_objects`: the engine's own list of the objects a function
+mentions, at an offset taken from the engine's source and seen to work in Gestral Village). One speaker besides the party: that name,
+unless their own says more (`core::talker_name`). The log has `speakers of ...` for each conversation; "none found" for all
+means the offset is wrong, and the old names are used.
+
+### People with nothing to say (2026-12-25, not tried in the game yet)
+
+The game's prompt goes by `IsInteractionAvailable` (`BP_jRPG_NPC_Dialog`: a dialogue set, allowed, not in one now). 21 of
+the 104 gestrals placed in Gestral Village have no `DialogueToPlay`. The six visits that ended in silence in the
+log of that day were all to such gestrals, and all their positions were right. `talks()` in nav.cpp asks the
+game: no ping, and not in the scanner (first they were last in it, with "nothing to say"; the user had them taken out the same
+day). It's asked on every scan, so someone who gets a conversation later is listed then. The log names each one left out.
+
 ### Painted boulders (2026-12-19)
 
 `BP_BoulderBreak_Lvl1` (parent `BP_DamageableLevelElement_Parent`, a plain Actor; about 6.5 m wide)
@@ -882,7 +968,9 @@ From the scripts and level data; **untested in game**.
   arrival: the body inside the box (`target_shape`), which also goes for level exits elsewhere.
 - **Names** follow the map screen (`WBP_LevelEntrancePOI.SetTitleTextVisibility`): the level is
   the objective or visited (`HasVisitedLevel`), and the tag isn't one of four second exits; plus
-  the one whose box the player overlaps. Text: `GetLevelName`. Smoke: `GetLevelDifficulty`, 2 red
+  the one whose box the player overlaps. Four second exits have no map tag, so the map leaves them
+  out (Flying Waters, the Ancient Sanctuary and two later levels): the mod names them once the level
+  is visited (the user's choice, 2026-12-24). Text: `GetLevelName`. Smoke: `GetLevelDifficulty`, 2 red
   and 3 blue. The game sets the colour as the map loads, so it can lag behind a level gained since.
 - **Arriving**: the box's begin-overlap delegate is watched (`kEntrance`); logged as
   `[nav] entrance: ...`. No such line on walking in means the event doesn't reach the hook.
@@ -894,7 +982,41 @@ From the scripts and level data; **untested in game**.
 - **No jumping**: the pawn's `JumpMaxCount` is 0 (`MoveLimits::can_jump`), so no jump or mantle
   moves are planned. The climb hangs on the same check (`CanJump`).
 
-### Camping (`camp_tick` in `src/ui/world_map.cpp`)
+### Riding Esquie (`core/riding.h`, `body_frame` in `nav_route.cpp`; 2026-12-25, not tried in game)
+
+- Getting on swaps the pawn for `BP_WorldMapCharacter_C` (capsule radius 280, half height 300; run 350, sprint
+  2000 cm/s). The map is thrown away on every swap, the trail with it, and an active guide plans a new route
+  ("Riding, new route" / "On foot, new route"). Autowalk stops, and won't start while riding. No jumps, climbs or
+  links are planned for him.
+- On foot, the game's zones (`BP_WorldMapZoneBase_C`: rough ground, water, closed) are solid: they block `Pawn`.
+  Esquie's channel, `WorldMapCharacter` (24), passes them; no profile has it, so his traces use the Pawn profile
+  and look through whatever doesn't block channel 24 (`Tracer::as_channel`).
+- His script stops him by zone instead (`TryEnterZone`, `DT_WorldMapZoneTypeRestrictions`): walkable and rough are
+  open; water once unlocked; closed never; no zone at all counts as water. The map asks the same with an overlap
+  per floor. Zones he's already in when he gets on don't count, as in the game's own ray. If the rule doesn't fit
+  the ground he stands on, it's left out and logged (`riding on ground the zones wouldn't allow`).
+- A way that stops short on the world map says what's there: rough ground (on foot) or water (`barrier`).
+- Swimming: the sea's surface (z -16, `BP_FluxSurface_Coastline`) isn't solid. Esquie wades on the landscape under
+  it, mostly at -350 (heights read from the packed level at the 914 water zones, 2026-12-25), so routes over water
+  are ordinary ones. Boat mode begins by itself on coming into a water zone.
+- Flying (`g_aloft`, `fly_frame`): his `CurrentMovementMode` is 2. X takes off and lands, R1 goes up, L1 down; the
+  left stick only moves level. No map, survey, ledge guard, balance tone or explore sounds. Guide points straight at
+  the target: the direction, the distance at marks (`core::FlightTalk`), how far above or below, and "Over X".
+  Coming down counts as flying until he's on the ground; then "Landed, new route".
+- In the air every 300 ms his body is swept towards the target at his height, 300 m or 6 s ahead (`air_ahead`). Met
+  something: the lowest of a set of heights up to 640 m that's clear ("Go up, about 60 metres", then "High
+  enough"), else the side that opens first ("Blocked ahead, go round to the left"). Said again every 6 s while it
+  holds (`core::AirTalk`); the beacon is high while there's something to climb over. Meshes the game hasn't loaded
+  that far off can't be met yet; the landscape is always there. Log: `[nav] in the air: ...`.
+- "Where am I" while flying gives the height over the ground, or over the water where the ground is below the sea.
+- Log: `[nav] riding: ...`, `got on Esquie`, `got off Esquie`.
+
+### Camping and the Esquie prompt (`prompts_tick` in `src/ui/world_map.cpp`)
+
+The Esquie prompt works like the camp one below, from `CanMount` ("Can summon Esquie", "Can dismount"); right after
+getting on or off, that the other is possible isn't said. The take-off/landing prompt is the same: `CanLand` holds
+"can take off" on the ground and "can land" in the air.
+
 
 `BP_WorldMapUIManager.CanCamp` is what the HUD's camp prompt shows. The game sets it every tick
 (`BP_WorldMapControllerComponent.CanCamp`: not in the air or on water, no enemy within 10 m, an
@@ -1028,6 +1150,19 @@ and delete mark (J, press twice within 2 s) act on the selected mark. Saved to
 `paintedaccess_marks.txt` in the mod's folder, one tab-separated line per mark (level, x, y, z, yaw,
 name), rewritten on each change; `[marks] added / renamed / deleted` in the log.
 
+**Hidden (2026-12-25, the user's idea; not tried in the game yet).** About 80 gestrals in their village can be talked to,
+many only for atmosphere. Which ones aren't worth another visit is the player's to find out: hide item (hold X with
+Select, or Delete) takes the selected person, object or exit out of the scanner's other categories and
+the explore sounds. The same command unhides it, at once or from the last category, Hidden: this level's, nearest first,
+at any distance. The next item after hiding is the one that followed.
+
+- It's that one actor (`core::lasting_id`), never its name: all 205 names looked at in the village's data are different.
+  Placed actors carry an id from the editor (`UAID`); a plain name gets its part of the level in front. What the game
+  makes as it runs (companions) is numbered anew each time and "can't be hidden"; nor can enemies, story triggers,
+  places and marks.
+- Far off, its actor may not be loaded: where it was when hidden is used then (`Item::place`, "hidden:" and the id).
+- `paintedaccess_hidden.txt` in the mod's folder; `[hidden] hid / unhid` in the log.
+
 Settings (`[navigation]`): `explore` (on at start; off by default until tested), and one switch per
 kind: `explore_walls`, `explore_things` (loot and objects), `explore_people`, `explore_exits`,
 `explore_enemies`, `explore_traversal`, `explore_breakables`, `explore_ways`. The sound glossary has all nine new sounds.
@@ -1058,7 +1193,7 @@ outwards: one that goes deep enough is a way, and pieces that meet again behind 
 counts only if its mouth is within 25 m and in sight. Strips under 1.2 m wide that end or come back to
 other ground are gaps behind rocks, not ways; narrow ones that lead on count.
 
-The survey shares the big one's 2 ms in 10. The sorting took 10-50 ms offline, so it's on its own thread,
+The survey shares the big one's turns, 2 ms in 10 at first. The sorting took 10-50 ms offline, so it's on its own thread,
 which uses only the finished survey. It lists the mouths it needs checked for sight and is run again with
 the answers. Worked out again every 3 m while explore is on or "where am I" was asked. Each is logged:
 `[nav] ways on from ...: N in T ms`.
@@ -1257,6 +1392,49 @@ lacked. It was taken out again.
 
 The Sanctuary's lower area (chests at 25430 49920, 30800 56670, 34535 58940 and 33972 53515, and the flag at
 23770 52940) is behind the painted boulder at 19785 50343: with it in the copy, no way; without, a route.
+
+## Jumps at the limit, floors that move, falls (2026-12-24, not tried in the game yet)
+
+Built for Gestral Beach's Wipeout; the course itself and its data are in [minigames.md](minigames.md).
+
+- **Jumps at the limit** (`Planner::limit_jumps`): when a search runs dry, it tries a full sprint off every edge it has
+  been to, at any angle, caught by the game's mantle: `ReachDistance` (70 cm) in front of the body and
+  `air_mantle_max` under the ledge, with 97% of the full flight. Only onto climbable ledges, from 2000 edges at most,
+  the nearest to the goal first. Nothing in the ordinary search changed: Flying Waters' 37 test routes and the
+  Sanctuary's that ran are the same as before.
+  Surveys try them too, from up to 20,000 edges (`kLastResortSurvey`): before, everything past Wipeout's beams counted
+  as "no way" once nearer than 130 m. It adds about a third to a big level's survey (Flying Waters, 40 to 53 s offline).
+- **The landing roll** (log of 2026-12-24, `logs/paintedaccess-wipeout-1.log`): landing more than 1.4 m below where the fall began,
+  the game rolls the character the way they face (`ALS_CharacterBP` `OnBreakfall`, `RollAnimationThreshold` 140). The jump
+  onto the third beam goes about 2.5 m past the planned landing; autowalk pulled back, which turned them in the air, and
+  they went 65 to 86 cm across the beam and off, 5 autowalk or assist jumps out of 5. Where the route goes straight on for 3 m, it now
+  keeps facing along the jump and lets go of the stick past the landing. ALS's source, from memory, only rolls with the
+  stick pushed; not checked here. `in the air` lines in the log show such jumps and those at the limit.
+- **Keeping to the line** (`core::push_to`): one jump at the limit ran in at 79 degrees instead of 84 and fell. It pushes
+  past the line by as much as the movement is off it.
+- **The stick's dead zone** (2026-12-25, log `logs/paintedaccess-wipeout-3.log`; the fixes not tried yet).
+  `IMC_Locomotion_Default_ALS` filters LeftX and LeftY each by itself (`InputModifierUserConfigurableDeadZone`,
+  the player's `GetSticksDeadzone`, 0.2 as the game comes), so a push within some 11 degrees of an axis loses its smaller
+  part whole. Autowalk's small corrections never reached the game: with the camera at 93 degrees every run went at 92 to 93,
+  whatever the jump needed (87), and it slid off the third beam's edge. `core::through_dead_zone` allows for it in
+  `stick_towards`. The upper end is taken as 1, which isn't confirmed. The player's own stick is filtered the same way.
+- **Narrow ground** (2026-12-25): autowalk comes back to the strip's middle over 1.5 m (`core::along_middle`), and the
+  walked trail is kept by the middle. Before, a walk along the edge taught routes the edge.
+- **Take-off from a round end** (2026-12-25): off the third beam, a press 10 cm before the take-off jumped, presses 13 and 17
+  cm past it came after the feet had slid off. Floor too steep to stand on no longer counts as floor ahead, and
+  `takeoff_lead` looks 2.5 frames' run ahead, not 2.
+- **Wheels** (`BP_RotatingMesh_C`, `core::Disc`): the map's traces look through them and it gets the ring from its shape,
+  read once by lines through the mesh. Its posts are left out. Upright ones (the Sanctuary's windmill) stay obstacles.
+- **Crossing a wheel** (`core::disc_walk`): straight over the wheel to the spot of it that will be at the exit on
+  arrival. In the wheel's own frame that's a straight walk, so its posts don't come across it. Autowalk steers by it, and
+  guide's beacon points along it.
+- **Platforms** (`BP_GPE_MovingPlatform_C`, `core::Slab`): a floor at each end of the way, joined by a `platform` link.
+  Autowalk waits at the edge until it's coming in within 3.6 m, and leaves within 2.6 m of the far end.
+- **Falls** (`BP_DeadZone_C`, `BP_GPE_GestralRace_DeadZone_C`): boxes that teleport the player to a spawn point. No ground
+  in or under one; the ledge guard's warning there is the low one.
+- **Balance tone** (`narrow_ground`, `core::across_narrow`): 16 lines round the feet at 80 cm, 20 times a second. With a
+  drop on both sides and no railing, the strip that holds is measured across; over 130 cm wide it's silent. Along such
+  a strip the ledge guard looks along it rather than where the stick slants (within 25 degrees).
 
 ## Level exits (2026-12-21)
 

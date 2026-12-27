@@ -31,10 +31,15 @@ std::vector<core::Command> take_commands();
 // New settings (mod button, hold time, command bindings), from now on.
 void apply_config(const core::Config& config);
 
+// The buttons (a bit each) that have something on a hold right now: with the mod button, a press of one waits
+// to see which it is. All others act as they go down.
+void set_holdable(uint32_t buttons);
+
 struct MenuEvent {
     bool pad = false;                 // a controller button, else a key
     core::Button button{};            // pad: which (right stick directions included)
     int vk = 0;                       // key: the virtual key
+    bool up = false;                  // pad: let go, not pressed
     std::string text;                 // key: the character it types with the current layout (UTF-8), if any
 };
 void set_menu_mode(bool on);

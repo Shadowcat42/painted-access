@@ -92,6 +92,8 @@ std::vector<StructRef> struct_map_values(StructRef s, std::string_view field);
 std::string soft_path_prop(Obj o, std::string_view prop);
 // An object's TMap property from structs to objects: each key and its object, in slot order.
 std::vector<std::pair<StructRef, Obj>> struct_object_map_prop(Obj o, std::string_view prop);
+// The object a TMap<int32, object> property holds under a number; null if there's none.
+Obj int_object_map_find(Obj o, std::string_view prop, int32_t key);
 // The row an FDataTableRowHandle (DataTable, RowName) names, typed by the table's RowStruct;
 // empty if the table or the row isn't there. Reads the table's RowMap directly.
 StructRef data_table_row(StructRef handle);
@@ -105,6 +107,11 @@ std::vector<StructRef> struct_array_field(StructRef s, std::string_view field); 
 std::optional<bool> bool_field(StructRef s, std::string_view field);
 // A TWeakObjectPtr field, resolved: null if unset or the object is gone.
 Obj weak_obj_field(StructRef s, std::string_view field);
+
+// A class property's value (TSubclassOf): the UClass, null if unset.
+Obj class_prop(Obj o, std::string_view prop);
+// The objects of class `of` that a Blueprint class's own scripts mention, each once.
+std::vector<Obj> script_objects(Obj cls, std::string_view of);
 
 // Name of the first object property on `owner` that points at `target`, if any.
 std::optional<std::string> prop_name_pointing_at(Obj owner, Obj target);
@@ -129,7 +136,11 @@ struct Vec3 {
 
 Obj world();                                        // the current UWorld (GWorld)
 Obj class_of(Obj o);                                // the object's UClass
-Obj find_class(std::string_view class_name);        // a loaded UClass by name (cached), e.g. "NavigationSystemV1"
+// A loaded UClass by name, e.g. "NavigationSystemV1", from a list of those loaded: one that isn't costs nothing to
+// ask for. One the game loads later is in the list within about 2.5 s.
+Obj find_class(std::string_view class_name);
+void classes_frame();    // each tick: keeps that list up to date
+bool classes_walking();  // it's taking up to 1 ms in 10 now
 std::optional<Vec3> vector_field(StructRef s);      // an FVector struct's X, Y, Z
 std::vector<std::pair<std::string, std::string>> text_props(Obj o);  // every FText property: name, text (diagnostics)
 
@@ -231,8 +242,16 @@ public:
     // Actors every later query looks through (ActorsToIgnore), besides the pawn: the characters, so
     // the remembered map holds only what doesn't walk off. Pass only actors valid this tick.
     void ignore(const std::vector<Obj>& actors);
+    // For a body on a collision channel of its own that has no profile (Esquie's): also look through whatever
+    // doesn't block that channel. What it looks through is added to `through`, for the next tracer.
+    void as_channel(int channel, std::vector<Ref>& through);
 
 private:
+    std::optional<Hit> past(Call& c);
+    bool blocks_channel(Obj component);
+    int body_channel_ = -1;
+    std::vector<Ref>* through_ = nullptr;
+    std::vector<std::pair<void*, bool>> asked_;  // components already asked, this tracer
     std::vector<void*> ignored_;
     ArrayBuffer ignored_buf() const {
         return {const_cast<void**>(ignored_.data()), static_cast<int32_t>(ignored_.size()), static_cast<int32_t>(ignored_.size())};
@@ -251,6 +270,16 @@ private:
 std::vector<Obj> actors_of_class(Obj world_context, std::string_view class_name);
 // Every actor implementing a Blueprint interface (e.g. "BPI_CustomMoveZone_Ladder_C").
 std::vector<Obj> actors_with_interface(Obj world_context, std::string_view interface_class);
+// Every actor whose collision of one kind (EObjectTypeQuery) touches an upright capsule. Holds the prepared call.
+class Overlap {
+public:
+    Overlap(Obj world_context, uint8_t object_type);
+    std::vector<Obj> at(const Vec3& centre, double radius, double half_height);
+
+private:
+    Call call_;
+    uint8_t type_;
+};
 // An actor's components of a class or its subclasses (K2_GetComponentsByClass).
 std::vector<Obj> components_of(Obj actor, std::string_view cls);
 
@@ -258,6 +287,10 @@ std::vector<Obj> components_of(Obj actor, std::string_view cls);
 using EventHandler = void (*)(Obj self, int event_id);
 using TickHandler = void (*)();
 void watch_function(std::string_view function_name, int event_id);
+// A byte or enum argument of the function whose event is being handled (event handler only).
+std::optional<uint8_t> event_byte(std::string_view param);
+// The same for a whole-number argument.
+std::optional<int32_t> event_int(std::string_view param);
 void set_event_handler(EventHandler h);
 void set_tick_handler(TickHandler h, unsigned interval_ms);
 // Called once if a handler faults outside any guarded() feature; the hook then stops calling handlers.

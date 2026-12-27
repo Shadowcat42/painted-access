@@ -119,6 +119,10 @@ std::optional<TargetPoint> find_target_point(Obj a, const Vec3& from) {
             if (const auto half = e.vec()) return TargetPoint{{v->x, v->y, v->z - half->z}, 0};
         }
     }
+    // The race's finish: the box the runner passes through.
+    if (race::is_finish(a)) {
+        if (auto v = component_location(engine::obj_prop(a, "FinishLine"))) return TargetPoint{*v, 0};
+    }
     // A world map bridge: where it's switched on, not its model's origin.
     if (engine::is_a(a, "BP_GPE_InteractibleBridge_C")) {
         if (auto v = component_location(engine::obj_prop(a, "InteractionTriggerSphere"))) return TargetPoint{*v, 0};
@@ -144,8 +148,8 @@ std::optional<TargetShape> target_shape(Obj a) {
     }
     // BP_GameActionTriggerZone: TriggerBox (extent 200 by default, sized per zone). Across, the
     // smaller extent, so a turned box still holds the cylinder. Level exits and entrances: their
-    // TeleportBox, the same way.
-    for (const char* box : {"TriggerBox", "TeleportBox"}) {
+    // TeleportBox, the same way. The race's finish: its FinishLine.
+    for (const char* box : {"TriggerBox", "TeleportBox", "FinishLine"}) {
         Obj b = engine::obj_prop(a, box);
         if (!b) continue;
         engine::Call c(b, "GetScaledBoxExtent");
@@ -225,7 +229,7 @@ std::string offset_words(const Player& p, const Vec3& to) {
 // ---- Categories ----
 
 // Marks aren't actors: the player's own spots (explore mode), listed from the marks file.
-enum Category { kEverything = 0, kPeople, kObjects, kExits, kEnemies, kTriggers, kPlaces, kMarks, kCategoryCount };
+enum Category { kEverything = 0, kPeople, kObjects, kExits, kEnemies, kTriggers, kPlaces, kMarks, kHidden, kCategoryCount };
 static_assert(kCategoryCount == strings::categories.size());
 
 // Class name -> category, or -1. By name, not address: classes unload, and another can be made at
@@ -257,6 +261,7 @@ int category_of(Obj o) {
     else if (engine::is_a(o, "BP_GPE_InteractibleBridge_C")) cat = kObjects;
     // Elevators, balloons and locomotives to ride: plain Actors too.
     else if (engine::is_a(o, "BP_GPE_InteractibleMovingPlatform_C")) cat = kObjects;
+    else if (race::is_finish(o)) cat = kObjects;
     // Where a Pétank has to be driven to: a plain Actor too.
     else if (petank::is_base(o)) cat = kObjects;
     // Paint cages: a plain Actor, so nothing above catches it. Their locks are interaction objects.
@@ -284,6 +289,15 @@ int category_of(Obj o) {
 bool breakable(Obj a) {
     const std::string cls = engine::class_name(a);
     return cls.find("Destructible") != std::string::npos || cls.find("Breakable") != std::string::npos;
+}
+
+// Whether the game offers to talk to them: its own rule, which its prompt goes by. In Gestral Village 21 of the
+// 104 gestrals have no conversation at all, and guiding to one ended in silence (2026-12-25). Someone who is
+// being talked to has something to say.
+bool talks(Obj a) {
+    if (!engine::is_a(a, "BP_jRPG_NPC_Dialog_C") || engine::bool_prop(a, "IsInDialog").value_or(false)) return true;
+    engine::Call c(a, "IsInteractionAvailable");
+    return !c || !c.invoke() || c.boolean("Available").value_or(true);
 }
 
 // ---- Paint cages ----
@@ -323,6 +337,9 @@ bool looted_chest(Obj a) {
 }
 
 // ---- The game's own names for people and enemies ----
+// The same for one placed actor in every session; empty for one the game makes as it runs.
+std::string hidden_id(Obj a) { return a ? core::lasting_id(engine::name(a), engine::name(engine::outer(engine::outer(a)))) : std::string(); }
+
 // Logged once each, so a wrong or missing name can be traced to its source.
 void log_name(const std::string& key, const std::string& name, std::string_view source) {
     static std::set<std::string> logged;
@@ -331,11 +348,35 @@ void log_name(const std::string& key, const std::string& name, std::string_view 
 
 // What the subtitles call a talking character: its dialogue data's CharacterName, the name the
 // game's dialogue shows for it (BP_DialogueSystemComponent.GetCurrentSpeakerName reads the same).
+// But each line names its own speaker (StartRichDialogueLines), and many people have no character set, or a plain
+// "Gestral" where the subtitles say "Gestral Gambler" (Gestral Village, 2026-12-25). So who speaks in the conversation
+// counts too: the characters its script mentions, the party's left out.
+const std::vector<std::string>& conversation_speakers(Obj a) {
+    static std::map<std::string, std::vector<std::string>> cache;
+    static const std::vector<std::string> none;
+    Obj talk = engine::class_prop(a, "DialogueToPlay");
+    if (!talk) return none;
+    const std::string cls = engine::name(talk);
+    if (auto it = cache.find(cls); it != cache.end()) return it->second;
+    std::vector<std::string> names;
+    std::string logged;
+    for (Obj who : engine::script_objects(talk, "BP_DataAsset_DialogueCharacter_C")) {
+        const std::string id = engine::name(who);
+        logged += " " + id;
+        bool party = false;
+        for (const char* p : {"DA_0_WorldCharacter", "DA_Gustave", "DA_Lune_", "DA_Maelle", "DA_Sciel", "DA_Verso"}) party = party || id.starts_with(p);
+        const std::string name = engine::text_prop(who, "CharacterName").value_or("");
+        if (!party && !name.empty() && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+    }
+    log::write("nav", std::format("speakers of {}:{}", cls, logged.empty() ? " none found" : logged));
+    return cache[cls] = std::move(names);
+}
+
 std::string dialogue_name(Obj a) {
     Obj data = engine::obj_prop(a, "DialogueCharacter");
-    if (!data) return {};
-    const std::string name = engine::text_prop(data, "CharacterName").value_or("");
-    if (!name.empty()) log_name(engine::class_name(a), name, engine::name(data));
+    const std::string own = data ? engine::text_prop(data, "CharacterName").value_or("") : std::string();
+    const std::string name = core::talker_name(own, conversation_speakers(a));
+    if (!name.empty()) log_name(engine::class_name(a) + " " + name, name, name != own ? "the conversation's speaker" : engine::name(data));
     return name;
 }
 
@@ -450,11 +491,12 @@ std::string entrance_level(Obj a) {
 
 // Would the game name this entrance to the player now? Its map does once the level has been
 // visited or is the objective, except for four second exits (WBP_LevelEntrancePOI
-// .SetTitleTextVisibility); and it names the one the player stands in.
+// .SetTitleTextVisibility); and it names the one the player stands in. Four more second exits have
+// no tag, so no icon to name: they go by the visit alone (the user's choice, 2026-12-24), or the way
+// the player has just come out of would be "Unknown entrance".
 bool entrance_named(Obj a, Obj pawn) {
     if (in_entrance(a, pawn)) return true;
     const std::string tag = entrance_tag(a);
-    if (tag == "None") return false;  // not on the map at all (GenerateLevelPOI)
     for (const char* t : {"OldLumiereExit", "MonocoStation2", "MonocoStation3", "ForgottenBattlefieldExit"}) {
         if (tag == std::string("UI.MinimapPOI.") + t) return false;
     }
@@ -489,6 +531,17 @@ std::string entrance_notes(Obj a, Obj pawn, bool near) {
     }
     return mb.build();
 }
+
+std::string person_name(Obj a) {
+    std::string shown = dialogue_name(a);
+    if (shown.empty() && engine::is_a(a, "BP_Pawn_AICompanion_C")) shown = companion_name(a);
+    return !shown.empty() ? shown : actor_name(a);
+}
+
+std::string level_name();
+
+core::NameNumbers g_numbers;  // for people who share a name
+std::filesystem::path g_numbers_path;
 
 std::string label_for(Obj a, int cat) {
     core::MessageBuilder mb;
@@ -532,6 +585,10 @@ std::string label_for(Obj a, int cat) {
                 mb.add(doors::is_switch(a) ? doors::switch_name(a) : doors::door_name(a));
                 break;
             }
+            if (race::is_finish(a)) {
+                mb.add(strings::finish_line);
+                break;
+            }
             if (engine::is_a(a, "BP_PaintCage_C")) {
                 mb.add(strings::paint_cage);
                 break;
@@ -557,12 +614,9 @@ std::string label_for(Obj a, int cat) {
             mb.add_if(!engine::bool_prop(a, "InteractionEnabled").value_or(true), strings::unavailable);
             break;
         }
-        case kPeople: {
-            std::string shown = dialogue_name(a);
-            if (shown.empty() && engine::is_a(a, "BP_Pawn_AICompanion_C")) shown = companion_name(a);
-            mb.add(!shown.empty() ? shown : actor_name(a));
+        case kPeople:
+            mb.add(g_numbers.label(level_name(), hidden_id(a), person_name(a)));
             break;
-        }
         default:
             mb.add(actor_name(a));
             break;
@@ -681,10 +735,32 @@ bool save_marks() {
 }
 
 Vec3 mark_pos(const core::Mark& m) { return {m.x, m.y, m.z}; }
+
+// ---- Hidden by the player ----
+// Listed in their own category only, as places are: where one was holds while its actor isn't loaded.
+
+core::HiddenThings g_hidden;
+std::filesystem::path g_hidden_path;
+constexpr std::string_view kHiddenPlace = "hidden:";  // an Item::place that is one of these: this, then its id
+
+const core::HiddenThing* hidden_place(std::string_view place) {
+    return place.starts_with(kHiddenPlace) ? g_hidden.find(level_name(), place.substr(kHiddenPlace.size())) : nullptr;
+}
+
+bool save_hidden() {
+    std::ofstream out{g_hidden_path, std::ios::binary | std::ios::trunc};
+    out << g_hidden.text();
+    out.flush();
+    if (out) return true;
+    log::error("hidden: could not write {}", g_hidden_path.string());
+    speech::speak(strings::hidden_unsaved, speech::Kind::Answer);
+    return false;
+}
 std::string g_selected_name;
 int g_selected_category = -1;
 
 constexpr double kScanRange = 15000;  // 150 m
+constexpr double kFinishRange = 25000;  // the race's finish is 188 m from the one who starts it
 constexpr size_t kMaxItems = 50;
 
 // ---- The map screen ----
@@ -730,6 +806,26 @@ bool lock_in_sight(Obj a) { return a && engine::is_a(a, "BP_FreeAimTarget_Button
 
 size_t g_reachable = 0;  // of g_items
 
+// Gives people who share a name their numbers, the nearest first: everyone the scanner could list in any category and
+// at any distance, the ones the player hid too.
+void number_people(const Player& p, const std::vector<Obj>& actors) {
+    std::vector<std::pair<double, core::NameNumbers::Person>> met;
+    for (Obj a : actors) {
+        if (category_of(a) != kPeople || engine::bool_prop(a, "bHidden").value_or(false) || !talks(a)) continue;
+        const auto tp = find_target_point(a, p.pos);
+        if (tp) met.push_back({flat_distance(p.pos, tp->pos), {hidden_id(a), person_name(a)}});
+    }
+    std::stable_sort(met.begin(), met.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<core::NameNumbers::Person> people;
+    for (auto& m : met) people.push_back(std::move(m.second));
+    if (!g_numbers.meet(level_name(), people)) return;
+    std::ofstream out{g_numbers_path, std::ios::binary | std::ios::trunc};
+    out << g_numbers.text();
+    out.flush();
+    if (out) log::write("nav", std::format("numbers for shared names: {} kept", g_numbers.size()));
+    else log::error("numbers: could not write {}", g_numbers_path.string());
+}
+
 void scan(const Player& p) {
     if (g_category == kMarks || g_category == kPlaces) {
         g_items.clear();
@@ -749,6 +845,29 @@ void scan(const Player& p) {
         return;
     }
     Obj world = current_world();
+    const std::vector<Obj> actors = world_actors(p, world, false);
+    number_people(p, actors);
+    if (g_category == kHidden) {
+        g_items.clear();
+        g_reachable = 0;
+        const std::string level = level_name();
+        if (!g_hidden.any_in(level)) return;
+        std::unordered_map<std::string, Obj> loaded;
+        for (Obj a : actors) {
+            if (category_of(a) >= 0 && nav::hidden_by_player(a)) loaded.emplace(hidden_id(a), a);
+        }
+        for (const auto& h : g_hidden.all()) {
+            if (h.level != level) continue;
+            const auto at = loaded.find(h.id);
+            Obj a = at != loaded.end() ? at->second : Obj{};
+            const auto tp = a ? find_target_point(a, p.pos) : std::nullopt;
+            Item it{engine::ref(a), a ? category_of(a) : kHidden, g_numbers.label(level, h.id, h.name), flat_distance(p.pos, tp ? tp->pos : Vec3{h.x, h.y, h.z})};
+            it.place = std::string(kHiddenPlace) + h.id;
+            g_items.push_back(std::move(it));
+        }
+        std::sort(g_items.begin(), g_items.end(), [](const Item& x, const Item& y) { return x.distance < y.distance; });
+        return;
+    }
     // Once per level, and again whenever the player has moved 40 m from the last census.
     if (engine::ref(world) != g_census_world || flat_distance(p.pos, g_census_pos) > 4000) {
         g_census_world = engine::ref(world);
@@ -756,7 +875,6 @@ void scan(const Player& p) {
         census(p, world, world_actors(p, world, true));
     }
     for (Obj a : engine::actors_with_interface(p.pawn, "BPI_Interaction_C")) learn_usable(a);
-    const std::vector<Obj> actors = world_actors(p, world, false);
     std::vector<nav::TargetShape> shut_cages;
     for (Obj a : actors) {
         if (category_of(a) != kObjects || !engine::is_a(a, "BP_PaintCage_C") || cage_locks_left(a) <= 0) continue;
@@ -764,6 +882,9 @@ void scan(const Player& p) {
     }
     g_items.clear();
     g_reachable = 0;
+    // Height counts for what isn't known yet, except in the air, where it's no obstacle, and over the world map's hills.
+    std::optional<double> feet_z;
+    if (const auto b = route::body(); b && !b->flying && !route::on_world_map(p.controller)) feet_z = b->feet.z;
     for (Obj a : actors) {
         const int cat = category_of(a);
         if (cat < 0) continue;
@@ -773,7 +894,8 @@ void scan(const Player& p) {
         const double d = flat_distance(p.pos, tp->pos);
         // Entrances the player knows of are on the game's map at any distance: listed under Exits.
         const bool entrance = cat == kExits && world_entrance(a);
-        if (d > kScanRange && !(entrance && g_category == kExits && entrance_named(a, p.pawn))) continue;
+        const bool finish = cat == kObjects && race::is_finish(a);
+        if (d > (finish ? kFinishRange : kScanRange) && !(entrance && g_category == kExits && entrance_named(a, p.pawn))) continue;
         if (cat == kObjects && (breakable(a) || looted_chest(a))) continue;
         // Shot and crumbling: the game removes it some seconds later.
         if (cat == kObjects && engine::bool_prop(a, "IsDestroyed").value_or(false)) continue;
@@ -794,6 +916,16 @@ void scan(const Player& p) {
                 log::write("nav", std::format("hidden, {}: {} [{}] at {:.0f} m", cat == kExits ? "listed" : "left out", engine::name(a), engine::class_name(a), d / 100));
             }
             if (cat != kExits) continue;
+        }
+        if (nav::hidden_by_player(a)) continue;
+        // Nothing to say: of no use to the player, so left out (the user's call, 2026-12-25). Asked on every scan, so
+        // someone the story gives a conversation is listed from then on. Logged once each.
+        if (cat == kPeople && !talks(a)) {
+            static std::set<std::string> logged_silent;
+            if (logged_silent.insert(engine::name(a)).second) {
+                log::write("nav", std::format("nothing to say, left out: {} [{}] at {:.0f} m", engine::name(a), engine::class_name(a), d / 100));
+            }
+            continue;
         }
         std::string label = label_for(a, cat);
         if (tp->end) label = core::MessageBuilder().add(label).add(tp->end == 1 ? strings::top_end : strings::bottom_end).build();
@@ -827,6 +959,13 @@ void scan(const Player& p) {
             } else if (r.reach == route::Reach::No) {
                 rank = 3;
                 why = strings::no_way;
+            } else if (feet_z) {
+                order = core::unsettled_order(d, tp->pos.z - *feet_z);
+            }
+            // The race puts the runner at its start: no way there on foot says nothing about it.
+            if (finish && rank > 1) {
+                rank = 1;
+                why = {};
             }
             if (!why.empty()) note = core::MessageBuilder().add(note).add(why).build();
         }
@@ -863,6 +1002,7 @@ int selected_index() {
 // Where a named place is, its actor loaded or not.
 std::optional<Vec3> place_pos(const std::string& id) {
     if (id.empty()) return std::nullopt;
+    if (const auto* h = hidden_place(id)) return Vec3{h->x, h->y, h->z};
     for (const auto& pl : places::known()) {
         if (pl.id == id) return pl.at;
     }
@@ -870,7 +1010,7 @@ std::optional<Vec3> place_pos(const std::string& id) {
 }
 
 std::optional<Vec3> item_pos(const Player& p, const Item& it) {
-    if (!it.place.empty()) return place_pos(it.place);
+    if (!it.place.empty() && !(it.place.starts_with(kHiddenPlace) && engine::resolve(it.ref))) return place_pos(it.place);
     if (it.mark >= 0) {
         if (static_cast<size_t>(it.mark) >= g_marks.all().size()) return std::nullopt;
         return mark_pos(g_marks.all()[static_cast<size_t>(it.mark)]);
@@ -894,7 +1034,11 @@ std::string describe_item(const Player& p, const Item& it) {
     return mb.build();
 }
 
+// Hiding or unhiding took the selected item out of the list: where it was, so the next one follows on from there.
+int g_gap = -1;
+
 void pick(const Item& it) {
+    g_gap = -1;
     g_selected = it.ref;
     g_selected_mark = it.mark;
     g_selected_place = it.place;
@@ -906,7 +1050,7 @@ void select(const Player& p, int index, bool with_category) {
     std::string text;
     if (with_category) {
         text = strings::category(strings::categories[static_cast<size_t>(g_category)], g_items.size());
-        if (g_category != kMarks && g_category != kPlaces && route::surveyed() && g_reachable < g_items.size()) {
+        if (g_category != kMarks && g_category != kPlaces && g_category != kHidden && route::surveyed() && g_reachable < g_items.size()) {
             text = core::MessageBuilder().add(text).add(strings::within_reach(g_reachable)).build();
         }
     }
@@ -1073,6 +1217,37 @@ void delete_mark() {
     if (save_marks()) speech::speak(strings::mark_deleted(name), speech::Kind::Answer);
 }
 
+// The selected person, object or exit: out of the lists, or back in them.
+void hide_item(const Player& p) {
+    Obj a = engine::resolve(g_selected);
+    std::string id;
+    if (g_selected_place.starts_with(kHiddenPlace)) id = g_selected_place.substr(kHiddenPlace.size());
+    else if (g_selected_mark >= 0 || !g_selected_place.empty()) {
+        speech::speak(strings::cant_hide(g_selected_name), speech::Kind::Answer);
+        return;
+    } else if (!a) {
+        speech::speak(g_selected.p ? strings::target_gone : strings::nothing_selected, speech::Kind::Answer);
+        return;
+    } else id = hidden_id(a);
+    const std::string level = level_name(), name = g_selected_name;
+    const bool back = !id.empty() && g_hidden.find(level, id);
+    if (back) {
+        g_hidden.remove(level, id);
+    } else {
+        const auto tp = a ? find_target_point(a, p.pos) : std::nullopt;
+        // Unhidden a moment ago with its actor not loaded: nothing to hide again.
+        if (id.empty() || !tp || (g_selected_category != kPeople && g_selected_category != kObjects && g_selected_category != kExits)) {
+            log::write("hidden", std::format("can't hide \"{}\": {}", name, a ? engine::name(a) : "not loaded"));
+            speech::speak(strings::cant_hide(name), speech::Kind::Answer);
+            return;
+        }
+        g_hidden.add({level, id, tp->pos.x, tp->pos.y, tp->pos.z, name});
+    }
+    if (const int i = selected_index(); i >= 0) g_gap = i;
+    log::write("hidden", std::format("{} \"{}\" in {}: {}", back ? "unhid" : "hid", name, level, id));
+    if (save_hidden()) speech::speak(back ? strings::now_unhidden(name) : strings::now_hidden(name), speech::Kind::Answer);
+}
+
 // On the world map: the nearest entrance the game's map marks as the objective, selected as the
 // target. False if none is marked (or this isn't the world map).
 bool objective_entrance(const Player& p, const std::optional<std::string>& text) {
@@ -1138,6 +1313,7 @@ bool map_command(const Player& p, Command c) {
         case Command::AutoWalk:
             if (route::active()) return false;  // it can still be stopped
             [[fallthrough]];
+        case Command::HideItem:
         case Command::SnapCamera:
         case Command::SnapCameraLeft:
         case Command::SnapCameraRight: speech::speak(strings::map_close_first, speech::Kind::Answer); return true;
@@ -1205,13 +1381,15 @@ void on_command(Command c) {
             }
             int i = selected_index();
             const int n = static_cast<int>(g_items.size());
-            if (i < 0) i = c == Command::NextItem ? 0 : n - 1;
+            if (i < 0 && g_gap >= 0) i = c == Command::NextItem ? g_gap % n : (std::min(g_gap, n) + n - 1) % n;
+            else if (i < 0) i = c == Command::NextItem ? 0 : n - 1;
             else i = (i + (c == Command::NextItem ? 1 : n - 1)) % n;
             select(*p, i, false);
             break;
         }
         case Command::NextCategory:
         case Command::PreviousCategory:
+            g_gap = -1;
             g_category = (g_category + (c == Command::NextCategory ? 1 : kCategoryCount - 1)) % kCategoryCount;
             scan(*p);
             select(*p, g_items.empty() ? -1 : 0, true);
@@ -1279,6 +1457,9 @@ void on_command(Command c) {
             break;
         case Command::DeleteMark:
             delete_mark();
+            break;
+        case Command::HideItem:
+            hide_item(*p);
             break;
         case Command::Facing:
             speech::speak(strings::facing(strings::compass_points[static_cast<size_t>(core::compass_sector(p->yaw - route::north_yaw()))]), speech::Kind::Answer);
@@ -1402,6 +1583,34 @@ void set_marks_path(const std::filesystem::path& path) {
     log::info("marks: {} read from {}{}", g_marks.all().size(), path.string(), bad ? std::format(", {} lines skipped", bad) : "");
 }
 
+void set_hidden_path(const std::filesystem::path& path) {
+    g_hidden_path = path;
+    std::ifstream in{path, std::ios::binary};
+    if (!in) return;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    int bad = 0;
+    g_hidden = core::HiddenThings::parse(ss.str(), &bad);
+    log::info("hidden: {} read from {}{}", g_hidden.all().size(), path.string(), bad ? std::format(", {} lines skipped", bad) : "");
+}
+
+void set_numbers_path(const std::filesystem::path& path) {
+    g_numbers_path = path;
+    std::ifstream in{path, std::ios::binary};
+    if (!in) return;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    int bad = 0;
+    g_numbers = core::NameNumbers::parse(ss.str(), &bad);
+    log::info("numbers: {} read from {}{}", g_numbers.size(), path.string(), bad ? std::format(", {} lines skipped", bad) : "");
+}
+
+bool hidden_by_player(Obj a) {
+    if (!a || g_hidden.all().empty()) return false;
+    const std::string id = hidden_id(a);
+    return !id.empty() && g_hidden.find(level_name(), id);
+}
+
 // Things explore mode pings: the scanner's people, objects, exits and enemies. Not companions walking with
 // the player (they'd ping all the time), not the ways up and down (explore pings those from the
 // route's traversal points), not climbing holds.
@@ -1419,6 +1628,7 @@ std::optional<Pingable> pingable(Obj a, const engine::Vec3& from, bool interacta
     if (cat != kPeople && cat != kObjects && cat != kExits && cat != kEnemies) return std::nullopt;
     if (cat == kEnemies && petank::is(a)) return std::nullopt;  // its own sounds (explore.cpp, petanks_frame)
     if (engine::bool_prop(a, "bHidden").value_or(false)) return std::nullopt;  // parity: not seen
+    if (cat == kPeople && !talks(a)) return std::nullopt;
     const std::string cls = engine::class_name(a);
     if (cat == kObjects) {
         if (engine::is_a(a, "BP_Holds_C")) return std::nullopt;

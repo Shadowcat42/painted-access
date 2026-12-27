@@ -145,6 +145,11 @@ the game belongs there and gets a doctest.
 
 (Add entries as we learn them: what broke, why, and how to recognise it.)
 
+- **An engine trace can fail to return, and no time budget helps then.** A line over a landscape that meets a
+  square's corner exactly can loop for good in `FHeightField::GridCast`. It took Gestral Village's 20 cm squares: with
+  the 50 cm and larger ones of the levels before it, a replay never stuck (`assetdump landgrid` lists a level's). Every query that moves sideways goes through `off_corners` (engine.cpp); a new one must too.
+  How to recognise it (Gestral Village, 2026-12-25): the game stops responding, the log ends without a fault
+  except for `foreground` lines, and the game thread's stack stays inside one trace.
 - **The exe's PE TimeDateStamp isn't a date.** It's a reproducible-build hash (0xC2CCDB0B decodes
   to the year 2073). It still changes with every build, so the version gate keys on it together
   with SizeOfImage.

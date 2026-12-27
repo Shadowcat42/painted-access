@@ -6,7 +6,7 @@
 // The command categories hold groups (navigation, explore, battle, general), opened the same way.
 // Up and Down move. Left and Right change a value; Confirm flips a switch or steps a value. A
 // binding (a command's chord or key, or the mod button) is set by pressing it: Confirm asks for
-// it, and the next press is taken. An input another command already uses is swapped over to
+// it, and the next press is taken, or hold for a controller button. An input another command already uses is swapped over to
 // that command, so nothing is ever left doubly bound.
 #pragma once
 
@@ -40,8 +40,13 @@ public:
     // Starts at the top; the reply is what to say on opening.
     MenuReply open();
     MenuReply press(MenuKey k);
-    // While capture() is PadButton: the controller button pressed (the mod button cancels).
-    MenuReply pad_button(Button b);
+    // While capture() is PadButton: the controller button going down and up, and the time each frame, which
+    // tell a press from a hold.
+    MenuReply pad_down(Button b, uint64_t now_ms);
+    MenuReply pad_up(Button b);
+    MenuReply pad_time(uint64_t now_ms);
+    // What that came to (the mod button cancels).
+    MenuReply pad_button(Chord c);
     // While capture() is Key: the virtual key pressed (Escape cancels, Backspace unbinds).
     MenuReply key(int vk);
     // Ends a capture without change (the other device's cancel: Escape while a button is wanted).
@@ -79,7 +84,7 @@ private:
     const Category& current() const;  // the category or group whose items are listed
     MenuReply adjust(const Item& it, int dir);
     MenuReply start_capture(const Item& it);
-    MenuReply bind_pad(Command c, std::optional<Button> b);
+    MenuReply bind_pad(Command c, std::optional<Chord> b);
     MenuReply bind_key(Command c, int vk);
     MenuReply set_mod_button(Button b);
 
@@ -91,6 +96,8 @@ private:
     size_t grp_ = 0;
     size_t item_ = 0;
     Capture capture_ = Capture::None;
+    std::optional<Button> down_;  // the button going to be bound, while it isn't clear if it's held
+    uint64_t down_at_ = 0;
 };
 
 }  // namespace e33::core

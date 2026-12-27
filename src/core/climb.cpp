@@ -47,15 +47,15 @@ std::vector<ClimbPath> single_path_climbs(const std::vector<Hold>& holds) {
         }
         if (wall.size() < 2) continue;
         bool chain = true;
-        std::vector<int> ends, entries;
+        std::vector<int> ends;
         for (int h : wall) {
             if (adj[h].size() > 2) chain = false;
             if (adj[h].size() == 1) ends.push_back(h);
-            if (entry(holds[h])) entries.push_back(h);
         }
-        // A chain has two ends (a ring has none); both entry holds, and no other.
-        if (!chain || ends.size() != 2 || entries.size() != 2) continue;
-        if (!entry(holds[ends[0]]) || !entry(holds[ends[1]])) continue;
+        // A chain has two ends (a ring has none), both entry holds. Another entry hold on the way is one more place to
+        // get off, where pushing on goes past it: left to the player. Except a bottom hold with both ways on going
+        // up from it: got on there, each arm is a climb of its own (the race on Gestral Beach).
+        if (!chain || ends.size() != 2 || !entry(holds[ends[0]]) || !entry(holds[ends[1]])) continue;
         ClimbPath p;
         for (int prev = -1, cur = ends[0];;) {
             p.holds.push_back(cur);
@@ -68,9 +68,24 @@ std::vector<ClimbPath> single_path_climbs(const std::vector<Hold>& holds) {
             cur = next;
         }
         if (p.holds.size() != wall.size()) continue;
-        out.push_back(p);
-        std::reverse(p.holds.begin(), p.holds.end());
-        out.push_back(std::move(p));
+        std::vector<size_t> cuts{0};
+        bool clear = true;
+        for (size_t k = 1; k + 1 < p.holds.size(); ++k) {
+            const Hold& h = holds[p.holds[k]];
+            if (!entry(h)) continue;
+            const double below = std::min(holds[p.holds[k - 1]].pos.z, holds[p.holds[k + 1]].pos.z);
+            if (h.top || h.pos.z >= below) clear = false;
+            cuts.push_back(k);
+        }
+        if (!clear) continue;
+        cuts.push_back(p.holds.size() - 1);
+        for (size_t k = 0; k + 1 < cuts.size(); ++k) {
+            ClimbPath arm;
+            arm.holds.assign(p.holds.begin() + static_cast<std::ptrdiff_t>(cuts[k]), p.holds.begin() + static_cast<std::ptrdiff_t>(cuts[k + 1]) + 1);
+            out.push_back(arm);
+            std::reverse(arm.holds.begin(), arm.holds.end());
+            out.push_back(std::move(arm));
+        }
     }
     return out;
 }

@@ -181,6 +181,12 @@ bool collides(Obj shape) {
     return !(c && c.invoke()) || c.boolean().value_or(true);
 }
 
+// The actor a part belongs to when it isn't the enemy itself: a separate target's own part.
+Obj separate_owner(Obj enemy, Obj part) {
+    Obj owner = engine::outer(part);
+    return owner == enemy ? Obj{} : owner;
+}
+
 std::optional<Spot> spot_of(Obj enemy, const AimPoint& p) {
     if (p.kind < 0) {
         if (auto v = aim_point(enemy)) return Spot{*v, 50};
@@ -197,6 +203,11 @@ std::optional<Spot> spot_of(Obj enemy, const AimPoint& p) {
         }
         if (auto v = actor_location(o)) return Spot{*v, 30};
         return std::nullopt;
+    }
+    if (Obj owner = separate_owner(enemy, o)) {
+        if (engine::bool_prop(owner, "bHidden").value_or(false)) return std::nullopt;
+        // The Lampmaster's loose lamps go dark when shot, and a dark one takes no hit until it's lit again.
+        if (engine::is_a(owner, "BP_FreeAimLampmaster_External_C") && !engine::bool_prop(owner, "IsOn").value_or(true)) return std::nullopt;
     }
     // A part: the middle of its live shapes, big enough to cover them.
     std::vector<std::pair<Vec3, double>> shapes;
@@ -219,11 +230,16 @@ std::optional<Spot> spot_of(Obj enemy, const AimPoint& p) {
 // Centre first, then parts in the game's order, then separate targets: the review list's order.
 std::vector<AimPoint> aim_points_of(Obj enemy) {
     std::vector<AimPoint> out{{}};
+    std::vector<Obj> owners;
     for (Obj part : engine::obj_array_prop(enemy, "FreeAimTargetParts")) {
-        if (part) out.push_back({std::clamp<int>(engine::byte_prop(part, "BodyPartType").value_or(0), 0, 3), engine::ref(part)});
+        if (!part) continue;
+        out.push_back({std::clamp<int>(engine::byte_prop(part, "BodyPartType").value_or(0), 0, 3), engine::ref(part)});
+        owners.push_back(engine::outer(part));
     }
+    // RegisterExternalFreeAimTarget puts a separate target's own part among the enemy's parts too:
+    // the Cruler's weak spots were each listed twice (log), as the Lampmaster's lamps would be.
     for (Obj a : engine::obj_array_prop(enemy, "ExternalFreeAimTargetActors")) {
-        if (a) out.push_back({4, engine::ref(a)});
+        if (a && std::find(owners.begin(), owners.end(), a) == owners.end()) out.push_back({4, engine::ref(a)});
     }
     return out;
 }
@@ -246,11 +262,52 @@ struct Aim {
     Clock::time_point targets_at{};
     std::vector<engine::Ref> logged;  // enemies whose aim points were logged this aim
     bool on_part = false;             // the crosshair was on the chosen part at the last pulse
+    engine::Ref chosen;               // battle: the part or separate target picked; empty for the centre
     // Battle, for the log line written when a shot goes: what the aim was a tick earlier.
     int shots = -1;
     engine::Ref ray_component, ray_actor;
     std::string aimed;
 } g_aim;
+
+// The ones a shot can still hit, as the review list shows them.
+std::vector<AimPoint> live_aim_points(Obj enemy) {
+    auto points = aim_points_of(enemy);
+    std::erase_if(points, [&](const AimPoint& p) { return p.kind >= 0 && !spot_of(enemy, p); });
+    return points;
+}
+
+// Every point's name after the centre's, in aim_points_of order, spent ones too, so a number stays
+// with its point.
+std::vector<std::string> point_names(Obj enemy, const std::vector<AimPoint>& points) {
+    std::vector<std::string> names, seen;
+    const auto view = camera_view();
+    const auto centre = view && !points.empty() ? spot_of(enemy, points[0]) : std::nullopt;
+    for (size_t k = 1; k < points.size(); ++k) {
+        // What it is, from its component name and bone ("helmet", "left upper arm"), or a separate
+        // target's class ("lamp"); failing that, its kind and where it sits ("part, upper left").
+        Obj o = engine::resolve(points[k].obj);
+        Obj separate = points[k].kind == 4 ? o : separate_owner(enemy, o);
+        std::string name = separate ? core::part_name(engine::class_name(separate), "") : std::string();
+        if (name.empty() && points[k].kind != 4) {
+            name = core::part_name(engine::name(o), engine::name_prop(o, "AttachSocketName").value_or(""));
+        }
+        if (name.empty()) {
+            std::string place;
+            const auto sp = view ? spot_of(enemy, points[k]) : std::nullopt;
+            if (sp && centre) {
+                const auto pl = core::placement(offset_to(*view, sp->at), offset_to(*view, centre->at));
+                place = strings::placements[static_cast<size_t>(pl.row * 3 + pl.column)];
+            }
+            name = strings::aim_point(strings::part_kinds[static_cast<size_t>(points[k].kind)], place);
+        }
+        // Two alike ("part, upper left") get a number to tell them apart.
+        const auto alike = std::count(seen.begin(), seen.end(), name);
+        seen.push_back(name);
+        if (alike) name = strings::numbered(name, static_cast<int>(alike) + 1);
+        names.push_back(std::move(name));
+    }
+    return names;
+}
 
 // Pulses: on target, a steady tick in the middle; otherwise a tone from the target's direction.
 // A chosen part: a tone towards it, and a higher tick while the crosshair is on it. The game's
@@ -400,8 +457,19 @@ void battle_aim(Obj manager) {
     Obj preferred = battle::reviewed_fighter();
     if (std::find(enemies.begin(), enemies.end(), preferred) == enemies.end()) preferred = {};
     if (preferred) {
-        const auto points = aim_points_of(preferred);
-        const size_t line = battle::reviewed_line();
+        // The chosen one was hit and is spent: the aim goes back to the enemy itself and stays there,
+        // which also tells the player the shot landed (user, 2026-12-25). A lamp hit in the Lamp Trial
+        // can be hit again half a second later; the aim must not jump back to it then.
+        if (Obj chosen = engine::resolve(g_aim.chosen)) {
+            for (const AimPoint& p : aim_points_of(preferred)) {
+                if (p.kind < 0 || engine::resolve(p.obj) != chosen || spot_of(preferred, p)) continue;
+                log::write("aim", std::format("{} is spent: back to the centre", engine::name(chosen)));
+                g_aim.chosen = {};
+                break;
+            }
+        }
+        const auto points = live_aim_points(preferred);
+        const size_t line = cues::aim_line(preferred);
         if (line >= 1 && line < points.size()) {
             if (const auto sp = spot_of(preferred, points[line])) {
                 const bool on = shot_on(*view, hit, points[line], *sp);
@@ -744,33 +812,54 @@ std::vector<std::string> aim_point_names(Obj enemy) {
     if (!g_aim.aiming || g_aim.world) return names;
     const auto enemies = engine::obj_array_prop(battle::manager(), "Enemies");
     if (std::find(enemies.begin(), enemies.end(), enemy) == enemies.end()) return names;
-    const auto view = camera_view();
     const auto points = aim_points_of(enemy);
-    const auto centre = view ? spot_of(enemy, points[0]) : std::nullopt;
-    std::vector<std::string> seen;
+    const auto all = point_names(enemy, points);
+    // A spent one is left out, after the numbering, so "head 2" stays "head 2" without "head".
     for (size_t k = 1; k < points.size(); ++k) {
-        const auto sp = spot_of(enemy, points[k]);
-        // What it is, from its component name and bone ("helmet", "left upper arm"), or a separate
-        // target's class ("lamp"); failing that, its kind and where it sits ("part, upper left").
-        Obj o = engine::resolve(points[k].obj);
-        std::string name = points[k].kind == 4 ? core::part_name(engine::class_name(o), "")
-                                               : core::part_name(engine::name(o), engine::name_prop(o, "AttachSocketName").value_or(""));
-        if (name.empty()) {
-            std::string place;
-            if (sp && centre) {
-                const auto pl = core::placement(offset_to(*view, sp->at), offset_to(*view, centre->at));
-                place = strings::placements[static_cast<size_t>(pl.row * 3 + pl.column)];
-            }
-            name = strings::aim_point(strings::part_kinds[static_cast<size_t>(points[k].kind)], place);
-        }
-        // Two alike ("part, upper left") get a number to tell them apart.
-        const auto alike = std::count(seen.begin(), seen.end(), name);
-        seen.push_back(name);
-        if (alike) name = strings::numbered(name, static_cast<int>(alike) + 1);
-        if (!sp) name = strings::aim_point_gone(name);
-        names.push_back(name);
+        if (spot_of(enemy, points[k])) names.push_back(all[k - 1]);
     }
     return names;
+}
+
+// The Lamp Trial shows its order by flashing its lamps one after another, about 0.75 s apart. Each
+// is spoken as it flashes, by the name the free aim list gives it, and never repeated: the order is
+// the player's to remember, as for a sighted one.
+void on_lamp_lit(Obj lampmaster) {
+    Obj lamp;
+    int index = -1;
+    if (const auto k = engine::event_int("ActionEffectIndex")) {
+        index = *k;
+        const auto order = engine::obj_array_prop(lampmaster, "CurrentFreeAimLampArray");
+        if (index >= 0 && static_cast<size_t>(index) < order.size()) lamp = order[static_cast<size_t>(index)];
+    } else if (const auto a = engine::event_int("EffectIndex")) {
+        index = *a;
+        lamp = engine::int_object_map_find(lampmaster, "Lamps Map", index);  // the Alpha's: 5 flashes, which may repeat a lamp
+    }
+    std::string name;
+    if (lamp) {
+        const auto points = aim_points_of(lampmaster);
+        const auto names = point_names(lampmaster, points);
+        for (size_t i = 1; i < points.size(); ++i) {
+            if (engine::resolve(points[i].obj) == lamp) name = names[i - 1];
+        }
+    }
+    log::write("aim", std::format("Lamp Trial: flash {} is {} ({})", index + 1, lamp ? engine::name(lamp) : "unknown", name));
+    if (!name.empty()) speech::speak(name, speech::Kind::Event);
+}
+
+size_t aim_line(Obj enemy) {
+    Obj chosen = engine::resolve(g_aim.chosen);
+    if (!chosen) return 0;
+    const auto points = live_aim_points(enemy);
+    for (size_t k = 1; k < points.size(); ++k) {
+        if (engine::resolve(points[k].obj) == chosen) return k;
+    }
+    return 0;
+}
+
+void choose_aim_line(Obj enemy, size_t line) {
+    const auto points = live_aim_points(enemy);
+    g_aim.chosen = line >= 1 && line < points.size() ? points[line].obj : engine::Ref{};
 }
 
 void reset() {

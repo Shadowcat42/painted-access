@@ -194,7 +194,7 @@ void refresh(const route::Body& b) {
         {
             if (!seen.insert(a.p).second || a == b.pawn) continue;
             const auto p = nav::pingable(a, b.feet, interactable);
-            if (!p || !in_range(b, p->at)) continue;
+            if (!p || !in_range(b, p->at) || nav::hidden_by_player(a)) continue;
             Thing t;
             t.actor = engine::ref(a);
             t.id = id_of(t.actor);
@@ -225,6 +225,7 @@ void refresh(const route::Body& b) {
                 }
                 continue;
             }
+            if (nav::hidden_by_player(engine::resolve(tp.actor))) continue;
             Thing t;
             t.range = range;
             t.actor = tp.actor;

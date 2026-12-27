@@ -236,7 +236,10 @@ void where_am_i() {
         return;
     }
     const bool world_map = route::on_world_map(b->controller);
-    std::vector<std::string> parts{level(b->pawn).name};
+    std::vector<std::string> parts;
+    if (const std::string time = race::time_words(); !time.empty()) parts.push_back(time);  // on screen all through a race
+    parts.push_back(level(b->pawn).name);
+    if (b->flying) parts.push_back(route::height_words(*b));
     if (!world_map) {
         gather(*b);
         const Place* near = nullptr;

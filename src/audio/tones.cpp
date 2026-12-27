@@ -49,6 +49,30 @@ core::Pcm hum() {
     return {1, kRate, std::move(pcm)};
 }
 
+// The balance tone: a soft reedy note, swelling five times a second so it isn't taken for the wall hum. A
+// seamless loop, like it.
+core::Pcm balance() {
+    std::vector<int16_t> pcm(kRate);
+    for (int i = 0; i < kRate; ++i) {
+        const double t = static_cast<double>(i) / kRate, w = 2 * std::numbers::pi * t;
+        const double v = (std::sin(w * 440) + 0.3 * std::sin(w * 880)) * (0.8 - 0.2 * std::cos(w * 5));
+        pcm[static_cast<size_t>(i)] = static_cast<int16_t>(v / 1.3 * 0.35 * 32767);
+    }
+    return {1, kRate, std::move(pcm)};
+}
+
+// A boulder coming down: a hollow note, unlike the hum and the balance tone (odd harmonics only).
+// A seamless loop. Played up to two octaves higher, falling to this as the boulder arrives.
+core::Pcm boulder() {
+    std::vector<int16_t> pcm(kRate);
+    for (int i = 0; i < kRate; ++i) {
+        const double w = 2 * std::numbers::pi * i / kRate;
+        const double v = std::sin(w * 200) + 0.4 * std::sin(w * 600) + 0.2 * std::sin(w * 1000);
+        pcm[static_cast<size_t>(i)] = static_cast<int16_t>(v / 1.6 * 0.4 * 32767);
+    }
+    return {1, kRate, std::move(pcm)};
+}
+
 }  // namespace
 
 core::Pcm tone_for(Cue c) {
@@ -79,6 +103,15 @@ core::Pcm tone_for(Cue c) {
         case Cue::Defend: return tones({{1000, 1000, 45, 0}});                              // one firm click
         case Cue::DefendJump: return tones({{500, 1100, 90, 0}});                           // a quick rise
         case Cue::Way: return tones({{260, 520, 120, 0}, {520, 520, 110, 0}}, 0.45);         // a soft swell, up an octave
+        case Cue::Balance: return balance();
+        case Cue::PlatformNear: return tones({{392, 392, 70, 10}, {587, 587, 70, 10}, {784, 784, 130, 0}});  // three steps up
+        case Cue::PlatformAway: return tones({{587, 587, 70, 10}, {392, 392, 130, 0}}, 0.4);                 // two steps down
+        case Cue::Boulder: return boulder();
+        case Cue::BoulderPast: return tones({{260, 90, 110, 0}}, 0.6);                      // a low thump
+        case Cue::Ball: return tones({{180, 360, 110, 0}}, 0.7);                              // a hollow pop
+        case Cue::FireBall: return tones({{900, 250, 70, 0}, {900, 250, 70, 0}, {900, 250, 90, 0}}, 0.6);  // a crackle
+        case Cue::BallBeat: return tones({{330, 330, 60, 0}}, 0.7);                           // a woody knock
+        case Cue::BallHere: return tones({{330, 330, 35, 0}, {990, 990, 60, 0}}, 0.7);        // the knock, with a ring
         default: return {};
     }
 }
@@ -111,6 +144,15 @@ std::string_view cue_id(Cue c) {
         case Cue::Defend: return "defend";
         case Cue::DefendJump: return "defend_jump";
         case Cue::Way: return "way";
+        case Cue::Balance: return "balance";
+        case Cue::PlatformNear: return "platform_near";
+        case Cue::PlatformAway: return "platform_away";
+        case Cue::Boulder: return "boulder";
+        case Cue::BoulderPast: return "boulder_past";
+        case Cue::Ball: return "ball";
+        case Cue::FireBall: return "fireball";
+        case Cue::BallBeat: return "ball_beat";
+        case Cue::BallHere: return "ball_here";
         default: return "?";
     }
 }

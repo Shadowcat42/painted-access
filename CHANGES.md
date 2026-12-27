@@ -30,6 +30,95 @@ edges.
 What changed during development, newest first. **Spoilers:** it names characters, places and enemies.
 Some of it was changed again later, so older entries may no longer be true.
 
+- The scanner counts height for things it doesn't know the way to yet, so on a roof, people in the street below no longer
+  come before what's up there with you.
+- The Lampmaster's Lamp Trial: each lamp is named as it flashes ("left lamp 2"), by the same name it has in the free aim
+  list, so you can shoot them in that order. The loose lamps in the first phase leave the list while they're off. Not
+  tried in the game yet.
+- Free aim: separate targets, such as the Cruler's weak spots, are no longer listed twice. When the target you chose is
+  used up, the aim goes back to the enemy itself and stays there. Not tried in the game yet.
+- Foretell on an enemy is read with how much of it there is ("Foretell 5"), as its icon shows, and Sciel's own gauge is
+  now called Charges ("Charges, Sun 1") instead of Foretell. A status whose number keeps changing during a skill is
+  read once it settles. Not tried in the game yet.
+- No more freeze of a quarter to over half a second about once a minute. The mod was looking through everything the game
+  had loaded for ropes, ladders and the like that the level doesn't have. Not tried in the game yet.
+- Pictos and Lumina lists: up and down now stay in the column you're in and stop at its ends, as on the skills page,
+  instead of going round to the other end. Before, a last row that wasn't full moved you to another column. Going left
+  from an equipped slot also takes you back to the Picto you were on, instead of a different one for each slot. Not tried
+  in the game yet.
+- You can hide a person, object or exit you're done with: select it in the scanner, then hold Select and hold X for half a
+  second, or press Delete. It leaves the
+  other categories and the explore sounds, and goes in a new last category, Hidden, which lists everything hidden in this
+  level from anywhere. Do the same again to unhide it. Only that one is hidden, not others with the same name.
+  Not tried in the game yet.
+- Any mod command can go on a held button: in the settings, under Controller commands, hold the button for half a second
+  instead of pressing it. The same button pressed keeps its own command, which then comes as you let go. Not tried in the
+  game yet.
+- The scanner calls more people what the subtitles call them: "Gestral Gambler" where it said "Gestral", "Gestral Worker"
+  where it said "Gestral Chad Main".
+- People who share a name have a number, like "Gestral 3". It stays the same wherever you go and whenever you play. Where the
+  game numbers some itself, like "Gestral Kid 1", the mod says "Gestral Kid, number 2" for the others.
+- After the game moves you somewhere, like into the arena in Gestral Village, the scanner lists what's near you there first.
+  It went on putting what was near the old place first, for minutes. Not tried in the game yet.
+- Guide and autowalk find their way to people you talk to across a table, like Limonsol at the arena in Gestral Village,
+  and to very wide ones. They looked for a spot closer than you can get, and found no way. Not tried in the game yet.
+- The scanner learns up to twice as fast what you can walk to. Not tried in the game yet.
+- When crates or barrels shut the only way somewhere, guide and autowalk say so, take you up to the first one in the way
+  and say where it is. Smash it and guide goes on, to the next one if there is one. Before, they only said they couldn't
+  find a way. The first try reached the chest, but slowly, so these are changed since and not tried yet: at the crate,
+  guide points at it instead of at the chest far behind you; after each one the next way comes much sooner; and autowalk
+  no longer gives up at a corner too close to a wall.
+- People the game gives no conversation, like some of the gestrals in their village, no longer ping when exploring, and
+  the scanner leaves them out. If the story gives one something to say later, they show up then. Not tried in the game yet.
+- Fixed the game freezing for good shortly after arriving in Gestral Village.
+- Autowalk and the jump assist steer more exactly. The game ignores small sideways pushes of the stick, so they went the
+  way the camera faced instead of making small corrections, and slid off narrow beams. They now allow for that, keep to
+  the middle of narrow ground, and jump a little earlier where the edge curves away. Not tried in the game yet.
+- Gestral Beach's climb: while you're on the wall, each falling boulder has a tone from the side of its lane, yours in
+  the middle and loudest. The tone drops in pitch until the boulder reaches you, then a thump says it's past. Silence
+  means nothing is falling above you there. The mod also says when one knocks you off. Not tried in the game yet.
+- Beach volleyball on Gestral Beach can be played by ear. Not tried in the game yet.
+  - Each ball has a sound as it's sent, from the side it will land on, and fireballs have their own. Then four beats,
+    the last as the ball comes into reach. A beat rings when you stand where a strike straight ahead can hit it. If it
+    comes from the middle but doesn't ring, move forward.
+  - Strike on about the third beat, with the stick pushed towards the enemy: otherwise you strike the way you're facing.
+  - The countdown is read, and both rafts' health is said at the start and when it changes.
+  - The strike range ping assist also pings when it's time to strike a ball, and turns you to it.
+- The race on Gestral Beach has routes from start to finish, by guide or autowalk. Not tried in the game yet.
+  - The countdown is spoken, and as each medal's time goes by the mod says so. Where am I gives your time first.
+  - "Finish line" is in the scanner, also from beside the Gestral who starts the race. Guide and autowalk can be
+    started during the countdown; autowalk sets off at "Go!".
+  - Autowalk sprints wherever there's room, and guide names each move earlier the faster you go. Only in a race.
+  - The course is mapped while you're on the beach, so the route is ready when the clock starts. That probably takes a
+    minute or so after you arrive.
+  - Falling in the water cancels the race, and the mod says that too.
+  - A climbing wall you get on in the middle, with a top on each side, is part of routes now.
+- The tower climb on Gestral Beach has a route from bottom to top, by guide or autowalk. Not tried in the game yet.
+  - A fall of 5 metres or more says how far you fell, anywhere in the game, unless guide had just named the drop.
+  - When there's no other way, routes also use short landings with a wall behind them and narrow or awkward ledges.
+  - The ledge guard gives its "sends you back" warning only for drops that do, not for every drop over 21 metres.
+  - Being sent back to the start is noticed even when you fell close to it.
+- Riding Esquie: guide plans for his size and the ground he can cross, and makes a new route when you get on or
+  off. On foot, it says when rough ground or water is what stops the way. The prompt for summoning him and getting
+  off is read. Autowalk isn't available while riding. Not tried in the game yet.
+- Swimming and flying with Esquie: guide routes over water once it's unlocked. In the air it points straight at the
+  target with the distance and how far above or below it is, says how far to go up (or which way round) when something
+  is in the way, and makes a route when you land. The take-off and
+  landing prompt is read, "Where am I" gives your height, and the ledge guard is off in the air. Not tried yet.
+- World map: four back exits that the game's map leaves out are named once you've visited the place they lead
+  to, instead of "Unknown entrance".
+- The Wipeout course on Gestral Beach has routes from start to finish, by guide or autowalk. Not tried in the
+  game yet.
+  - A balance tone on narrow ground such as beams: silent in the middle, then on the side you drift to, higher
+    and louder towards the edge. It works anywhere narrow, with or without guide.
+  - Spinning wheels say which way they turn when you step on, and guide's beacon allows for being carried round.
+  - A moving platform has a sound when it comes within a jump and another when it leaves.
+  - After a fall that puts you back at the start, the mod says so, and guide or autowalk starts again from there.
+  - Routes take a jump that only just catches the far edge, when there's no other way.
+  - What lies past such a jump is no longer called "no way".
+  - Autowalk lets go of the stick once past a landing that goes straight on. Before, it turned the character round in
+    the air, and the game's landing roll took them off the side of the beam. Its running jumps also keep to their line.
+  - The moving platform is read (it wasn't, so no route went past it).
 - New assist, off at first: with guide on, stand still at a jump or climb it names and hold X, and that one
   move is done for you: the run-up, the jump, the steering and the grab. Then you have control again. A tap
   is your own jump, as before.

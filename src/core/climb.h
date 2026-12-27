@@ -30,7 +30,8 @@ struct ClimbPath {
 };
 
 // Every wall with a single way through, both ways: a chain of holds, none linked to more than two,
-// whose two ends are its only entry holds.
+// whose two ends are its only entry holds. One got on in the middle, at a bottom hold with both ways on going
+// up, is two: an arm each.
 std::vector<ClimbPath> single_path_climbs(const std::vector<Hold>& holds);
 
 // Which way pushing the stick gets off at this end: up at a top hold, else down.

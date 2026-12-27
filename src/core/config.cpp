@@ -17,7 +17,7 @@ static_assert(strings::xbox_buttons.size() == kButtonCount);
 
 struct CommandDefault {
     std::string_view id;
-    std::optional<Button> pad;  // nullopt: no default chord
+    std::optional<Chord> pad;  // nullopt: no default chord
     std::string_view key;
     CommandContext context;
 };
@@ -57,6 +57,8 @@ constexpr std::array<CommandDefault, kCommandCount> kCommands{{
     {"drop_mark", std::nullopt, "k", CommandContext::World},
     {"delete_mark", std::nullopt, "j", CommandContext::World},
     {"rename_mark", std::nullopt, "h", CommandContext::World},
+    // Every world button is taken; held, they're free (2026-12-25).
+    {"hide_item", Chord{Button::Cross, true}, "delete", CommandContext::World},
     // The prompts the game draws on the screen that's up (prompts.cpp).
     {"screen_buttons", Button::DpadDown, "f7", CommandContext::Everywhere},
     // How much the player has of what the open page spends (review.cpp).
@@ -189,6 +191,16 @@ std::optional<Button> parse_button(std::string_view name) {
     return std::nullopt;
 }
 
+std::string chord_id(Chord c) { return (c.hold ? "hold " : "") + std::string(button_id(c.button)); }
+
+std::optional<Chord> parse_chord(std::string_view name) {
+    if (const auto b = parse_button(name)) return Chord{*b};
+    const std::string n = normalise(name);
+    if (!n.starts_with("hold")) return std::nullopt;
+    const auto b = parse_button(std::string_view(n).substr(4));
+    return b ? std::optional<Chord>(Chord{*b, true}) : std::nullopt;
+}
+
 std::optional<int> parse_key(std::string_view name) {
     name = trim(name);
     if (name.empty()) return std::nullopt;
@@ -266,7 +278,11 @@ std::string_view context_id(CommandContext c) {
     }
 }
 
-std::vector<Command> Config::commands_for_button(Button b) const {
+std::string Config::chord_name(Chord c) const {
+    return c.hold ? strings::hold(button_name(c.button)) : std::string(button_name(c.button));
+}
+
+std::vector<Command> Config::commands_for_button(Chord b) const {
     std::vector<Command> out;
     for (size_t i = 0; i < kCommandCount; ++i) {
         if (pad[i] == b) out.push_back(static_cast<Command>(i));
@@ -477,7 +493,7 @@ Config parse_config(std::string_view text) {
             const auto i = static_cast<size_t>(*cmd);
             if (l.section == "controllercommands") {
                 if (normalise(l.value) == "none" || l.value.empty()) c.pad[i].reset();
-                else if (auto b = parse_button(l.value)) c.pad[i] = *b;
+                else if (auto b = parse_chord(l.value)) c.pad[i] = *b;
                 else bad(l, "unknown button");
             } else {
                 if (l.value.empty()) c.keys[i] = 0;
@@ -492,7 +508,7 @@ Config parse_config(std::string_view text) {
     // A chord on the mod button itself can never be pressed; two commands on one input would
     // fight. Keep the first and unbind the rest.
     for (size_t i = 0; i < kCommandCount; ++i) {
-        if (c.pad[i] == c.mod_button) {
+        if (c.pad[i] && c.pad[i]->button == c.mod_button) {
             c.problems.push_back(std::format("{} is on the mod button, so it is unbound", kCommands[i].id));
             c.pad[i].reset();
         }
@@ -500,7 +516,7 @@ Config parse_config(std::string_view text) {
             if (!overlap(kCommands[i].context, kCommands[j].context)) continue;
             if (c.pad[i] && c.pad[i] == c.pad[j]) {
                 c.problems.push_back(std::format("{} and {} share {}; {} is unbound", kCommands[j].id, kCommands[i].id,
-                                                 button_id(*c.pad[i]), kCommands[i].id));
+                                                 chord_id(*c.pad[i]), kCommands[i].id));
                 c.pad[i].reset();
             }
             if (c.keys[i] && c.keys[i] == c.keys[j]) {
@@ -604,7 +620,8 @@ std::string config_text(const Config& d) {
         "strike_reach = " + flag(d.assists.strike_reach) + "\n"
         "# A ping (strike.wav) from the nearest enemy within strike reach, from its direction:\n"
         "# centre it with the camera, or push the stick that way, and strike. The strike turns you to\n"
-        "# the enemy if you're within 45 degrees of it.\n"
+        "# the enemy if you're within 45 degrees of it. In beach volleyball: when to strike a ball you can\n"
+        "# reach, and the strike turns you to it.\n"
         "strike_ping = " + flag(d.assists.strike_ping) + "\n"
         "# Enemies in the world stay where they are instead of wandering. One that notices you still\n"
         "# chases you: see enemy_awareness.\n"
@@ -635,10 +652,11 @@ std::string config_text(const Config& d) {
     s += "\n"
         "[controller_commands]\n"
         "# Hold the mod button and press one of these. none = unbound.\n"
+        "# hold cross means cross held for half a second; it's a separate binding from cross pressed.\n"
         "# Commands that never work at the same time may share a button: one for exploring, and one for\n"
         "# battles or menus (from next_fighter to mechanic, resource, hp, ap and describe).\n";
     for (size_t i = 0; i < kCommandCount; ++i) {
-        s += std::format("{} = {}\n", kCommands[i].id, d.pad[i] ? button_id(*d.pad[i]) : "none");
+        s += std::format("{} = {}\n", kCommands[i].id, d.pad[i] ? chord_id(*d.pad[i]) : "none");
     }
     s += "\n"
          "[keyboard_commands]\n"

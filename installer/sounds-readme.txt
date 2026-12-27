@@ -8,7 +8,7 @@ Tips:
 Leave no silence at the start, or the sound comes late.
 WAV and FLAC start at once. MP3, M4A and AAC usually add 20 to 40 milliseconds of silence, which matters most for the dodge, parry and jump sounds.
 Mono is best for sounds that come from a direction. The mod does the panning and pitch changes itself.
-wall.wav plays in a loop, so its end has to run smoothly into its start. Use WAV or FLAC for it: the others can leave a gap.
+wall.wav, balance.wav and boulder.wav play in a loop, so their end has to run smoothly into their start. Use WAV or FLAC for them: the others can leave a gap.
 You can hear each sound in the mod's settings, under Sound glossary.
 If a sound can't be used, the mod plays its own version, and paintedaccess.log, in the folder above this one, says why.
 
@@ -18,7 +18,16 @@ jump.wav: a jump coming up, or a jump spot nearby.
 action.wav: a ladder, rope, grapple or climbing wall coming up, or nearby.
 beacon.wav: the direction of the next turn, while guiding.
 arrived.wav: you've arrived.
+balance.wav: on narrow ground, the side you're drifting to. Higher towards the edge.
+platform_near.wav: a moving platform has come within a jump.
+platform_away.wav: a moving platform is leaving.
+ball.wav: beach volleyball: a ball is on its way, from the side it will land on.
+fireball.wav: the same for a fireball, which does twice the damage.
+ball_beat.wav: four beats as a ball comes, each higher and louder, the last as it comes into reach.
+ball_here.wav: played instead when you stand where a strike straight ahead can hit it.
 climb_hold.wav: on a climbing wall, a way on from your handhold. Panned left or right, and higher for up.
+boulder.wav: on a climbing wall, a boulder falling from above, from the side it's on. Its pitch drops until it reaches you.
+boulder_past.wav: a boulder has gone past you.
 
 Exploring
 wall.wav: the hum of a wall close by. Its pitch and side say where the wall is.

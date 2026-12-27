@@ -74,6 +74,9 @@ std::optional<Pingable> pingable(Obj actor, const engine::Vec3& from, bool inter
 const std::vector<const char*>& pingable_classes();
 // Where the marks file lives (in the mod's folder); read at once.
 void set_marks_path(const std::filesystem::path& path);
+void set_hidden_path(const std::filesystem::path& path);  // likewise, what the player hid
+void set_numbers_path(const std::filesystem::path& path);  // the numbers of people who share a name
+bool hidden_by_player(Obj actor);
 void frame();                          // every engine tick (~5 ms): routes, auto-moves, ledge guard
 void on_entrance(Obj entrance);        // something walked into a level entrance's box
 void on_cage_layer(Obj layer);         // a paint cage's layer is fading: one of its locks was broken
@@ -116,6 +119,30 @@ struct Chase {
 std::optional<Chase> chase(Obj pet, const engine::Vec3& feet);
 void forget();
 }  // namespace petank
+
+// Gestral Beach volleyball: the balls by ear, the rafts' health, the countdown. (volley.cpp)
+namespace volley {
+void set_config(const core::Config& config);
+void on_construct(Obj widget);  // any widget's Construct: the countdown starts a game
+void on_shot(Obj shooter);      // ShootProjectile ran: a ball is on its way
+void frame();
+}  // namespace volley
+
+// The race on Gestral Beach: its countdown, clock and end. (race.cpp)
+namespace race {
+void on_construct(Obj widget);  // any widget's Construct: the timer begins a race
+void frame();
+bool is_finish(Obj actor);      // the finish line
+bool counting();                // the countdown: the game holds the controls until "Go!"
+bool running();                 // the clock runs
+bool just_ended();              // over, in the last few seconds: the player may have been moved
+std::string time_words();       // "12 seconds"; empty unless one is running
+struct Course {
+    engine::Vec3 start;
+    engine::Ref finish;
+};
+const std::optional<Course>& course();  // while the race is in the level
+}  // namespace race
 
 // Doors, gates and the switches that work them. (doors.cpp)
 namespace doors {
@@ -180,6 +207,7 @@ void start(engine::Ref target, std::string name, bool walk);
 void stop();                                         // silently
 void ground_changed(Obj thing);  // this moved or let the player through: map the ground round it again, and replan
 void level_part_changed();       // the game put in or took out a part of the level
+void race_began();               // a race's countdown: whatever route there was starts again from here
 void on_platform(Obj platform);  // a jellyfish set off or stopped: its invisible walls went on or off
 std::string_view ride_name(Obj platform);  // a platform the player rides, by what it looks like
 void shut_at(const engine::Vec3& at);  // a way through there closed: walked ground no longer counts
@@ -229,8 +257,12 @@ struct Body {
     double radius = 35, half_height = 90;
     bool airborne = false;  // falling, or in a traversal move (ladder, rope, climb, grapple, short jump)
     bool custom = false;    // in a traversal move
+    bool riding = false;    // on Esquie
+    bool flying = false;    // and in the air with him
 };
 std::optional<Body> body();
+// Flying: how high over the ground or water below, or empty.
+std::string height_words(const Body& b);
 // Why the player isn't free to move (paused, battle or its start, a conversation, a cutscene, a
 // menu, anything else that makes the game hold the controls), or empty while they are.
 std::string held_reason(const Body& b);
@@ -306,6 +338,13 @@ void where_am_i();
 void frame();  // every engine tick; runs at about 4 Hz
 }  // namespace places
 
+// Boulders falling down a wall the player climbs: each one's lane and how soon it's there. (boulders.cpp)
+namespace boulders {
+void frame();           // every engine tick; runs at about 30 Hz, on such a wall only
+void on_spawn(Obj manager);  // the game dropped some
+void play_sample();     // the sound glossary: one coming down and going past
+}  // namespace boulders
+
 // Optional assists beyond parity, all off by default: wider defense windows, strike reach, the
 // strike ping, enemy awareness. (assists.cpp)
 namespace assists {
@@ -342,7 +381,6 @@ void on_damage_popup(Obj widget);  // a widget was constructed: a damage number'
 void on_action_banner_hidden(Obj banner);  // WBP_HUD_BattleActionTooltip_C.Disappear ran
 Obj manager();           // the live battle manager while a battle is on, else null
 Obj reviewed_fighter();  // the character picked in the review lists, if any
-size_t reviewed_line();  // the line picked in that fighter's list (0 = its headline)
 }  // namespace battle
 
 // The victory screen: a headline, then sections on the battle review commands. (results.cpp)
@@ -432,6 +470,15 @@ void watch_tooltip(Obj element);          // reads the skills page's tooltip aft
 void tick();                              // says when the focused slot is emptied
 }  // namespace loadout
 
+// Moving in the Pictos and Lumina lists: up and down stop at the column's ends, and the Pictos list keeps the
+// player's place. (tile_lists.cpp)
+namespace tile_lists {
+bool on_focus(Obj button, Obj owner);  // true: focus is being moved back, so don't say this one
+void frame();                          // carries out the move on_focus asked for
+Obj stuck();                           // a button on_focus kept quiet that focus stayed on after all, once
+void on_leave_slots(Obj page);         // the Pictos page's script for moving sideways off a slot ran
+}  // namespace tile_lists
+
 // The character sheet on the menu pages. (sheet.cpp)
 namespace lumina {
 // A Lumina entry (WBP_GM_LuminaElementShort or WBP_GM_COV_LuminaElement): "Critical Burn, Lumina
@@ -458,6 +505,7 @@ namespace cues {
 void on_construct(Obj widget);  // a widget's Construct ran: the parry and dodge popups
 void on_qte_window(Obj qte);    // WBP_HUD_QTE_C.OnAppearAnimationFinished: the QTE window opens
 void frame();                   // every engine tick: attack kinds, jump counter window, free aim
+void on_lamp_lit(Obj lampmaster);  // its Lamp Trial flashed one of its lamps
 void reset();                   // a battle starts or ends
 bool battle_aiming();            // free aim is open in battle
 // While aiming in the world: mod + R1 / L1 step through the targets the shot can reach, nearest
@@ -466,8 +514,12 @@ bool world_aiming();
 void select_world_target(int step);
 bool shot_clear(Obj target);  // could a free-aim shot from where the player stands hit this target?
 // While aiming in battle: a line per aim point after the enemy's centre ("head, upper"), in the
-// order the review lines use; empty when not aiming.
+// order the review lines use; empty when not aiming. Spent ones (nothing left to hit) are left out.
 std::vector<std::string> aim_point_names(Obj enemy);
+// The chosen aim point is kept as the target itself, since lines shift when one is spent:
+// its line now (0, the centre, when none is chosen or it's spent), and choosing by line.
+size_t aim_line(Obj enemy);
+void choose_aim_line(Obj enemy, size_t line);
 }  // namespace cues
 
 // The game's input bindings, named for speech. (bindings.cpp)

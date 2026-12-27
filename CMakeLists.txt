@@ -45,9 +45,15 @@ add_library(e33core STATIC
     src/core/level_north.cpp
     src/core/traversal.cpp
     src/core/navgrid.cpp
+    src/core/moving.cpp
+    src/core/tile_grid.cpp
+    src/core/volley.cpp
+    src/core/race.cpp
+    src/core/ascent.cpp
     src/core/ways.cpp
     src/core/places.cpp
     src/core/climb.cpp
+    src/core/boulders.cpp
     src/core/herd.cpp
     src/core/ledge_guard.cpp
     src/core/aim.cpp
@@ -68,16 +74,24 @@ add_executable(e33core_tests
     tests/test_main.cpp
     tests/test_text.cpp
     tests/test_settled_flag.cpp
+    tests/test_riding.cpp
     tests/test_play_state.cpp
     tests/test_announce_gate.cpp
     tests/test_input.cpp
     tests/test_nav.cpp
+    tests/test_ascent.cpp
+    tests/test_class_index.cpp
     tests/test_climb.cpp
+    tests/test_boulders.cpp
     tests/test_herd.cpp
     tests/test_aim.cpp
     tests/test_attack_cue.cpp
     tests/test_settings_menu.cpp
     tests/test_explore.cpp
+    tests/test_moving.cpp
+    tests/test_tile_grid.cpp
+    tests/test_volley.cpp
+    tests/test_race.cpp
     tests/test_ways.cpp
     tests/test_update.cpp
     tests/test_wav.cpp
@@ -122,10 +136,14 @@ add_library(paintedaccess SHARED
     src/ui/world_map.cpp
     src/ui/lumina.cpp
     src/ui/loadout.cpp
+    src/ui/tile_lists.cpp
     src/ui/combat_cues.cpp
     src/ui/nav.cpp
     src/ui/doors.cpp
     src/ui/petank.cpp
+    src/ui/boulders.cpp
+    src/ui/volley.cpp
+    src/ui/race.cpp
     src/ui/nav_route.cpp
     src/ui/explore.cpp
     src/ui/places.cpp

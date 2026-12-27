@@ -203,6 +203,8 @@ void apply_jump_hold(XINPUT_GAMEPAD& g) {
     if (out.press) g.wButtons |= XINPUT_GAMEPAD_A;
 }
 
+std::atomic<uint32_t> g_holdable{0};
+
 using GetStateFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
 GetStateFn g_real_get_state = nullptr;
 std::mutex g_pad_mutex;
@@ -239,6 +241,7 @@ DWORD WINAPI get_state_detour(DWORD user, XINPUT_STATE* state) {
         for (size_t i = 0; i < core::kButtonCount; ++i) {
             const Button b = static_cast<Button>(i);
             if ((held & ~pad.menu_prev) & core::bit(b)) push_menu({true, b, 0});
+            if ((pad.menu_prev & ~held) & core::bit(b)) push_menu({.pad = true, .button = b, .up = true});
         }
         pad.menu_prev = held;
         pad.menu_latch = held;
@@ -255,7 +258,7 @@ DWORD WINAPI get_state_detour(DWORD user, XINPUT_STATE* state) {
         pad.filter = std::make_unique<core::PadFilter>(g_config.mod_button, static_cast<uint32_t>(g_config.hold_ms));
     }
     pad.menu_latch &= held;
-    const auto out = pad.filter->update(GetTickCount64(), held & ~pad.menu_latch);
+    const auto out = pad.filter->update(GetTickCount64(), held & ~pad.menu_latch, g_holdable.load());
     apply(state->Gamepad, out.suppress | pad.menu_latch, out.inject);
     // While the mod button is held the right stick belongs to the mod: the game must not see the
     // smaller movements either (camera in free aim, text scrolling).
@@ -282,12 +285,14 @@ DWORD WINAPI get_state_detour(DWORD user, XINPUT_STATE* state) {
     state->dwPacketNumber += pad.packet_bias;
 
     if (out.entered_by_hold && g_config.announce_mod_layer) speech::speak(strings::mod_layer, speech::Kind::Answer);
-    for (Button b : out.chords) {
-        // Every command on the button; the game thread keeps the one for the current context.
-        const auto cmds = g_config.commands_for_button(b);
+    // Every command on the button; the game thread keeps the one for the current context.
+    const auto run = [](core::Chord chord) {
+        const auto cmds = g_config.commands_for_button(chord);
         for (core::Command c : cmds) push(c);
-        if (cmds.empty()) log::write("input", std::format("unbound chord {}", core::button_id(b)));
-    }
+        if (cmds.empty()) log::write("input", std::format("unbound chord {}", core::chord_id(chord)));
+    };
+    for (Button b : out.chords) run(b);
+    for (Button b : out.holds) run({b, true});
     return r;
 }
 
@@ -359,7 +364,7 @@ LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
         if (down && !passes && g_menu_on.load() && game_in_front()) {
             g_key_blocked[vk] = true;
             speech::note_input(true);
-            push_menu({false, Button{}, static_cast<int>(vk), typed_char(k)});
+            push_menu({false, Button{}, static_cast<int>(vk), false, typed_char(k)});
             return 1;
         }
     }
@@ -489,6 +494,8 @@ void set_stick_block(bool on, float nx, float ny) {
     g_block_ny = ny;
     g_block_on = on;
 }
+
+void set_holdable(uint32_t buttons) { g_holdable = buttons; }
 
 void apply_config(const core::Config& config) {
     {

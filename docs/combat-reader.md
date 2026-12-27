@@ -104,8 +104,13 @@ as "plus N" once HP settles; defeats as before. Planned for the mod's own in-gam
     4 Lightning, 5 Earth, 6 Dark, 7 Light, 8 Void; 0 hides the slot). Read counted ("2 Ice, Light"):
     the message builder drops a part equal to the one before, which had merged repeats.
   - Maelle, WBP_PortraitUniqueMechanic_Stances: StanceText, the stance's display name.
-  - Sciel, WBP_UniqueMechanicForetellState: Sun/Moon/Twilight count texts; an overlay is collapsed
-    while its count is 0.
+  - Sciel, WBP_UniqueMechanicForetellState: her Sun/Moon/Twilight charges, read as "Charges, Sun 1".
+    One card shows at a time: with a Sun charge up, a gained Moon charge's card stays collapsed (and the
+    other way round; OnChargeChanged), though its count text is set.
+  - Foretell itself is a status on enemies (BP_BattleBuff_Foretell), 10 at most each, 20 in
+    Twilight (the game's tutorial). Its icon always shows the count (WBP_BuffWidget_Foretell,
+    TextBlock_Counter). The mod said it without the number until 2026-12-25. Status numbers are said
+    once they've held for half a second.
   - Verso, WBP_Perfection_Letter_Gauge: rank letter (component CurrentRank: 1 D .. 5 S) and the
     fill to the next rank (CurrentPercentage 0..1).
   - Monoco, WBP_MaskWidget: the icon of TransformMaskComponent.CurrentMask (1 Balanced, 2 Heavy,
@@ -335,12 +340,13 @@ weak: the damage numbers and the game's hit sounds tell the player what pays off
   ("helmet", "left upper arm", "lamp"; core::part_name, strings::part_words). "WeakPoint" and
   "WeakSpot" in a name are dropped, never spoken. With no known word: kind ("body", "head", "legs",
   "part") and where it sits as the camera sees it ("upper left"). Numbered when two are alike,
-  "gone" when nothing is left to hit. Up/down picks
+  left out once nothing is left to hit (user, 2026-12-24; numbers don't change). If the chosen one is
+  spent, the aim goes back to the enemy's centre at once and stays there. Up/down picks
   the point the tone follows; a higher tick plays while the crosshair is on it: the game's own shot
   ray (ComputeFreeAim3rdPersonTargetLocation, MouseTargeting channel; Tracer::shot_ray) meets one of
   its shapes. Separate targets also count within their angular size. Each enemy's parts are logged
   once per aim (name, kind, multiplier, bone, radius), and each shot: what was chosen and what the ray was on.
-  "Gone" asks K2_IsCollisionEnabled; until 2026-12-24 it asked for a name that doesn't exist, so
+  Whether one is spent asks K2_IsCollisionEnabled; until 2026-12-24 it asked for a name that doesn't exist, so
   spent targets stayed listed as live.
 - Catapult Sakapatate (BP_EnemyBattle_AS_PotatobagMage): two parts, one at each end of its
   catapult, both on PotatoBagMage_HeadAC_Bone001 (hence "head", "head 2"). Both handlers run the
@@ -364,5 +370,14 @@ weak: the damage numbers and the game's hit sounds tell the player what pays off
   - Separate targets (registered): Benisseur's bubble, Sirene's summon, Cruler's weak spot,
     Lampmaster's lamps, Braseleur's box, Clone Claire's weak spot, Paintress's orb, Scavenger's
     floating head, Creation's black hole, Gestral balloon, thrown masks, the Visages' masks.
+  - RegisterExternalFreeAimTarget also adds a separate target's own BP_FreeAimTargetPart to the enemy's
+    FreeAimTargetParts, so each was listed twice (the Cruler's weak spots, in old logs). The mod lists the part only.
+  - Lampmaster (scripts, 2026-12-25; untested in game). First phase: four loose lamps that drift; a shot puts a lit one
+    out (IsOn), a dark one takes no hit, so it leaves the list until relit. Second phase, the Lamp Trial: the four lamps in its hands
+    (BP_FreeAimTarget_LampL1, L2, R1, R2) flash once each in a new random order, at 1.5, 2.2, 3.0 and 3.7 s of
+    SEQ_LampMaster_LampRitual (Idle2LampEvent(index) into CurrentFreeAimLampArray; the same sound for each, at the lamp).
+    Shoot them in that order: each right one gives 1 AP and a right-answer sound, all four cancel the attack and
+    hurt it; one wrong shot fails the trial. A hit lamp can't be hit for 0.5 s, so it leaves the list and comes back. The Alpha flashes five times from three lamps
+    (L1, L2, R1), repeats possible (FXLampPuzzle_EventKey(index) into "Lamps Map"). The mod speaks each lamp as it flashes.
   - Not trusted from the export: BodyPartType and DamageMultiplier (the template shows
     "DamageMultiplier[11]", a misread). The mod logs both at run time.

@@ -99,6 +99,11 @@ std::string describe_offset(double dx, double dy, double dz, double camera_yaw_d
     return mb.build();
 }
 
+std::string talker_name(const std::string& own, const std::vector<std::string>& speakers) {
+    if (speakers.size() != 1 || own.find(speakers[0]) != std::string::npos) return own;
+    return speakers[0];
+}
+
 std::string enemy_group(const std::vector<std::string>& names) {
     std::vector<std::pair<std::string, int>> groups;
     for (const auto& n : names) {
@@ -111,6 +116,8 @@ std::string enemy_group(const std::vector<std::string>& names) {
     for (const auto& [n, count] : groups) mb.add(strings::enemy_count(n, count));
     return mb.build();
 }
+
+double unsettled_order(double flat, double dz) { return flat + 3 * std::max(0.0, std::fabs(dz) - 300); }
 
 std::string readable_name(std::string_view raw) {
     if (const size_t u = raw.find("_UAID_"); u != std::string_view::npos) raw = raw.substr(0, u);

@@ -43,7 +43,7 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
     };
     const std::vector<Group> groups = {
         {strings::group_navigation,
-         {Command::NextItem, Command::PreviousItem, Command::NextCategory, Command::PreviousCategory, Command::WhereIsItem, Command::WhereAmI,
+         {Command::NextItem, Command::PreviousItem, Command::NextCategory, Command::PreviousCategory, Command::WhereIsItem, Command::HideItem, Command::WhereAmI,
           Command::Guide, Command::AutoWalk, Command::Facing, Command::SnapCamera, Command::SnapCameraLeft,
           Command::SnapCameraRight, Command::LedgeGuard, Command::Objective}},
         {strings::group_explore, {Command::Explore, Command::DropMark, Command::DeleteMark, Command::RenameMark}},
@@ -159,7 +159,7 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::CheckNow: return {};
         case Id::PadCommand: {
             const auto& b = cfg_.pad[static_cast<size_t>(it.cmd)];
-            return b ? std::string(cfg_.button_name(*b)) : std::string(strings::unbound);
+            return b ? cfg_.chord_name(*b) : std::string(strings::unbound);
         }
         case Id::KeyCommand: {
             const int vk = cfg_.keys[static_cast<size_t>(it.cmd)];
@@ -201,6 +201,7 @@ MenuReply SettingsMenu::open() {
     grp_ = 0;
     item_ = 0;
     capture_ = Capture::None;
+    down_.reset();
     return {MessageBuilder().add(strings::settings_title).add(describe_category(0)).build()};
 }
 
@@ -370,13 +371,30 @@ MenuReply SettingsMenu::start_capture(const Item& it) {
         return {strings::press_key_for(label(it))};
     }
     capture_ = Capture::PadButton;
+    down_.reset();
     const std::string cancel(cfg_.button_name(cfg_.mod_button));
     if (it.id == Id::ModButton) return {strings::press_new_mod_button(cancel)};
     return {strings::press_button_for(label(it), cancel)};
 }
 
-MenuReply SettingsMenu::pad_button(Button b) {
+MenuReply SettingsMenu::pad_down(Button b, uint64_t now_ms) {
+    if (capture_ != Capture::PadButton || down_) return {};
+    if (b == cfg_.mod_button || current().items[item_].id == Id::ModButton) return pad_button(b);
+    down_ = b;
+    down_at_ = now_ms;
+    return {};
+}
+
+MenuReply SettingsMenu::pad_up(Button b) { return down_ == b ? pad_button(b) : MenuReply{}; }
+
+MenuReply SettingsMenu::pad_time(uint64_t now_ms) {
+    return down_ && now_ms - down_at_ >= kChordHoldMs ? pad_button({*down_, true}) : MenuReply{};
+}
+
+MenuReply SettingsMenu::pad_button(Chord chord) {
+    down_.reset();
     if (capture_ != Capture::PadButton) return {};
+    const Button b = chord.button;
     const Item& it = current().items[item_];
     if (b == cfg_.mod_button) {
         capture_ = Capture::None;
@@ -388,7 +406,7 @@ MenuReply SettingsMenu::pad_button(Button b) {
         return set_mod_button(b);
     }
     capture_ = Capture::None;
-    return bind_pad(it.cmd, b);
+    return bind_pad(it.cmd, chord);
 }
 
 MenuReply SettingsMenu::key(int vk) {
@@ -410,13 +428,14 @@ MenuReply SettingsMenu::key(int vk) {
 MenuReply SettingsMenu::cancel() {
     if (capture_ == Capture::None) return {};
     capture_ = Capture::None;
+    down_.reset();
     return {std::string(strings::cancelled)};
 }
 
 // The new input moves from any command it clashes with; that command gets this one's old input.
-MenuReply SettingsMenu::bind_pad(Command c, std::optional<Button> b) {
+MenuReply SettingsMenu::bind_pad(Command c, std::optional<Chord> b) {
     const size_t i = static_cast<size_t>(c);
-    const std::optional<Button> old = cfg_.pad[i];
+    const std::optional<Chord> old = cfg_.pad[i];
     if (old == b) return {value({Id::PadCommand, c})};
     MessageBuilder mb;
     cfg_.pad[i] = b;
@@ -453,9 +472,9 @@ MenuReply SettingsMenu::set_mod_button(Button b) {
     MessageBuilder mb;
     mb.add(cfg_.button_name(b));
     for (size_t j = 0; j < kCommandCount; ++j) {
-        if (cfg_.pad[j] != b) continue;
-        cfg_.pad[j] = old;
-        mb.add(strings::swapped_with(command_label(static_cast<Command>(j)), cfg_.button_name(old)));
+        if (!cfg_.pad[j] || cfg_.pad[j]->button != b) continue;
+        cfg_.pad[j]->button = old;
+        mb.add(strings::swapped_with(command_label(static_cast<Command>(j)), cfg_.chord_name(*cfg_.pad[j])));
     }
     return {mb.build(), true};
 }

@@ -61,6 +61,10 @@ TEST_CASE("part names from components and bones") {
     CHECK(part_name("BP_FreeAimTargetPart_armR", "lowerarm_r_Middle") == "right arm");
     CHECK(part_name("BP_FreeAimTargetPart_CalfR", "calf_r") == "right lower leg");
     CHECK(part_name("BP_FreeAimTarget_LampL1", "LampMaster_Lam") == "left lamp");
+    // The four of the Lamp Trial: a pair a side, which the list then numbers.
+    CHECK(part_name("BP_FreeAimTarget_LampL2", "LampMaster_Lamp_05") == "left lamp");
+    CHECK(part_name("BP_FreeAimTarget_LampR1", "None") == "right lamp");
+    CHECK(part_name("BP_FreeAimTarget_LampR2", "None") == "right lamp");
     CHECK(part_name("BP_FreeAimTargetPart_Right", "licorne_eye_pupil_R") == "right eye");
     CHECK(part_name("BP_FreeAimTargetPart_WeakPoint", "spine_02") == "body");  // never "weak point"
     CHECK(part_name("BP_FreeAimTargetPartGloveLeft", "Licornapied_L_Hand") == "left glove");

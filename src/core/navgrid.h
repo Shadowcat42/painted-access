@@ -37,8 +37,10 @@ double flat_distance(const P3& a, const P3& b);
 // within 2 m, and that skipped the whole detour, straight back into the gap (Lumière, 2026-12-14).
 bool on_next_leg(const P3& feet, const P3& wp, const P3& next);
 
-enum class Move : uint8_t { Walk, Drop, Mantle, Jump, SprintJump, ShortJump, Ladder, Rope, Grapple, Climb, Door, Ride };
+enum class Move : uint8_t { Walk, Drop, Mantle, Jump, SprintJump, ShortJump, Ladder, Rope, Grapple, Climb, Door, Ride,
+                            Platform };  // Platform: carried across by one that goes to and fro on its own
 std::string_view move_id(Move m);  // for the log
+inline bool is_jump(Move m) { return m == Move::Jump || m == Move::SprintJump; }
 bool is_link_move(Move m);         // one of the game's own traversal points
 
 // A floor a character can stand on: its height, and where in the column the body fits (offset from
@@ -122,6 +124,10 @@ public:
     const NavSettings& settings() const { return s_; }
     void set_limits(const MoveLimits& m) { s_.limits = m; }
     void clear();
+    // This map becomes `base` with those columns looked at afresh, for a search that supposes something in
+    // them is gone. What it finds stays here: `base` keeps what really stands there. It reads `base` as it
+    // goes, so `base` has to outlive it.
+    void over(const NavGrid& base, const std::vector<uint64_t>& columns);
     // Something here changed or blocked the player: sample it afresh, and route around it a while.
     void forget_near(const P3& p, double radius);
     // The same for these columns only (column_at), and the steps and jumps that may have met what stood
@@ -177,7 +183,7 @@ public:
 
 private:
     struct Column {
-        double top = 0, bottom = 0;
+        std::vector<std::pair<double, double>> looked;  // the heights sampled so far, bottom to top, apart
         std::vector<double> floors;
         std::vector<Floor> fits;  // the same floors, with where the body fits
     };
@@ -190,7 +196,10 @@ private:
         P3 p;
         double radius;
     };
+    const Column* find_column(uint64_t key) const;
     NavSettings s_;
+    const NavGrid* base_ = nullptr;                    // over(): what isn't here is read from it...
+    std::unordered_set<uint64_t> own_, own_steps_, own_moves_;  // ...but not these columns, steps and jumps
     std::unordered_map<uint64_t, Column> cols_;
     // By the column they start in, so a change clears only the ones near it. The straight legs of smoothed
     // routes are long: kept apart, and dropped at any change (there are few).
@@ -224,9 +233,66 @@ struct Waypoint {
 // what the game walks up (Spring Meadows, before the second expedition flag, 2026-12-19).
 bool tight_corner(const std::vector<Waypoint>& route, size_t i);
 
+// An upright box: something a route may lead through.
+struct Block {
+    P3 centre, extent;  // extent: half its size each way
+};
+// Where a route first meets one of `blocks`, for a body this wide and tall that steps over what's lower
+// than `step`; and the same route ending `back` cm before that, or at the take-off of a jump or climb there.
+struct Blocked {
+    size_t block = 0;  // index into blocks
+    P3 at;             // the feet there
+    std::vector<Waypoint> route;
+};
+std::optional<Blocked> blocked_by(const std::vector<Waypoint>& route, const std::vector<Block>& blocks, double radius, double height, double step,
+                                  double back);
+
 // Whether walking waypoint `i` counts as reached from `feet`: within 75 cm or already on the leg
 // after it; at a tight corner, within `tight` cm, or past it along its leg and that close to the side.
 bool walk_reached(const P3& feet, const std::vector<Waypoint>& route, size_t i, double tight);
+
+// Whether the player was put somewhere else rather than walking there: 20 m between two looks a frame or so apart,
+// and still that far off half a second later (a battle's stage may show for a moment as it starts or ends).
+class WarpWatch {
+public:
+    // True once for each warp.
+    bool update(P3 at, uint64_t now_ms) {
+        const auto far_from = [&](const P3& o) { return std::hypot(at.x - o.x, at.y - o.y, at.z - o.z) > 2000; };
+        if (since_ && !far_from(from_)) since_ = 0;  // back again
+        else if (!since_ && seen_ && far_from(last_)) from_ = last_, since_ = now_ms;
+        last_ = at;
+        seen_ = true;
+        if (!since_ || now_ms - since_ < 500) return false;
+        since_ = 0;
+        return true;
+    }
+    void reset() { *this = {}; }
+
+private:
+    P3 last_, from_;
+    uint64_t since_ = 0;  // when it was moved; 0: it wasn't
+    bool seen_ = false;
+};
+
+// Auto-walk pushing against something: the feet have been within a hand's breadth of one spot for a while. A tight
+// corner can lie closer to a wall than the body gets (18 cm short of it, Gestral Village, 2026-12-25), so then it counts
+// as reached from kPinnedTight.
+class Pinned {
+public:
+    static constexpr uint64_t kMs = 700;
+    static constexpr double kPinnedTight = 45;
+    bool update(uint64_t now_ms, const P3& feet) {
+        if (std::hypot(feet.x - at_.x, feet.y - at_.y) > 10) {
+            at_ = feet;
+            since_ = now_ms;
+        }
+        return now_ms - since_ >= kMs;
+    }
+
+private:
+    P3 at_{1e18, 0, 0};
+    uint64_t since_ = 0;
+};
 
 // Where auto-walk steers for walking waypoint `i`: the waypoint, but on a leg to or from a tight
 // corner a point on the leg just ahead, so it gets back on the planned line instead of heading
@@ -238,6 +304,13 @@ std::string_view status_id(PlanStatus s);
 
 // How far a target may be above or below the feet and still count as reached: what "arrived" uses.
 constexpr double kReachAbove = 200, kReachBelow = 100;
+// How close to a character's middle a route has to end, flat. The two bodies can't get nearer than their radii
+// together, and the map's columns are 50 cm apart.
+constexpr double reach_radius(double body, double player) { return std::max(150.0, body + player + 60); }
+// The same for someone to talk to: the game offers that once the player's body is in their sphere. An invisible wall
+// keeps the player 199 cm from Limonsol, behind a table, so a route to within 150 was "no way" (Gestral Village,
+// 2026-12-25). 10 cm to spare.
+constexpr double talk_radius(double sphere, double player) { return sphere + player - 10; }
 
 struct PlanRequest {
     // A target at `at`: the route has to end where the player counts as arrived, with 10 cm to spare.
@@ -358,7 +431,7 @@ private:
               bool standing = false, const Link* door = nullptr, const P3* trod = nullptr);
     bool walk_ok(WorldOracle& o, const P3& a, const P3& b, uint64_t ka, uint64_t kb, uint8_t kind);
     bool drop_ok(WorldOracle& o, const P3& a, const P3& b, double land_z, uint64_t ka, uint64_t kb);
-    bool arc_ok(WorldOracle& o, const P3& a, const P3& b, uint64_t ka, uint64_t kb);
+    bool arc_ok(WorldOracle& o, const P3& a, const P3& b, uint64_t ka, uint64_t kb, uint8_t kind = 0);
     void try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int dy);
     // The straight run there's room for behind a take-off, at its height, to its cell's centre.
     double runup_room(WorldOracle& o, const Node& n, int dx, int dy);
@@ -370,7 +443,11 @@ private:
         double speed;
     };
     std::optional<RunJump> running_jump(WorldOracle& o, const Node& n, int dx, int dy, double dist, double dz);
-    void jump_climb(WorldOracle& o, uint64_t key, const Node& n, int dx, int dy, int k, double ledge);
+    void jump_climb(WorldOracle& o, uint64_t key, const Node& n, int dx, int dy, int k, double ledge, double far = 1e18);
+    // Jumps at the limit of the game's reach, tried once nothing else is left.
+    bool last_resort() const;
+    void limit_jumps(WorldOracle& o, uint64_t key);
+    bool limit_jump(WorldOracle& o, uint64_t key, const Node& n, const P3& a, int jx, int jy, double land);
     void finish(uint64_t last, PlanStatus s);
     bool smooth_step(WorldOracle& o);
     int exit_at(const P3& feet) const;  // the exit the body would touch there, of exits_, or -1
@@ -388,6 +465,12 @@ private:
     double best_h_ = 0;  // the best partial end's closeness (closeness(), not the heuristic)
     size_t expansions_ = 0;
     bool clipped_ = false;
+    std::vector<std::pair<int, int>> ring_;  // the cells within a jump at the limit, nearest first
+    int ring_span_ = 0;
+    bool resorting_ = false;        // the search ran out once, and those are being tried
+    bool tight_ = false;  // trying jumps that only just work (try_jump, jump_climb): when nothing else goes on
+    size_t resort_tried_ = 0;       // places at an edge they were looked for from
+    std::vector<uint64_t> resort_;  // places searched, whose jumps at the limit haven't been tried
     std::unordered_map<uint64_t, std::vector<uint64_t>> by_column_;  // a survey's nodes
     std::vector<std::pair<uint64_t, uint64_t>> stepped_;  // a ground_only survey's: walked between directly
     std::vector<Waypoint> raw_, route_;

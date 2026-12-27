@@ -3,6 +3,7 @@
 //
 //   assetdump mesh <out dir> <filter...>  static meshes' triangles as .obj (what "complex as simple" collides with)
 //   assetdump land <package list file> <x0> <x1> <y0> <y1>  landscape heights in that box: "x y z" per vertex
+//   assetdump landgrid <filter...>        each landscape collision piece's grid: "x y scale-x scale-y scale-z quads quad-scale yaw package"
 //   assetdump list <filter...>            asset paths containing every filter (case-insensitive)
 //   assetdump dump <out dir> <filter...>  each matching asset as <out dir>/<path>.json
 //   assetdump raw <out dir> <filter...>   any matching packed file as it is (config .ini files)
@@ -36,7 +37,7 @@ static string GameDir(string repo) {
     return dir;
 }
 
-if (args.Length < 2 || (args[0] != "list" && args[0] != "dump" && args[0] != "raw" && args[0] != "rawin" && args[0] != "find" && args[0] != "findin" && args[0] != "grep" && args[0] != "mesh" && args[0] != "land")) {
+if (args.Length < 2 || (args[0] != "list" && args[0] != "dump" && args[0] != "raw" && args[0] != "rawin" && args[0] != "find" && args[0] != "findin" && args[0] != "grep" && args[0] != "mesh" && args[0] != "land" && args[0] != "landgrid")) {
     Console.Error.WriteLine("usage: assetdump list <filter...> | assetdump dump <out dir> <filter...>");
     return 2;
 }
@@ -88,6 +89,33 @@ if (args[0] == "rawin") {
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllBytes(file, provider.SaveAsset(p));
     }
+    return 0;
+}
+
+if (args[0] == "landgrid") {
+    // Where the corners of the ground's squares lie, for the traces that must not meet them (off_corners in engine.cpp).
+    var ci = System.Globalization.CultureInfo.InvariantCulture;
+    var name = System.Text.Encoding.ASCII.GetBytes("LandscapeHeightfieldCollisionComponent");
+    int maps = 0, pieces = 0;
+    foreach (var p in provider.Files.Keys.Where(p => p.EndsWith(".umap", StringComparison.OrdinalIgnoreCase) && args.Skip(1).All(f => p.Contains(f, StringComparison.OrdinalIgnoreCase))).OrderBy(p => p)) {
+        ++maps;
+        try {
+            if (provider.SaveAsset(p).AsSpan().IndexOf(name) < 0) continue;
+            foreach (var e in provider.LoadPackage(p).GetExports().Where(e => e.ExportType == "LandscapeHeightfieldCollisionComponent")) {
+                var root = e.GetOrDefault<CUE4Parse.UE4.Assets.Exports.UObject?>("AttachParent");
+                var at = root?.GetOrDefault("RelativeLocation", new CUE4Parse.UE4.Objects.Core.Math.FVector(0, 0, 0)) ?? new(0, 0, 0);
+                var sc = root?.GetOrDefault("RelativeScale3D", new CUE4Parse.UE4.Objects.Core.Math.FVector(1, 1, 1)) ?? new(1, 1, 1);
+                var yaw = root?.GetOrDefault("RelativeRotation", new CUE4Parse.UE4.Objects.Core.Math.FRotator(0, 0, 0)).Yaw ?? 0;
+                var rel = e.GetOrDefault("RelativeLocation", new CUE4Parse.UE4.Objects.Core.Math.FVector(0, 0, 0));
+                Console.WriteLine(string.Format(ci, "{0:R} {1:R} {2:R} {3:R} {4:R} {5} {6:R} {7:R} {8}{9}", at.X + sc.X * rel.X, at.Y + sc.Y * rel.Y, sc.X, sc.Y, sc.Z,
+                    e.GetOrDefault("CollisionSizeQuads", 0), e.GetOrDefault("CollisionScale", 0f), yaw, p, root == null ? " NOROOT" : ""));
+                ++pieces;
+            }
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"{p}: {ex.Message}");
+        }
+    }
+    Console.Error.WriteLine($"{maps} maps, {pieces} pieces");
     return 0;
 }
 

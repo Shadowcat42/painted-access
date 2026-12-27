@@ -37,6 +37,12 @@ D-pad left is "where am I" (2026-12-23); an ini that already has another command
 "where am I" then has only its key. In the settings menu the commands are grouped: Navigation, Explore
 and marks, Battle and menu pages, General.
 
+**Held buttons (2026-12-25, the user's idea).** With Select held, a button pressed and the same button held for half a
+second (`core::kChordHoldMs`) are two bindings (`core::Chord`), and any command can be on either: `hide_item = hold cross`.
+A button that has a held command where the player is (`tell_holdable`) acts when let go, or when Select is; every other
+one acts as it goes down, so X in battle (HP) doesn't wait. Setting one in the menu: hold the button instead of
+pressing it. Keyboard keys have no holds. Not tried in the game yet.
+
 Each command works in one or more situations (`CommandContext`, `src/core/config.h`), and only one
 situation is on at a time (`core::context_now`, `src/core/play_state.h`), so commands with none in
 common can share a button:
@@ -76,13 +82,14 @@ there later); the log has "[input] nothing to do here for ...".
 | next / previous detail of that fighter, or line of that section | right stick down / up | Page Down / Page Up |
 | HP, in battle: the current character's; on an enemy's turn, each party member's | X | `\` |
 | AP, in battle: the same way | Square | Home |
-| character gauge, in battle: the same way (Overcharge, Stains, Stance, Foretell, Rank, Mask) | Triangle | End |
+| character gauge, in battle: the same way (Overcharge, Stains, Stance, Charges, Rank, Mask) | Triangle | End |
 | what you have to spend, on the menu pages with buffers: see below | X | `\` |
 | describe the focused weapon: what its picture looks like (`src/ui/looks.cpp`) | Square | Home |
 | explore sounds on/off (wall hum and pings; docs/navigation.md, Explore mode) | right stick down | L |
 | drop mark (then type its name; Enter saves, Escape cancels) | none | K |
 | delete the selected mark (press twice) | none | J |
 | rename the selected mark | none | H |
+| hide or unhide the selected person, object or exit | hold X | Delete |
 
 Buttons pressed while Select is held never reach the game, even if Select is let go first.
 
@@ -111,7 +118,7 @@ inputs still held when it closes stay hidden until released. The game is not pau
 
 Categories: Speech, Controller (mod button, hold time), Combat, Navigation (autowalk does jumps,
 ledge guard, guide beacon, sound cue volume, direction words, climbing walls, explore sounds),
-Assists, Controller commands, Keyboard commands, Sound glossary, Updates, Help. A binding is set by pressing the new input; an input another command
+Assists, Controller commands, Keyboard commands, Sound glossary, Updates, Help. A binding is set by pressing the new input (a controller button can be held instead); an input another command
 uses in the same context moves to that command (they swap). Escape or Circle cancels. Each
 change takes effect at once and is saved to `paintedaccess.ini`, which is rewritten without any
 comments of your own.

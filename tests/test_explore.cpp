@@ -130,6 +130,77 @@ TEST_CASE("marks: bad lines are skipped") {
     CHECK(m.all()[1].name == "tab in name");
 }
 
+TEST_CASE("people who share a name keep their number") {
+    NameNumbers n;
+    CHECK_FALSE(n.meet("Village", {{"a", "Gestral"}, {"j", "Jujubree"}}));  // alone in their names: no numbers
+    CHECK(n.label("Village", "a", "Gestral") == "Gestral");
+    CHECK(n.meet("Village", {{"b", "Gestral"}, {"a", "Gestral"}, {"j", "Jujubree"}}));
+    CHECK(n.label("Village", "b", "Gestral") == "Gestral 1");
+    CHECK(n.label("Village", "a", "Gestral") == "Gestral 2");
+    CHECK(n.label("Village", "j", "Jujubree") == "Jujubree");
+    // Another order, someone new, someone gone: nobody's changes.
+    CHECK(n.meet("Village", {{"c", "Gestral"}, {"a", "Gestral"}}));
+    CHECK_FALSE(n.meet("Village", {{"a", "Gestral"}, {"c", "Gestral"}, {"b", "Gestral"}}));
+    CHECK(n.label("Village", "a", "Gestral") == "Gestral 2");
+    CHECK(n.label("Village", "c", "Gestral") == "Gestral 3");
+    CHECK(n.meet("Village", {{"d", "Gestral"}}));  // met alone, but the name is known to be shared
+    CHECK(n.label("Village", "d", "Gestral") == "Gestral 4");
+    CHECK(n.label("Beach", "a", "Gestral") == "Gestral");
+    // The game's own numbers, and one who can't be known again.
+    n.meet("Village", {{"k1", "Gestral Kid"}, {"k2", "Gestral Kid"}, {"k3", "Gestral Kid 1"}, {"k4", "Gestral Kid 1"}, {"", "Gestral"}});
+    CHECK(n.label("Village", "k2", "Gestral Kid") == "Gestral Kid, number 2");
+    CHECK(n.label("Village", "k3", "Gestral Kid 1") == "Gestral Kid 1, number 1");
+    CHECK(n.label("Village", "", "Gestral") == "Gestral");
+    // Scenes: the same character twice, never together.
+    CHECK_FALSE(n.meet("Camp", {{"l1", "Lune"}}));
+    CHECK_FALSE(n.meet("Camp", {{"l2", "Lune"}}));
+    CHECK(n.label("Camp", "l2", "Lune") == "Lune");
+
+    int bad = -1;
+    NameNumbers back = NameNumbers::parse(n.text() + "Village\tz\t2\tGestral\nVillage\tx\tno\tGestral\nshort\n", &bad);
+    CHECK(bad == 3);
+    CHECK(back.text() == n.text());
+    CHECK(back.label("Village", "a", "Gestral") == "Gestral 2");
+    CHECK(back.label("Village", "k1", "Gestral Kid") == "Gestral Kid, number 1");
+    CHECK_FALSE(back.meet("Village", {{"d", "Gestral"}, {"a", "Gestral"}}));
+    // Another language: the same numbers.
+    CHECK(back.meet("Village", {{"d", "Gestrale"}, {"a", "Gestrale"}}));
+    CHECK(back.label("Village", "d", "Gestrale") == "Gestrale 4");
+    CHECK(back.label("Village", "a", "Gestrale") == "Gestrale 2");
+}
+
+TEST_CASE("hidden things: one actor each, kept by level") {
+    // Two gestrals with the same class and spoken name.
+    const std::string a = lasting_id("BP_NPC_Gestral_Baby_Main_C_UAID_C87F5451AA5EA6B701_1384740640", "Cell_A");
+    const std::string b = lasting_id("BP_NPC_Gestral_Baby_Main_C_UAID_C87F5451AA5E4BB201_2018308342", "Cell_A");
+    CHECK(a == "BP_NPC_Gestral_Baby_Main_C_UAID_C87F5451AA5EA6B701_1384740640");  // a big number is no matter there
+    CHECK(lasting_id("BP_Chest_Regular_2", "Cell_A") == "Cell_A/BP_Chest_Regular_2");
+    CHECK(lasting_id("BP_Chest_Regular_2", "Cell_B") != lasting_id("BP_Chest_Regular_2", "Cell_A"));
+    CHECK(lasting_id("BP_Pawn_AICompanion_C_2147480321", "Cell_A").empty());
+    CHECK(lasting_id("", "Cell_A").empty());
+
+    HiddenThings h;
+    h.add({"Village", a, 1, 2, -3, "Gestral\tBaby Main"});
+    CHECK(h.find("Village", a));
+    CHECK_FALSE(h.find("Village", b));
+    CHECK_FALSE(h.find("Meadows", a));
+    CHECK(h.any_in("Village"));
+    CHECK_FALSE(h.any_in("Meadows"));
+    h.add({"Village", a, 4, 5, 6, "Baby"});  // again: one entry
+    REQUIRE(h.all().size() == 1);
+    h.add({"Village", b, 7, 8, 9, ""});
+    int bad = -1;
+    HiddenThings back = HiddenThings::parse(h.text() + "Village\tid\tx\t1\t2\tno\nshort\t1\n", &bad);
+    CHECK(bad == 2);
+    REQUIRE(back.all().size() == 2);
+    REQUIRE(back.find("Village", a));
+    CHECK(back.find("Village", a)->name == "Baby");
+    CHECK(back.find("Village", a)->z == 6);
+    CHECK(back.remove("Village", a));
+    CHECK_FALSE(back.remove("Village", a));
+    CHECK(back.find("Village", b));
+}
+
 TEST_CASE("text entry: typing, backspace, speech") {
     TextEntry t;
     CHECK(t.type("a") == "a");

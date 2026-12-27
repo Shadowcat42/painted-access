@@ -182,6 +182,51 @@ TEST_CASE("a quick chord turns the layer on without waiting or announcing") {
     CHECK(f.update(60, 0).inject == 0);
 }
 
+TEST_CASE("a button with a command on a hold: let go early it's a press, else a hold") {
+    const uint32_t mod = bit(Button::Share), x = bit(Button::Cross), both = mod | x;
+    PadFilter f(Button::Share, 150);
+    f.update(0, mod);
+    auto o = f.update(200, both, x);
+    CHECK(o.chords.empty());
+    CHECK(o.suppress == both);
+    CHECK(f.update(600, both, x).holds.empty());
+    o = f.update(640, mod, x);
+    CHECK(o.chords == std::vector{Button::Cross});
+    CHECK(o.holds.empty());
+
+    f.update(1000, both, x);
+    o = f.update(1000 + kChordHoldMs, both, x);
+    CHECK(o.holds == std::vector{Button::Cross});
+    CHECK(o.chords.empty());
+    o = f.update(3000, both, x);
+    CHECK(o.holds.empty());  // once
+    CHECK(o.suppress == both);
+    CHECK(f.update(3100, mod, x).chords.empty());
+
+    f.update(4000, both, x);  // the mod button let go first: still a press, and X stays hidden
+    o = f.update(4100, x, x);
+    CHECK(o.chords == std::vector{Button::Cross});
+    CHECK(o.suppress == x);
+    CHECK(f.update(4900, x, x).holds.empty());
+
+    f.update(5000, 0, x);
+    f.update(5100, mod, x);
+    f.update(5300, both, x);
+    CHECK(f.update(5350, both | bit(Button::R1), x).chords == std::vector{Button::R1});  // others act at once
+}
+
+TEST_CASE("held bindings in the ini") {
+    const Config d = default_config();
+    CHECK(d.commands_for_button({Button::Cross, true}) == std::vector{Command::HideItem});
+    CHECK(d.chord_name({Button::Cross, true}) == "hold X");
+    const Config c = parse_config("[controller_commands]\nhelp = hold dpad_left\nfacing = Hold A\nguide = hold elbow\n");
+    CHECK(c.pad[static_cast<size_t>(Command::Help)] == Chord(Button::DpadLeft, true));
+    CHECK(c.pad[static_cast<size_t>(Command::WhereAmI)] == Button::DpadLeft);
+    CHECK(c.pad[static_cast<size_t>(Command::Facing)] == Chord(Button::Cross, true));
+    CHECK_FALSE(c.pad[static_cast<size_t>(Command::HideItem)]);  // the same hold twice: the first keeps it
+    CHECK(c.problems.size() == 2);
+}
+
 TEST_CASE("a right stick flick is a chord like any button") {
     PadFilter f(Button::Share, 150);
     f.update(0, bit(Button::Share));

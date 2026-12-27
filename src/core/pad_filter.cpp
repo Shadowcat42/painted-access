@@ -2,7 +2,7 @@
 
 namespace e33::core {
 
-PadOutput PadFilter::update(uint64_t now_ms, uint32_t held) {
+PadOutput PadFilter::update(uint64_t now_ms, uint32_t held, uint32_t holdable) {
     PadOutput out;
     const uint32_t pressed = held & ~prev_;
     prev_ = held;
@@ -31,9 +31,23 @@ PadOutput PadFilter::update(uint64_t now_ms, uint32_t held) {
             const uint32_t chord = pressed & ~mod_;
             latched_ |= chord;
             for (unsigned i = 0; i < kButtonCount; ++i) {
-                if (chord & (1u << i)) out.chords.push_back(static_cast<Button>(i));
+                if (!(chord & (1u << i))) continue;
+                if (holdable & (1u << i)) {
+                    waiting_ |= 1u << i;
+                    since_[i] = now_ms;
+                } else {
+                    out.chords.push_back(static_cast<Button>(i));
+                }
             }
         }
+    }
+    for (unsigned i = 0; waiting_ && i < kButtonCount; ++i) {
+        const uint32_t b = 1u << i;
+        if (!(waiting_ & b)) continue;
+        if (!(held & b) || !(held & mod_)) out.chords.push_back(static_cast<Button>(i));
+        else if (now_ms - since_[i] >= kChordHoldMs) out.holds.push_back(static_cast<Button>(i));
+        else continue;
+        waiting_ &= ~b;
     }
 
     out.suppress = latched_ | (held & mod_);

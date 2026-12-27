@@ -7,13 +7,16 @@
 #include <MinHook.h>
 
 #include <algorithm>
+#include <cctype>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <iterator>
 #include <mutex>
 #include <set>
 #include <unordered_map>
 
+#include "core/class_index.h"
 #include "log.h"
 
 namespace e33::engine {
@@ -31,6 +34,7 @@ constexpr size_t struct_children = 0x48;      // UStruct::Children (UField*: fun
 constexpr size_t field_next = 0x28;           // UField::Next
 constexpr size_t struct_child_props = 0x50;   // UStruct::ChildProperties (FField*)
 constexpr size_t struct_size = 0x58;          // UStruct::PropertiesSize
+constexpr size_t struct_script_refs = 0x90;   // UStruct::ScriptAndPropertyObjectReferences (from the engine's source, not a dump)
 constexpr size_t ffield_class = 0x08;         // FField::ClassPrivate (FFieldClass*, whose Name is at 0)
 constexpr size_t ffield_next = 0x18;          // FField::Next
 constexpr size_t ffield_name = 0x20;          // FField::NamePrivate
@@ -216,6 +220,18 @@ const Prop* find_prop(void* strct, std::string_view name) {
         found = describe(f);
         return false;
     });
+    // Names in the engine are the same whatever their case, and are spelled as whichever came first: here
+    // StaticMeshComponent.GetLocalBounds gives "min" and "max", not the source's Min and Max (2026-12-24).
+    if (!found.field) {
+        auto same = [](std::string_view a, std::string_view b) {
+            return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
+        };
+        for_each_field(strct, [&](void* f) {
+            if (!same(fname(rd<uint64_t>(f, L::ffield_name)), name)) return true;
+            found = describe(f);
+            return false;
+        });
+    }
     auto& slot = per_class.emplace(std::move(key), std::move(found)).first->second;
     return slot.field ? &slot : nullptr;
 }
@@ -451,7 +467,9 @@ int classify(void* fn) {
 struct PeCall {
     void* self;
     void* fn;
+    void* parms;
 };
+const PeCall* t_event_call = nullptr;  // the call whose event is being handled
 
 // Our work runs inside the game's frame, so a slow handler stalls the game: a button pressed and
 // released during the stall is never seen. Log any handler call over 4 ms (at most one line per
@@ -493,7 +511,9 @@ void on_process_event(void* ctx) {
     if (id >= 0 && g_event) {
         QueryPerformanceCounter(&t0);
         t_event_fn = &obj_name(c.fn);
+        t_event_call = &c;
         g_event(Obj{c.self}, id);
+        t_event_call = nullptr;
         t_event_fn = nullptr;
         static const char* kNames[] = {"event", "focus event", "activation event", "deactivation event"};
         note_duration(ms_since(t0), id >= 0 && id < 4 ? kNames[id] : "event");
@@ -513,11 +533,12 @@ void detour(void* self, void* fn, void* parms) {
     g_real_pe(self, fn, parms);
     if (t_busy || GetCurrentThreadId() != g_game_thread || g_faulted.load(std::memory_order_relaxed)) return;
     t_busy = true;
-    PeCall c{self, fn};
+    PeCall c{self, fn, parms};
     FaultInfo f;
     if (!seh_call(on_process_event, &c, &f)) fault(f, "ProcessEvent handler");
     t_stage = nullptr;
     t_event_fn = nullptr;
+    t_event_call = nullptr;
     t_busy = false;
 }
 
@@ -787,13 +808,14 @@ std::optional<double> call_number(Obj o, std::string_view fn, std::string_view o
 namespace {
 template <class Fn>
 void for_each_object_of_class(std::string_view cls, Fn&& fn) {
+    const Obj c = find_class(cls);
+    if (!c) return;
     const int32_t n = g_objects->num_elements;
     for (int32_t i = 0; i < n; ++i) {
         uint8_t* it = item_for(i);
         void* o = it ? rd<void*>(it, 0) : nullptr;
         if (!o) continue;
-        void* c = class_of_raw(o);
-        if (!c || obj_name(c) != cls) continue;
+        if (class_of_raw(o) != c.p) continue;
         if (obj_name(o).starts_with("Default__")) continue;
         if (!fn(Obj{o})) return;
     }
@@ -1093,6 +1115,20 @@ std::vector<std::pair<std::string, std::string>> tag_text_map_field(StructRef s,
     return out;
 }
 
+Obj int_object_map_find(Obj o, std::string_view prop, int32_t key) {
+    const Prop* p = typed_prop(o, prop, {"MapProperty"});
+    if (!p) return {};
+    const auto m = map_layout(*p, prop);
+    if (!m || m->key.type != "IntProperty" || m->value.type != "ObjectProperty") return {};
+    Obj found;
+    for_each_map_slot(at(o, p), m->stride, [&](const uint8_t* e) {
+        if (rd<int32_t>(e, 0) != key) return true;
+        found = Obj{rd<void*>(e, m->value_off)};
+        return false;
+    });
+    return found;
+}
+
 StructRef name_struct_map_find(Obj o, std::string_view prop, std::string_view key) {
     const Prop* p = typed_prop(o, prop, {"MapProperty"});
     if (!p) return {};
@@ -1146,6 +1182,36 @@ Obj weak_obj_field(StructRef s, std::string_view field) {
     return p ? resolve_weak(static_cast<const char*>(s.data) + p->offset) : Obj{};
 }
 
+Obj class_prop(Obj o, std::string_view prop) {
+    const Prop* p = typed_prop(o, prop, {"ClassProperty"});
+    return p ? Obj{rd<void*>(at(o, p), 0)} : Obj{};
+}
+
+// The engine keeps what a function's script mentions in a list, for its garbage collector. Everything read there is
+// checked: copied so that a bad address fails instead of crashing, and taken only if the object array has it.
+std::vector<Obj> script_objects(Obj cls, std::string_view of) {
+    std::vector<Obj> out;
+    if (!cls) return out;
+    const auto copy = [](const void* from, void* to, size_t n) {
+        SIZE_T got = 0;
+        return ReadProcessMemory(GetCurrentProcess(), from, to, n, &got) && got == n;
+    };
+    for (void* f = rd<void*>(cls.p, L::struct_children); f; f = rd<void*>(f, L::field_next)) {
+        TArray<void*> refs{};
+        if (!copy(static_cast<const char*>(f) + L::struct_script_refs, &refs, sizeof refs)) continue;
+        if (!refs.data || refs.num <= 0 || refs.num > refs.max || refs.max > 4096) continue;
+        std::vector<void*> list(static_cast<size_t>(refs.num));
+        if (!copy(refs.data, list.data(), list.size() * sizeof(void*))) continue;
+        for (void* p : list) {
+            int32_t index = 0;
+            if (!p || !copy(static_cast<const char*>(p) + L::obj_index, &index, sizeof index) || index < 0) continue;
+            const Obj o = resolve(Ref{index, p});
+            if (o && is_a(o, of) && std::none_of(out.begin(), out.end(), [&](Obj x) { return x.p == o.p; })) out.push_back(o);
+        }
+    }
+    return out;
+}
+
 std::optional<std::string> prop_name_pointing_at(Obj owner, Obj target) {
     if (!owner || !target) return std::nullopt;
     std::optional<std::string> found;
@@ -1178,43 +1244,98 @@ void for_each_object(bool (*fn)(Obj o, void* ctx), void* ctx) {
 namespace {
 // Kept by index and address, and resolved on each use: a level's Blueprint classes can unload
 // with it and be freed, and a raw pointer kept forever would then point at freed memory.
-std::unordered_map<std::string, Ref> g_classes;
+core::ClassIndex<Ref> g_classes;
+core::ClassWalk g_class_walk;
+ULONGLONG g_walked_at = 0;  // the background walk's last turn
 
-bool is_class_object(void* o) {
-    const std::string& cn = obj_name(class_of_raw(o));
-    return cn == "Class" || cn == "BlueprintGeneratedClass" || cn == "WidgetBlueprintGeneratedClass";
+// What a class's own class is: Class, or one of the two kinds of Blueprint class. All three are native and
+// never freed, so telling a class from any other object is comparing one pointer.
+struct Metas {
+    void* cls = nullptr;
+    void* blueprint = nullptr;
+    void* widget = nullptr;
+    bool has(const void* c) const { return c && (c == cls || c == blueprint || c == widget); }
+    bool all() const { return cls && blueprint && widget; }
+} g_metas;
+
+bool still_class(const Ref& r, uint64_t key) {
+    const Obj o = resolve(r);
+    return o && rd<uint64_t>(o.p, L::obj_name) == key && g_metas.has(class_of_raw(o.p));
+}
+
+void index_classes(int32_t first, int32_t end) {
+    for (int32_t i = first; i < end; ++i) {
+        uint8_t* it = item_for(i);
+        void* o = it ? rd<void*>(it, 0) : nullptr;
+        if (!o || !g_metas.has(class_of_raw(o))) continue;
+        const auto key = rd<uint64_t>(o, L::obj_name);
+        g_classes.add(key, ref(Obj{o}), [&] { return obj_name(o); }, [&](const Ref& r) { return still_class(r, key); });
+        if (!g_metas.all() && class_of_raw(o) == g_metas.cls) {
+            if (obj_name(o) == "BlueprintGeneratedClass") g_metas.blueprint = o;
+            if (obj_name(o) == "WidgetBlueprintGeneratedClass") g_metas.widget = o;
+        }
+    }
+}
+
+double ms_since(std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+}
+
+// All of it at once.
+void index_all(std::string_view why) {
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!g_metas.cls && g_conv.fn) g_metas.cls = class_of_raw(rd<void*>(g_conv.fn, L::obj_outer));  // KismetTextLibrary's
+    const bool all = g_metas.all();
+    index_classes(0, g_objects->num_elements);
+    if (!all) index_classes(0, g_objects->num_elements);  // Blueprint classes met before their own class was
+    g_classes.walked(GetTickCount64());
+    log::write("engine", std::format("looked for class {}: {} classes among {} objects, {:.1f} ms", why, g_classes.size(), g_objects->num_elements, ms_since(t0)));
 }
 }  // namespace
 
-// A class not loaded yet may load later, so a miss isn't final; but each miss walks the whole object
-// array (20-30 ms), so the same name is looked for again at most once a minute.
-std::unordered_map<std::string, ULONGLONG> g_class_misses;
+// Notices classes the game loads later: a stretch of the object array at a time, up to 1 ms in 10.
+void classes_frame() {
+    if (!g_metas.cls || !g_class_walk.turn(GetTickCount64())) return;
+    g_walked_at = GetTickCount64();
+    static double spent = 0, worst = 0;
+    static int turns = 0;
+    const auto t0 = std::chrono::steady_clock::now();
+    bool last = false;
+    while (!last && ms_since(t0) < 0.9) {
+        const auto s = g_class_walk.next(g_objects->num_elements, GetTickCount64());
+        index_classes(s.first, s.end);
+        last = s.last;
+    }
+    spent += ms_since(t0);
+    ++turns;
+    if (!last) return;
+    if (spent > worst * 1.5) {
+        worst = spent;
+        log::write("engine", std::format("the background look for new classes: {:.1f} ms in {} turns, {} classes among {} objects", spent, turns, g_classes.size(), g_objects->num_elements));
+    }
+    spent = 0;
+    turns = 0;
+}
+
+// Not only this tick: the mapping may take its turn on the one after.
+bool classes_walking() { return GetTickCount64() - g_walked_at < 2 * core::ClassWalk::kEveryMs; }
 
 Obj find_class(std::string_view name) {
-    std::string key(name);
-    if (auto it = g_classes.find(key); it != g_classes.end()) {
+    const auto known = [&]() -> Obj {
+        const auto r = g_classes.find(name);
+        if (!r) return {};
         // Still the same object in the same slot, and still that class (a new object can be made
         // at a freed one's address).
-        if (Obj c = resolve(it->second); c && obj_name(c.p) == key && is_class_object(c.p)) return c;
-        log::write("engine", std::format("class {} was unloaded; looking for it again", key));
-        g_classes.erase(it);
+        const Obj c = resolve(*r);
+        return c && g_metas.has(class_of_raw(c.p)) && obj_name(c.p) == name ? c : Obj{};
+    };
+    if (const Obj c = known()) {
+        g_classes.gone(name);  // should it unload, it's looked for at once
+        return c;
     }
-    const ULONGLONG now = GetTickCount64();
-    if (auto it = g_class_misses.find(key); it != g_class_misses.end() && now - it->second < 60000) return {};
-    void* found = nullptr;
-    const int32_t n = g_objects->num_elements;
-    for (int32_t i = 0; i < n && !found; ++i) {
-        uint8_t* it = item_for(i);
-        void* o = it ? rd<void*>(it, 0) : nullptr;
-        if (o && obj_name(o) == name && is_class_object(o)) found = o;
-    }
-    if (found) {
-        g_classes.emplace(std::move(key), ref(Obj{found}));
-        g_class_misses.erase(std::string(name));
-    } else {
-        g_class_misses[std::move(key)] = now;
-    }
-    return Obj{found};
+    if (!g_classes.walk_for(name, GetTickCount64())) return {};
+    index_all(name);
+    return known();
 }
 
 std::optional<Vec3> vector_field(StructRef s) {
@@ -1539,6 +1660,21 @@ std::optional<Hit> read_hit(const Call& c) {
     }
     return hit;
 }
+
+// A line on its way across, moved a tenth of a millimetre aside. Unreal's walk over a landscape's squares
+// (FHeightField::GridCast) never ends when a line meets a square's corner exactly, at the edge of one of its
+// blocks of six: the game froze for good in Gestral Village (2026-12-25), on a line at 45 degrees between two
+// cells of the map. That village's ground has squares of 20 cm; the levels played before it have 50 cm or more,
+// where the same lines meet corners too but got through in a replay of the walk. The two amounts differ, so that
+// neither diagonal stays on the corners. A line straight down, or a shape tested in place, doesn't walk.
+struct Line {
+    Vec3 a, b;
+};
+Line off_corners(const Vec3& a, const Vec3& b) {
+    if (a.x == b.x && a.y == b.y) return {a, b};
+    constexpr double kX = 0.01373, kY = -0.00719;
+    return {{a.x + kX, a.y + kY, a.z}, {b.x + kX, b.y + kY, b.z}};
+}
 }  // namespace
 
 Tracer::Tracer(Obj pawn) : pawn_(pawn) {
@@ -1566,14 +1702,44 @@ void Tracer::ignore(const std::vector<Obj>& actors) {
     }
 }
 
+void Tracer::as_channel(int channel, std::vector<Ref>& through) {
+    body_channel_ = channel;
+    through_ = &through;
+    std::erase_if(through, [](const Ref& r) { return !resolve(r); });
+    for (const Ref& r : through) ignored_.push_back(resolve(r).p);
+}
+
+bool Tracer::blocks_channel(Obj component) {
+    for (const auto& [p, blocks] : asked_) {
+        if (p == component.p) return blocks;
+    }
+    Call c(component, "GetCollisionResponseToChannel");
+    // ECR_Block is 2. Unreadable: solid.
+    const bool blocks = !c || !c.number_arg("Channel", body_channel_).invoke() || c.number().value_or(2) == 2;
+    asked_.emplace_back(component.p, blocks);
+    return blocks;
+}
+
+// Runs a prepared query, again without each thing met that isn't solid to the body's own channel.
+std::optional<Hit> Tracer::past(Call& c) {
+    for (int i = 0;; ++i) {
+        c.array_arg("ActorsToIgnore", ignored_buf());
+        if (!c.invoke()) return std::nullopt;
+        auto hit = read_hit(c);
+        if (body_channel_ < 0 || i >= 32 || !hit || !hit->blocking || !hit->actor || !hit->component || blocks_channel(hit->component)) return hit;
+        ignored_.push_back(hit->actor.p);
+        through_->push_back(ref(hit->actor));
+    }
+}
+
 std::optional<Hit> Tracer::line(const Vec3& a, const Vec3& b) {
     if (!ok_) return std::nullopt;
-    line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b).bool_arg("bIgnoreSelf", true)
+    const Line l = off_corners(a, b);
+    line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", l.a).vec_arg("End", l.b).bool_arg("bIgnoreSelf", true)
         .array_arg("ActorsToIgnore", ignored_buf());
     if (use_body_) line_.name_arg("ProfileName", body_, "CollisionProfileName");
     else line_.name_arg("ProfileName", pawn_class_);
-    if (!line_.invoke()) return std::nullopt;
-    return read_hit(line_);
+    return past(line_);
 }
 
 // ETraceTypeQuery numbers the trace channels in order: Visibility, Camera, then the game's own trace
@@ -1584,7 +1750,8 @@ constexpr int kTraceClimbable = 7;
 
 std::optional<Hit> Tracer::climbable(const Vec3& a, const Vec3& b) {
     if (!ok_ || !channel_line_) return std::nullopt;
-    channel_line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b)
+    const Line l = off_corners(a, b);
+    channel_line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", l.a).vec_arg("End", l.b)
         .number_arg("TraceChannel", kTraceClimbable).bool_arg("bIgnoreSelf", true).array_arg("ActorsToIgnore", ignored_buf());
     if (!channel_line_.invoke()) return std::nullopt;
     return read_hit(channel_line_);
@@ -1592,7 +1759,8 @@ std::optional<Hit> Tracer::climbable(const Vec3& a, const Vec3& b) {
 
 std::optional<Hit> Tracer::visible(const Vec3& a, const Vec3& b) {
     if (!ok_ || !channel_line_) return std::nullopt;
-    channel_line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b)
+    const Line l = off_corners(a, b);
+    channel_line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", l.a).vec_arg("End", l.b)
         .number_arg("TraceChannel", 0).bool_arg("bIgnoreSelf", true).array_arg("ActorsToIgnore", ignored_buf());
     if (!channel_line_.invoke()) return std::nullopt;
     return read_hit(channel_line_);
@@ -1605,7 +1773,8 @@ constexpr int kTraceWorldInteractive = 4;
 
 std::optional<Hit> Tracer::aim_ray(const Vec3& a, const Vec3& b) {
     if (!ok_ || !channel_line_) return std::nullopt;
-    channel_line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b)
+    const Line l = off_corners(a, b);
+    channel_line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", l.a).vec_arg("End", l.b)
         .number_arg("TraceChannel", kTraceWorldInteractive).bool_arg("bIgnoreSelf", true).array_arg("ActorsToIgnore", ignored_buf());
     if (!channel_line_.invoke()) return std::nullopt;
     return read_hit(channel_line_);
@@ -1617,7 +1786,8 @@ constexpr int kTraceMouseTargeting = 5;
 
 std::optional<Hit> Tracer::shot_ray(const Vec3& a, const Vec3& b) {
     if (!ok_ || !channel_line_) return std::nullopt;
-    channel_line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b)
+    const Line l = off_corners(a, b);
+    channel_line_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", l.a).vec_arg("End", l.b)
         .number_arg("TraceChannel", kTraceMouseTargeting).bool_arg("bTraceComplex", true).bool_arg("bIgnoreSelf", true)
         .array_arg("ActorsToIgnore", ignored_buf());
     const bool ran = channel_line_.invoke();
@@ -1628,13 +1798,13 @@ std::optional<Hit> Tracer::shot_ray(const Vec3& a, const Vec3& b) {
 
 std::optional<Hit> Tracer::capsule(const Vec3& a, const Vec3& b, double radius, double half_height) {
     if (!ok_) return std::nullopt;
-    capsule_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", a).vec_arg("End", b)
+    const Line l = off_corners(a, b);
+    capsule_.obj_arg("WorldContextObject", pawn_).vec_arg("Start", l.a).vec_arg("End", l.b)
         .number_arg("Radius", radius).number_arg("HalfHeight", half_height).bool_arg("bIgnoreSelf", true)
         .array_arg("ActorsToIgnore", ignored_buf());
     if (use_body_) capsule_.name_arg("ProfileName", body_, "CollisionProfileName");
     else capsule_.name_arg("ProfileName", pawn_class_);
-    if (!capsule_.invoke()) return std::nullopt;
-    return read_hit(capsule_);
+    return past(capsule_);
 }
 
 namespace {
@@ -1660,6 +1830,20 @@ std::vector<Obj> actors_with_interface(Obj ctx, std::string_view iface) {
     return actor_query(ctx, "GetAllActorsWithInterface", "Interface", iface, g_interface_buffer);
 }
 
+Overlap::Overlap(Obj ctx, uint8_t object_type) : call_(Call::on_class("KismetSystemLibrary", "CapsuleOverlapActors")), type_(object_type) {
+    call_.obj_arg("WorldContextObject", ctx).obj_arg("ActorClassFilter", find_class("Actor"));
+}
+
+std::vector<Obj> Overlap::at(const Vec3& centre, double radius, double half_height) {
+    static ArrayBuffer buf;  // handed back each call, as in actor_query
+    if (!call_) return {};
+    call_.vec_arg("CapsulePos", centre).number_arg("Radius", radius).number_arg("HalfHeight", half_height)
+        .array_arg("ObjectTypes", ArrayBuffer{&type_, 1, 1}).array_arg("OutActors", buf);
+    if (!call_.invoke()) return {};
+    buf = call_.array("OutActors");
+    return call_.obj_array("OutActors");
+}
+
 std::vector<Obj> components_of(Obj actor, std::string_view cls_name) {
     static ArrayBuffer buf;  // handed back each call: the engine's assignment frees the last one
     Obj cls = find_class(cls_name);
@@ -1671,6 +1855,18 @@ std::vector<Obj> components_of(Obj actor, std::string_view cls_name) {
     return c.obj_array("ReturnValue");
 }
 
+std::optional<uint8_t> event_byte(std::string_view param) {
+    if (!t_event_call || !t_event_call->parms) return std::nullopt;
+    const Prop* p = find_prop(t_event_call->fn, param);
+    if (!p || (p->type != "ByteProperty" && p->type != "EnumProperty") || describe(p->field).element_size != 1) return std::nullopt;
+    return rd<uint8_t>(t_event_call->parms, p->offset);
+}
+std::optional<int32_t> event_int(std::string_view param) {
+    if (!t_event_call || !t_event_call->parms) return std::nullopt;
+    const Prop* p = find_prop(t_event_call->fn, param);
+    if (!p || p->type != "IntProperty") return std::nullopt;
+    return rd<int32_t>(t_event_call->parms, p->offset);
+}
 void watch_function(std::string_view function_name, int event_id) { g_watch_names[std::string(function_name)] = event_id; }
 void set_event_handler(EventHandler h) { g_event = h; }
 void set_tick_handler(TickHandler h, unsigned interval_ms) {

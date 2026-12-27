@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <numbers>
 
 #include "core/ledge_guard.h"
+#include "core/nav_math.h"
 #include "core/navgrid.h"
 #include "core/traversal.h"
 
@@ -126,6 +128,16 @@ bool has_move(const std::vector<Waypoint>& r, Move m) {
 }
 
 }  // namespace
+
+TEST_CASE("what isn't known to be reachable yet is listed by height too") {
+    CHECK(unsettled_order(1000, 0) == 1000);
+    CHECK(unsettled_order(1000, -300) == 1000);  // steps and slopes don't count
+    CHECK(unsettled_order(1000, -500) == unsettled_order(1000, 500));
+    // Lumiere's rooftops: a grapple point 22 m off and 3 m down, before someone 20 m off in the street 21 m below.
+    CHECK(unsettled_order(2200, -300) < unsettled_order(2000, -2100));
+    // And one 20 m off and 7 m up, before someone straight below.
+    CHECK(unsettled_order(2000, 700) < unsettled_order(0, -2200));
+}
 
 TEST_CASE("jump physics from the movement values") {
     MoveLimits m;  // stock: JumpZVelocity 420, gravity 980
@@ -981,6 +993,76 @@ TEST_CASE("a tight corner on a step is walked as planned, not cut") {
     CHECK(met <= 45);
 }
 
+TEST_CASE("a talking character's name: the subtitles' where that's surely theirs") {
+    CHECK(talker_name("Gestral", {"Gestral Gambler"}) == "Gestral Gambler");
+    CHECK(talker_name("", {"Gestral Worker"}) == "Gestral Worker");  // no name set: the scanner had only the class's
+    CHECK(talker_name("Gestral Kid", {"Gestral"}) == "Gestral Kid");
+    CHECK(talker_name("Gestral Elder", {"Gestral Merchant", "Gestral Elder"}) == "Gestral Elder");
+    CHECK(talker_name("", {"Gestral Merchant", "Gestral Elder"}).empty());
+    CHECK(talker_name("Jujubree", {}) == "Jujubree");
+}
+
+TEST_CASE("a warp is told from walking, and from a moment on a battle's stage") {
+    WarpWatch w;
+    CHECK_FALSE(w.update({172, 9032, 359}, 1000));  // the first look is no warp
+    for (int i = 1; i <= 100; ++i) CHECK_FALSE(w.update({172, 9032.0 - i * 60, 359}, 1000 + i * 100));  // 60 m on foot
+    CHECK_FALSE(w.update({949, -3000, -594}, 11100));
+    CHECK_FALSE(w.update({949, -3010, -594}, 11300));
+    CHECK(w.update({949, -3020, -594}, 11600));
+    CHECK_FALSE(w.update({949, -3030, -594}, 11700));  // once
+    CHECK_FALSE(w.update({949, -3030, -594}, 12700));
+    CHECK_FALSE(w.update({90000, 0, 0}, 13000));  // there and back
+    CHECK_FALSE(w.update({949, -3030, -594}, 13100));
+    CHECK_FALSE(w.update({949, -3030, -594}, 14000));
+}
+
+TEST_CASE("someone behind a counter is reached from where the game offers to talk") {
+    CHECK(reach_radius(0, 35) == 150);   // not a character
+    CHECK(reach_radius(42, 35) == 150);  // most people
+    CHECK(reach_radius(160, 35) == 255);
+    CHECK(talk_radius(200, 35) == 225);
+    // Limonsol, where the game has them, and the near face of the invisible wall in front (yaw 35.5), less the
+    // player's radius: nobody gets nearer than 199 cm.
+    TestWorld world;
+    world.floors_at = [](double x, double y) {
+        return (x + 957) * 0.581 - (y - 1539) * 0.814 < 199 ? std::vector<double>{} : std::vector<double>{-592};
+    };
+    const auto look = [&](double radius) {
+        NavSettings s;
+        NavGrid grid(s);
+        PlanRequest r;
+        r.start = {-1021, 834, -592};  // where guide was asked for
+        r.set_target({-957, 1539, -496});
+        r.goal_radius = radius;
+        r.max_range = 1500;
+        Planner p;
+        p.start(grid, r);
+        return p.run(world);
+    };
+    CHECK_FALSE(look(150) == PlanStatus::Found);  // as it was
+    CHECK(look(talk_radius(200, 35)) == PlanStatus::Found);
+}
+
+// Auto-walk under the chest in Gestral Village (log, 2026-12-25): the corner's middle was 18 cm further than the wall let
+// the body go, and it pushed there until it gave up.
+TEST_CASE("a tight corner the body can't quite get to is reached once it's pinned") {
+    std::vector<Waypoint> w(4);
+    w[0].pos = {-4075, 13875, 727};
+    w[1].pos = {-4125, 13825, 746};
+    w[2].pos = {-4125, 13725, 777};
+    w[3].pos = {-4025, 13575, 820};
+    const P3 feet{-4107, 13729, 781};
+    REQUIRE(tight_corner(w, 2));
+    CHECK_FALSE(walk_reached(feet, w, 2, 12));
+    CHECK(walk_reached(feet, w, 2, Pinned::kPinnedTight));
+
+    Pinned p;
+    CHECK_FALSE(p.update(1000, feet));
+    CHECK_FALSE(p.update(1600, {-4104, 13731, 781}));
+    CHECK(p.update(1700, feet));
+    CHECK_FALSE(p.update(1750, {-4080, 13700, 781}));  // moving again
+}
+
 TEST_CASE("corners on level ground and long legs are still cut") {
     const auto at = [](double x, double y, double z) {
         Waypoint p;
@@ -1104,6 +1186,53 @@ TEST_CASE("a shut door: the survey sees past it, a route doesn't go through it")
     CHECK(behind->shut == 7);
     CHECK(here->shut == -1);
     CHECK(plan(w, g, p, {100, 500, 0}, {1500, 500, 0}) == PlanStatus::Partial);
+}
+
+TEST_CASE("something to smash in the only way: a map without it finds the way, and the route ends before it") {
+    TestWorld shut = two_rooms(), open = two_rooms();
+    // The wall between the rooms gets a gap; a crate fills it.
+    std::vector<Box> wall;
+    for (const auto& s : shut.solids) {
+        if (s.x0 > 100 && s.x1 < 1900 && s.y1 - s.y0 > 600) {
+            wall.push_back({s.x0, s.y0, s.z0, s.x1, 400, s.z1});
+            wall.push_back({s.x0, 600, s.z0, s.x1, s.y1, s.z1});
+        } else wall.push_back(s);
+    }
+    REQUIRE(wall.size() == shut.solids.size() + 1);
+    open.solids = shut.solids = wall;
+    const Box crate{950, 400, 0, 1050, 600, 150};
+    shut.solids.push_back(crate);
+    NavGrid g;
+    Planner p;
+    REQUIRE(plan(shut, g, p, {100, 500, 0}, {1500, 500, 0}) == PlanStatus::Partial);
+    std::vector<uint64_t> under;
+    for (double x = 850; x <= 1150; x += 50) {
+        for (double y = 350; y <= 650; y += 50) under.push_back(g.column_at({x, y, 0}));
+    }
+    NavGrid past;
+    past.over(g, under);
+    const int before = open.total;
+    REQUIRE(plan(open, past, p, {100, 500, 0}, {1500, 500, 0}) == PlanStatus::Found);
+    CHECK(open.total - before < shut.total);
+    const auto b = blocked_by(p.route(), {{{1000, 5000, 75}, {50, 100, 75}}, {{1000, 500, 75}, {50, 100, 75}}}, 35, 180, 45, 150);
+    REQUIRE(b);
+    CHECK(b->block == 1);
+    CHECK(b->at.x > 890);
+    CHECK(b->at.x < 950);
+    REQUIRE(b->route.size() >= 2);
+    CHECK(b->route.back().pos.x == doctest::Approx(b->at.x - 150).epsilon(0.03));
+    CHECK_FALSE(blocked_by(p.route(), {{{1000, 500, 400}, {50, 100, 50}}}, 35, 180, 45, 150));  // overhead
+    CHECK_FALSE(blocked_by(p.route(), {{{1000, 500, 10}, {50, 100, 10}}}, 35, 180, 45, 150));   // stepped onto
+    // The map it was made from still has it.
+    CHECK(plan(shut, g, p, {100, 500, 0}, {1500, 500, 0}) == PlanStatus::Partial);
+}
+
+TEST_CASE("a route that meets something after a jump ends at the jump's take-off") {
+    const std::vector<Waypoint> route{{{0, 0, 0}}, {{500, 0, 0}}, {{800, 0, 0}, Move::Jump}, {{1000, 0, 0}}};
+    const auto b = blocked_by(route, {{{960, 0, 75}, {50, 50, 75}}}, 35, 180, 45, 150);
+    REQUIRE(b);
+    REQUIRE(b->route.size() == 2);
+    CHECK(b->route.back().pos.x == doctest::Approx(500));
 }
 
 TEST_CASE("a ride is taken to its other end, even where the ground isn't loaded") {
@@ -1412,4 +1541,109 @@ TEST_CASE("sprint-jumps from a column's top with the run-up there is, and says t
         Planner p;
         CHECK(plan(w, g, p, {30, 10, 0}, {100 + 350 + 135, 10, -100}) != PlanStatus::Found);
     }
+}
+
+TEST_CASE("a gap at the limit of a sprint jump is caught by the arms, at any angle, and only when nothing else goes") {
+    // Two bridges, the second 4.6 m off the first's end and out of line with the grid.
+    TestWorld w;
+    double gap = 460;
+    w.floors_at = [&](double x, double y) -> std::vector<double> {
+        const double a = 28 * std::numbers::pi / 180, u = x * std::cos(a) + y * std::sin(a), v = -x * std::sin(a) + y * std::cos(a);
+        if (std::fabs(v) > 200) return {};
+        return u > -900 && u < 0 ? std::vector<double>{0} : u > gap && u < gap + 900 ? std::vector<double>{0} : std::vector<double>{};
+    };
+    NavSettings s;
+    s.limits.air_mantle_max = 150;
+    auto route = [&](double reach) {
+        s.limits.air_mantle_reach = reach;
+        NavGrid g(s);
+        Planner p;
+        const double a = 28 * std::numbers::pi / 180;
+        const auto st = plan(w, g, p, {-700 * std::cos(a), -700 * std::sin(a), 0}, {1000 * std::cos(a), 1000 * std::sin(a), 0});
+        return std::pair{st, p.route()};
+    };
+    const auto [far, way] = route(70);
+    CHECK((far == PlanStatus::Found));
+    const auto j = std::find_if(way.begin(), way.end(), [](const Waypoint& p) { return p.move == Move::SprintJump; });
+    REQUIRE(j != way.end());
+    CHECK(j->climb);
+    CHECK((route(0).first == PlanStatus::Partial));  // the arms' reach isn't known: not guessed at
+    w.climbable_at = [](const P3&) { return false; };
+    CHECK((route(70).first == PlanStatus::Partial));  // nothing to hold on to
+    w.climbable_at = [](const P3&) { return true; };
+    gap = 800;
+    CHECK((route(70).first == PlanStatus::Partial));  // too far
+}
+
+TEST_CASE("a platform that goes to and fro is a link of its own") {
+    CHECK(is_link_move(Move::Platform));
+    CHECK((move_id(Move::Platform) == "platform"));
+    CHECK(is_jump(Move::SprintJump));
+    CHECK_FALSE(is_jump(Move::Mantle));
+}
+
+TEST_CASE("a column looked at far apart in height still finds the floor between, once") {
+    TestWorld w;
+    w.floors_at = [](double, double) { return std::vector<double>{100, 10000, 20000}; };
+    NavGrid g(NavSettings{});
+    auto has = [&](double ref) {
+        const auto& f = g.column(w, 0, 0, ref);
+        return std::find(f.begin(), f.end(), ref) != f.end();
+    };
+    CHECK(has(100));
+    CHECK(has(20000));
+    CHECK(has(10000));
+    const int before = w.total;
+    CHECK((has(100) && has(10000) && has(20000)));
+    CHECK(w.total == before);
+    CHECK(g.column(w, 0, 0, 10000).size() == 3);
+}
+
+TEST_CASE("a landing too short to stop on is fine when something stands behind it") {
+    TestWorld w;
+    w.climbable_at = [](const P3&) { return false; };
+    w.floors_at = [](double x, double y) -> std::vector<double> {
+        if (std::fabs(y) > 100) return {};
+        return x < 0 || (x > 200 && x < 250) ? std::vector<double>{0} : std::vector<double>{};
+    };
+    auto route = [&] {
+        NavGrid g(NavSettings{});
+        Planner p;
+        return plan(w, g, p, {-500, 25, 0}, {225, 25, 0});
+    };
+    CHECK((route() == PlanStatus::Partial));
+    w.solids.push_back({265, -400, -100, 300, 400, 400});
+    CHECK((route() == PlanStatus::Found));
+}
+
+TEST_CASE("a narrow ledge a run would go over is still climbed by a jump that only just gets there") {
+    TestWorld w;
+    w.climbable_at = [](const P3&) { return true; };
+    double high = 70;
+    const double depth = 100;
+    w.floors_at = [&](double x, double y) -> std::vector<double> {
+        if (std::fabs(y) > 100) return {};
+        if (x < 0) return {0};
+        return x > 250 && x < 250 + depth ? std::vector<double>{high} : std::vector<double>{};
+    };
+    NavSettings s;
+    s.limits.air_mantle_max = 150;
+    auto route = [&] {
+        w.solids = {{250, -100, -500, 250 + depth, 100, high}};
+        NavGrid g(s);
+        Planner p;
+        const auto st = plan(w, g, p, {-500, 25, 0}, {275, 25, high});
+        return std::pair{st, !p.route().empty() && p.route().back().climb};
+    };
+    CHECK((route() == std::pair{PlanStatus::Found, true}));
+    // Something at the ledge's foot: the hands get there higher up the arc.
+    high = 140;
+    CHECK((route() == std::pair{PlanStatus::Found, true}));
+    auto with_foot = [&] {
+        w.solids = {{250, -100, -500, 250 + depth, 100, high}, {205, -100, -500, 250, 100, 40}};
+        NavGrid g(s);
+        Planner p;
+        return plan(w, g, p, {-500, 25, 0}, {275, 25, high});
+    };
+    CHECK((with_foot() == PlanStatus::Found));
 }
