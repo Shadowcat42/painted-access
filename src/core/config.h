@@ -47,6 +47,7 @@ enum class Command : uint8_t {
     Resource, Hp, Ap,
     WhereAmI,
     Describe,
+    Travel,
     Count
 };
 
@@ -118,6 +119,7 @@ struct AssistConfig {
     bool strike_ping = false;    // a ping from an enemy within strike reach
     Awareness awareness = Awareness::Normal;
     bool jump_help = false;      // guide: holding X at a jump or climb does that one move for the player
+    bool map_travel = false;     // on the world map: straight to an entrance the player has been to
 };
 
 struct Config {

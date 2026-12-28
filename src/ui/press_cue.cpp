@@ -10,6 +10,10 @@
 // montage starts, then Delay nodes count down in game time. Those are in the table under the montage,
 // and the time is the game's clock since the montage began.
 //
+// Two more (the Potier's pots, the Braseleur's trail along the ground) use a Blueprint timeline, a
+// component of the enemy whose event keys call the hit. It's in the table under its own name, and the
+// time is its playback position, so a shot that starts partway through (a pot shot off) is right too.
+//
 // The log is how the table gets checked: each hit that lands, is dodged or is parried is logged with
 // the attack's time and the nearest hit expected. The popups for those appear in the same frame as
 // the hit (log of 2026-12-19). A parry that can be countered has no popup, so parries are read from
@@ -37,6 +41,8 @@ struct Playing {
     engine::Ref actor, source;
     std::string name;
     std::optional<double> clock_start;  // a script-timed attack: the game time it began
+    bool timeline = false;              // `actor` is a Blueprint timeline component of the enemy
+    Clock::time_point stopped{};        // when that timeline was first seen stopped
     std::optional<core::HitCues> cues;  // empty: not in the table
     std::vector<bool> met;              // per hit: something landed or was avoided near it
     double time = 0;
@@ -70,13 +76,24 @@ std::optional<double> game_time() {
     return c.invoke() ? c.number() : std::nullopt;
 }
 
+std::optional<double> timeline_time(Obj timeline) {
+    engine::Call c(timeline, "GetPlaybackPosition");
+    return c && c.invoke() ? c.number() : std::nullopt;
+}
+
+bool timeline_playing(Obj timeline) {
+    engine::Call c(timeline, "IsPlaying");
+    return c && c.invoke() && c.boolean().value_or(false);
+}
+
 std::optional<double> time_of(const Playing& p) {
     if (p.clock_start) {
         const auto now = game_time();
         return now ? std::optional(*now - *p.clock_start) : std::nullopt;
     }
     Obj actor = engine::resolve(p.actor);
-    return actor ? sequence_time(actor) : std::nullopt;
+    if (!actor) return std::nullopt;
+    return p.timeline ? timeline_time(actor) : sequence_time(actor);
 }
 
 constexpr const char* kKinds[] = {"dodge or parry", "jump", "gradient"};
@@ -118,6 +135,11 @@ void cue_if_due(Playing& p, double time) {
     const auto i = p.cues->due(time, g_cfg.press_lead / 1000.0);
     if (!i) return;
     const auto& hit = p.cues->attack().hits[*i];
+    if (!hit.needs.empty() && !engine::bool_prop(engine::resolve(p.source), hit.needs).value_or(true)) {
+        p.met[*i] = true;  // nothing is coming: its pot was shot off
+        log::write("presscue", std::format("no hit at {:.3f} s of {}: {} is off", hit.time, p.name, hit.needs));
+        return;
+    }
     play_for(hit.kind);
     p.cued_at = Clock::now();
     log::write("presscue", std::format("cue ({}) at {:.3f} s for the hit at {:.3f} s of {}", kKinds[static_cast<size_t>(hit.kind)], time, hit.time, p.name));
@@ -151,6 +173,39 @@ void scripted_frame(const std::vector<Obj>& enemies) {
     }
     for (Playing& p : g_playing) {
         if (p.clock_start) cue_if_due(p, *now - *p.clock_start);
+    }
+}
+
+// Attacks timed by a Blueprint timeline of the enemy's. The same timeline can run again soon after.
+void timeline_frame(const std::vector<Obj>& enemies) {
+    for (Obj enemy : enemies) {
+        for (std::string_view name : core::timeline_attacks()) {
+            Obj timeline = engine::obj_prop(enemy, name);
+            if (!timeline) continue;
+            const auto r = engine::ref(timeline);
+            const auto it = std::find_if(g_playing.begin(), g_playing.end(), [&](const Playing& p) { return p.timeline && p.actor == r; });
+            if (!timeline_playing(timeline)) {
+                if (it != g_playing.end() && it->stopped == Clock::time_point{}) it->stopped = Clock::now();
+                continue;
+            }
+            const auto time = timeline_time(timeline);
+            if (!time) continue;
+            if (it != g_playing.end() && it->stopped == Clock::time_point{} && *time >= it->time) {
+                cue_if_due(*it, *time);
+                continue;
+            }
+            if (it != g_playing.end()) {
+                finished(*it);
+                g_playing.erase(it);
+            }
+            Playing p;
+            p.actor = r;
+            p.source = engine::ref(enemy);
+            p.name = std::string(name);
+            p.timeline = true;
+            start(std::move(p), *time);
+            cue_if_due(g_playing.back(), *time);
+        }
     }
 }
 
@@ -194,7 +249,7 @@ void frame() {
         if (!time) continue;
         const auto r = engine::ref(actor);
         here.push_back(r);
-        auto it = std::find_if(g_playing.begin(), g_playing.end(), [&](const Playing& p) { return !p.clock_start && p.actor == r; });
+        auto it = std::find_if(g_playing.begin(), g_playing.end(), [&](const Playing& p) { return !p.clock_start && !p.timeline && p.actor == r; });
         if (it == g_playing.end()) {
             Playing p;
             p.actor = r;
@@ -206,8 +261,12 @@ void frame() {
         cue_if_due(*it, *time);
     }
     scripted_frame(enemies);
+    timeline_frame(enemies);
     std::erase_if(g_playing, [&](const Playing& p) {
-        if (p.clock_start) {
+        if (p.timeline) {
+            // Its last hit can be seen just after it stops.
+            if (engine::resolve(p.actor) && (p.stopped == Clock::time_point{} || ms_since(p.stopped) < 300)) return false;
+        } else if (p.clock_start) {
             if (p.time < p.cues->attack().hits.back().time + 1.0) return false;
         } else if (std::find(here.begin(), here.end(), p.actor) != here.end()) {
             return false;
@@ -221,6 +280,19 @@ bool gradient_ahead(Obj enemy) {
     if (!g_cfg.press_cue || !enemy) return false;
     const auto r = engine::ref(enemy);
     return std::any_of(g_playing.begin(), g_playing.end(), [&](const Playing& p) { return p.source == r && p.cues && p.cues->gradient_ahead(); });
+}
+
+// The game announces an attack that must be jumped with a flare on the enemy (BP_FX_JumpFlare) and a
+// sound of its own, hard to hear (user, 2026-12-28), usually 0.7 to 1.3 s before the hit. With the
+// assist on, the jump sound marks the moment to press instead. Some sequences spawn two flares at once.
+void on_jump_flare() {
+    if (!battle::manager()) return;
+    static Clock::time_point last{};
+    const bool twin = last != Clock::time_point{} && ms_since(last) < 200;
+    if (twin) return;
+    last = Clock::now();
+    if (!g_cfg.press_cue) audio::play(audio::Cue::DefendJump);
+    log::write("battle", std::format("jump flare{}", g_cfg.press_cue ? " (the dodge and parry cue is on)" : ": cue"));
 }
 
 void on_outcome(Obj who, std::string_view what) {

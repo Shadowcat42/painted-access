@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -176,6 +177,7 @@ public:
     Call& name_arg(std::string_view name, Obj named);  // an FName: the name of an existing object (a class "Pawn" gives "Pawn")
     Call& name_arg(std::string_view name, StructRef s, std::string_view field);  // an FName copied from a struct field
     Call& name_arg(std::string_view name, const Call& from, std::string_view out);  // an FName output of another call
+    Call& struct_arg(std::string_view name, StructRef s);  // plain data only (a tag, a vector), of the parameter's own type
     Call& array_arg(std::string_view name, const ArrayBuffer& b);
     bool invoke();  // false if the call is invalid or an argument name was wrong
 
@@ -245,10 +247,14 @@ public:
     // For a body on a collision channel of its own that has no profile (Esquie's): also look through whatever
     // doesn't block that channel. What it looks through is added to `through`, for the next tracer.
     void as_channel(int channel, std::vector<Ref>& through);
+    // Also look through the actors `open` says yes to. Asked once per actor.
+    void see_through(std::function<bool(Obj)> open) { open_ = std::move(open); }
 
 private:
     std::optional<Hit> past(Call& c);
     bool blocks_channel(Obj component);
+    std::function<bool(Obj)> open_;
+    std::vector<std::pair<void*, bool>> open_asked_;
     int body_channel_ = -1;
     std::vector<Ref>* through_ = nullptr;
     std::vector<std::pair<void*, bool>> asked_;  // components already asked, this tracer
@@ -286,6 +292,7 @@ std::vector<Obj> components_of(Obj actor, std::string_view cls);
 // Hooks. Register watches and handlers before install().
 using EventHandler = void (*)(Obj self, int event_id);
 using TickHandler = void (*)();
+// "Class_C.Function" watches that class's own function only, for names many classes share.
 void watch_function(std::string_view function_name, int event_id);
 // A byte or enum argument of the function whose event is being handled (event handler only).
 std::optional<uint8_t> event_byte(std::string_view param);

@@ -9,6 +9,7 @@
 #include "audio/audio.h"
 #include "core/game_versions.h"
 #include "core/strings.h"
+#include "core/update.h"
 #include "core/config.h"
 #include "engine/engine.h"
 #include "input/input.h"
@@ -17,6 +18,7 @@
 #include "speech/speech.h"
 #include "ui/ui.h"
 #include "update/update.h"
+#include "version.h"
 
 namespace {
 
@@ -205,7 +207,8 @@ DWORD WINAPI main_thread(LPVOID) {
     log::info("recognised {}", build->label);
     const DWORD window_thread = wait_for_game_window();
     log::info("main thread {}, first window's thread {}", g_main_thread, window_thread);
-    speech::speak(strings::mod_loaded, speech::Kind::Event);
+    const auto version = core::update::parse_version(kVersion).value_or(core::update::Version{0, 0, 0, "dev"});
+    speech::speak(strings::mod_loaded(core::update::spoken_version(version)), speech::Kind::Event);
     if (const auto m = update::startup_message(); !m.empty()) speech::speak(m, speech::Kind::Event);
 
     // Attach once the engine has loaded its classes: retry every half second for up to 3 minutes.

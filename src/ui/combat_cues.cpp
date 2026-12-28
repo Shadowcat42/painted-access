@@ -244,6 +244,93 @@ std::vector<AimPoint> aim_points_of(Obj enemy) {
     return out;
 }
 
+// What a battle shot fired now would hit, traced as the game traces it (Tracer::shot_ray): from a
+// metre in front of the camera, 150 m ahead, through the party.
+class ShotRays {
+public:
+    ShotRays(Obj manager, Obj hero) : tracer_(hero) {
+        if (!tracer_) return;
+        auto party = engine::obj_array_prop(manager, "PlayerCharacters");
+        for (Obj c : engine::obj_array_prop(manager, "DeadPlayerCharacters")) party.push_back(c);
+        tracer_.ignore(party);
+    }
+    // From the camera along d (a unit vector).
+    std::optional<engine::Hit> along(const Vec3& from, const Vec3& d) {
+        if (!tracer_) return std::nullopt;
+        const auto ahead = [&](double cm) { return Vec3{from.x + d.x * cm, from.y + d.y * cm, from.z + d.z * cm}; };
+        return tracer_.shot_ray(ahead(100), ahead(15000));
+    }
+    std::optional<engine::Hit> through_crosshair(const View& view) {
+        constexpr double kRad = 3.14159265358979 / 180;
+        const double flat = std::cos(view.pitch * kRad);
+        return along(view.loc, {flat * std::cos(view.yaw * kRad), flat * std::sin(view.yaw * kRad), std::sin(view.pitch * kRad)});
+    }
+
+private:
+    engine::Tracer tracer_;
+};
+
+// How much of a target shows from the camera. The Ultimate Sakapatate's raised shield covers its
+// shoulder: the tone led to it all the same, and five shots in a row hit the shield (log, 2026-12-27).
+struct Showing {
+    bool tested = false;  // false when the game couldn't be asked: treat it as in the open
+    int points = 0;       // of the points tested, how many a shot would hit
+    Vec3 at;              // the point to aim at, when any shows
+    engine::Ref shape;    // which of the target's shapes that is on, and which of core::disc_points
+    int index = -1;
+    bool covered() const { return tested && points == 0; }
+};
+Showing showing(ShotRays& rays, const View& view, const AimPoint& p, const Spot& spot, const Showing& before) {
+    struct Disc {
+        Obj shape;
+        Vec3 at;
+        double radius;
+    };
+    Obj target = engine::resolve(p.obj);
+    std::vector<Disc> discs;
+    if (p.kind == 4) {
+        discs.push_back({{}, spot.at, spot.radius});
+    } else {
+        for (Obj sh : engine::obj_array_prop(target, "ValidChildren")) {
+            if (!sh || !collides(sh)) continue;
+            if (auto v = component_location(sh)) discs.push_back({sh, *v, shape_radius(sh)});
+        }
+    }
+    Showing out;
+    int most = 0;
+    for (const Disc& disc : discs) {
+        const Vec3 to{disc.at.x - view.loc.x, disc.at.y - view.loc.y, disc.at.z - view.loc.z};
+        const double flat = std::hypot(to.x, to.y), dist = std::hypot(flat, to.z);
+        if (flat < 1 || dist < 100) continue;
+        const Vec3 right{-to.y / flat, to.x / flat, 0};
+        const Vec3 up{-to.z * to.x / (flat * dist), -to.z * to.y / (flat * dist), flat / dist};
+        const auto point = [&](size_t i) {
+            const auto& q = core::disc_points()[i];
+            const double x = q.x * disc.radius, y = q.y * disc.radius;
+            return Vec3{disc.at.x + right.x * x + up.x * y, disc.at.y + right.y * x + up.y * y, disc.at.z + up.z * y};
+        };
+        std::array<bool, core::kDiscPoints> shows{};
+        int count = 0;
+        for (size_t i = 0; i < core::kDiscPoints; ++i) {
+            const Vec3 q = point(i);
+            const Vec3 d{q.x - view.loc.x, q.y - view.loc.y, q.z - view.loc.z};
+            const double len = std::hypot(d.x, d.y, d.z);
+            const auto hit = rays.along(view.loc, {d.x / len, d.y / len, d.z / len});
+            if (!hit) continue;
+            out.tested = true;
+            shows[i] = hit->blocking && (disc.shape ? hit->component == disc.shape : hit->actor == target);
+            count += shows[i];
+        }
+        out.points += count;
+        if (count <= most) continue;
+        most = count;
+        out.shape = disc.shape ? engine::ref(disc.shape) : engine::Ref{};
+        out.index = core::best_showing(shows, before.points && before.shape == out.shape ? before.index : -1);
+        out.at = point(static_cast<size_t>(out.index));
+    }
+    return out;
+}
+
 struct Aim {
     bool aiming = false;
     bool world = false;
@@ -267,6 +354,12 @@ struct Aim {
     int shots = -1;
     engine::Ref ray_component, ray_actor;
     std::string aimed;
+    // Battle: how much of the chosen one shows, tested ten times a second.
+    engine::Ref shown_of;
+    Showing shown;
+    Clock::time_point shown_at{};
+    bool covered = false;                  // as last said
+    Clock::time_point cover_changed{};     // when it began to differ from that; unset while it doesn't
 } g_aim;
 
 // The ones a shot can still hit, as the review list shows them.
@@ -329,21 +422,6 @@ void pulse_part(const View& view, const Spot& part, bool on) {
     }
 }
 
-// What a battle shot fired now would hit, traced as the game traces it (Tracer::shot_ray): from a
-// metre in front of the camera, 150 m ahead, through the party.
-std::optional<engine::Hit> shot_hit(Obj manager, Obj hero, const View& view) {
-    engine::Tracer tracer(hero);
-    if (!tracer) return std::nullopt;
-    auto party = engine::obj_array_prop(manager, "PlayerCharacters");
-    for (Obj c : engine::obj_array_prop(manager, "DeadPlayerCharacters")) party.push_back(c);
-    tracer.ignore(party);
-    constexpr double kRad = 3.14159265358979 / 180;
-    const double flat = std::cos(view.pitch * kRad);
-    const Vec3 d{flat * std::cos(view.yaw * kRad), flat * std::sin(view.yaw * kRad), std::sin(view.pitch * kRad)};
-    const auto ahead = [&](double cm) { return Vec3{view.loc.x + d.x * cm, view.loc.y + d.y * cm, view.loc.z + d.z * cm}; };
-    return tracer.shot_ray(ahead(100), ahead(15000));
-}
-
 // Whether that shot lands on this point. A part: the ray meets one of its shapes; judged by a ball
 // of their mean size, the Catapult's thin plates ticked "on" for shots that went past them. A
 // separate target may be hit on something else it's made of, so its size still counts.
@@ -390,6 +468,37 @@ void pulse(const View& view, Obj hovered, const std::vector<Obj>& candidates, Ob
 void stop_aim() {
     if (g_aim.aiming) log::write("aim", "free aim ended");
     g_aim = {};
+}
+
+// Keeps track of how much of the chosen point shows, and says when it gets covered or comes into the
+// open. Its line in the list already said how it was when chosen. An enemy sways as it stands, so a
+// change has to last a moment.
+void follow_cover(ShotRays& rays, const View& view, const AimPoint& p, const Spot& spot) {
+    constexpr auto kEvery = std::chrono::milliseconds(100), kSettled = std::chrono::milliseconds(600);
+    const auto now = Clock::now();
+    const bool fresh = !(g_aim.shown_of == p.obj);
+    if (!fresh && now - g_aim.shown_at < kEvery) return;
+    g_aim.shown = showing(rays, view, p, spot, fresh ? Showing{} : g_aim.shown);
+    g_aim.shown_at = now;
+    g_aim.shown_of = p.obj;
+    const bool covered = g_aim.shown.covered();
+    if (fresh) {
+        g_aim.covered = covered;
+        g_aim.cover_changed = {};
+        log::write("aim", std::format("{} chosen: {} test points showing{}", engine::name(engine::resolve(p.obj)), g_aim.shown.points,
+                                      g_aim.shown.tested ? "" : " (not tested)"));
+        return;
+    }
+    if (covered == g_aim.covered) {
+        g_aim.cover_changed = {};
+        return;
+    }
+    if (g_aim.cover_changed == Clock::time_point{}) g_aim.cover_changed = now;
+    if (now - g_aim.cover_changed < kSettled) return;
+    g_aim.covered = covered;
+    g_aim.cover_changed = {};
+    log::write("aim", std::format("{} is {}", engine::name(engine::resolve(p.obj)), covered ? "covered" : "in the open"));
+    speech::speak(covered ? strings::aim_now_covered : strings::aim_now_open, speech::Kind::Event);
 }
 
 void battle_aim(Obj manager) {
@@ -448,7 +557,8 @@ void battle_aim(Obj manager) {
         }
         g_aim.shots = shots;
     }
-    const auto hit = shot_hit(manager, hero, *view);
+    ShotRays rays(manager, hero);
+    const auto hit = rays.through_crosshair(*view);
     g_aim.ray_component = hit && hit->blocking ? engine::ref(hit->component) : engine::Ref{};
     g_aim.ray_actor = hit && hit->blocking ? engine::ref(hit->actor) : engine::Ref{};
     g_aim.aimed.clear();
@@ -471,17 +581,22 @@ void battle_aim(Obj manager) {
         const auto points = live_aim_points(preferred);
         const size_t line = cues::aim_line(preferred);
         if (line >= 1 && line < points.size()) {
-            if (const auto sp = spot_of(preferred, points[line])) {
+            if (auto sp = spot_of(preferred, points[line])) {
                 const bool on = shot_on(*view, hit, points[line], *sp);
+                follow_cover(rays, *view, points[line], *sp);
+                // Lead to what shows of it, not to a middle hidden behind something.
+                if (g_aim.shown.points) sp->at = g_aim.shown.at;
                 const auto o = offset_to(*view, sp->at);
-                g_aim.aimed = std::format("{} chosen, {}, {:.1f} right {:.1f} up of the crosshair", engine::name(engine::resolve(points[line].obj)),
-                                          on ? "on it" : "off it", o.yaw, o.pitch);
+                g_aim.aimed = std::format("{} chosen, {}, {:.1f} right {:.1f} up of the crosshair, {}", engine::name(engine::resolve(points[line].obj)),
+                                          on ? "on it" : "off it", o.yaw, o.pitch,
+                                          g_aim.shown.tested ? std::format("{} test points showing", g_aim.shown.points) : "cover not tested");
                 pulse_part(*view, *sp, on);
                 return;
             }
         }
     }
     g_aim.on_part = false;
+    g_aim.shown_of = {};
     pulse(*view, hovered, enemies, preferred);
 }
 
@@ -814,9 +929,14 @@ std::vector<std::string> aim_point_names(Obj enemy) {
     if (std::find(enemies.begin(), enemies.end(), enemy) == enemies.end()) return names;
     const auto points = aim_points_of(enemy);
     const auto all = point_names(enemy, points);
+    const auto view = camera_view();
+    ShotRays rays(battle::manager(), engine::obj_prop(battle::manager(), "CurrentCharacter"));
     // A spent one is left out, after the numbering, so "head 2" stays "head 2" without "head".
     for (size_t k = 1; k < points.size(); ++k) {
-        if (spot_of(enemy, points[k])) names.push_back(all[k - 1]);
+        const auto sp = spot_of(enemy, points[k]);
+        if (!sp) continue;
+        const bool covered = view && showing(rays, *view, points[k], *sp, {}).covered();
+        names.push_back(covered ? strings::aim_covered(all[k - 1]) : all[k - 1]);
     }
     return names;
 }

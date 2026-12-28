@@ -17,6 +17,8 @@ from concurrent.futures import ProcessPoolExecutor
 
 import kismet
 
+kismet.plain_names = True
+
 _e = kismet.e
 PARMS = "#params"  # in a class's functions: function name -> its parameters' names
 
@@ -35,8 +37,8 @@ def functions(d):
     for ex in d:
         code = ex.get("ScriptBytecode")
         if code:
-            out[ex["Name"]] = [(s.get("StatementIndex", 0), t) for s in code if (t := e(s))]
-            out.setdefault(PARMS, {})[ex["Name"]] = [c.get("Name") for c in ex.get("ChildProperties", [])
+            out[kismet.fn(ex["Name"])] = [(s.get("StatementIndex", 0), t) for s in code if (t := e(s))]
+            out.setdefault(PARMS, {})[kismet.fn(ex["Name"])] = [c.get("Name") for c in ex.get("ChildProperties", [])
                                                     if "Parm" in c.get("PropertyFlags", "")]
     return out
 
@@ -113,6 +115,8 @@ def slomo_points(curve, res):
 
 def load_bp(path):
     d = json.load(open(path, encoding="utf-8"))
+    if not isinstance(d, list):  # these tools' own output, kept in the same folder
+        return None
     cls = next((x for x in d if x["Type"].endswith("GeneratedClass")), None)
     if not cls:
         return None
@@ -135,7 +139,7 @@ def load_seq(path):
             for t, v in zip(c.get("KeyTimes", []), c.get("KeyValues", [])):
                 f = (v.get("Ptrs") or {}).get("Function")
                 if f:
-                    keys.append((t["Value"], kismet.short(f["ObjectName"])))
+                    keys.append((t["Value"], kismet.fn(kismet.short(f["ObjectName"]))))
     # The second way to time a hit: byte tracks named BattleKeyframes*, whose value 2 is an "action
     # effect" (BP_EpicBattleSequenceActor TryRegisterKeyframes, BP_BattleSequenceTimeline).
     names = {ex["Name"]: p["PropertyBinding"]["PropertyName"] for ex in d
@@ -153,7 +157,7 @@ def load_seq(path):
             for c in ex.get("ChildProperties", []):
                 pc = c.get("PropertyClass")
                 if pc:
-                    classes.setdefault(ex["Name"], kismet.short(pc["ObjectName"]))
+                    classes.setdefault(kismet.fn(ex["Name"]), kismet.short(pc["ObjectName"]))
     return path, res, slomo, keys, functions(d), classes, sorted(effects)
 
 

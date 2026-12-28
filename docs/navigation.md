@@ -35,6 +35,7 @@ animation?). A deliberate long fall in play would settle it.
 |---|---|---|
 | Jump and drop maths | `src/core/traversal.*` | jump apex and reach from `JumpZVelocity`, gravity and run/sprint speed (reach × 0.85 safety); drop classes: none, ledge, reset (the fall detector would send the player back to a checkpoint, or no floor found) |
 | Map and A* | `src/core/navgrid.*` | 2.5D grid of 50 cm columns, up to several floor layers each (bridges). Sampled lazily through a `WorldOracle`, cached per level. Moves: walk, drop, mantle, jump, sprint jump, and links (short jump spot, ladder, rope, grapple point). Resumable A* with a time budget per frame, then string-pulled smoothing. Never uses a drop that resets. |
+| Quick way | `src/core/scout.*` | On foot, while a search on new ground is at it: a sweep in 150 cm squares (walking, drops and links, no jumps or climbs), then only a 2.5 m strip along its way in 50 cm squares, 20 m at a time. Guide sets off on the first stretch; `lead_frame` looks at the next ones, and the whole search goes on behind (`g_more`), taken over if it's clearly shorter. A way more than 1.5 times the straight line plus 20 m waits 6 s for a better one. A stretch that isn't there in small squares is gone round, twice at most. Finding nothing means nothing: the whole search decides. The scanner's first look (`quick_frame`) is a survey on the same map. Collision checks to the first direction, offline 2026-12-28, today's search against this: Yellow Harvest 1,460,838 to 213,312 over nine routes; Esquie's Nest 87,796 to 62,099 over two; short world map routes about the same; Lumière's rooftops 16,908 to 10,766 for one, and nothing found for another, where its turns are lost. |
 | Ledge guard | `src/core/ledge_guard.*` | TLOU-style: warning cue, stick held back at the edge, let through after `ledge_guard_delay_ms` of continued pushing |
 | Game side | `src/ui/nav_route.cpp` | reads the player's movement limits, samples the world with traces (`Probe`), turns the game's traversal actors into links, runs guide / auto-walk / ledge guard, writes `[navprobe]` measurements |
 | Input | `src/input/input.cpp` | button injection (timed press / hold) after the mod's own filter; ledge-guard stick block |
@@ -985,7 +986,7 @@ From the scripts and level data; **untested in game**.
 ### Riding Esquie (`core/riding.h`, `body_frame` in `nav_route.cpp`; 2026-12-25, not tried in game)
 
 - Getting on swaps the pawn for `BP_WorldMapCharacter_C` (capsule radius 280, half height 300; run 350, sprint
-  2000 cm/s). The map is thrown away on every swap, the trail with it, and an active guide plans a new route
+  2000 cm/s). Each body has its own map, kept while the other is in use (since 2026-12-27; it was thrown away before), and an active guide plans a new route
   ("Riding, new route" / "On foot, new route"). Autowalk stops, and won't start while riding. No jumps, climbs or
   links are planned for him.
 - On foot, the game's zones (`BP_WorldMapZoneBase_C`: rough ground, water, closed) are solid: they block `Pawn`.
@@ -995,7 +996,22 @@ From the scripts and level data; **untested in game**.
   open; water once unlocked; closed never; no zone at all counts as water. The map asks the same with an overlap
   per floor. Zones he's already in when he gets on don't count, as in the game's own ray. If the rule doesn't fit
   the ground he stands on, it's left out and logged (`riding on ground the zones wouldn't allow`).
-- A way that stops short on the world map says what's there: rough ground (on foot) or water (`barrier`).
+- What's in the way (`Beyond` in `nav_route.cpp`, 2026-12-28, not tried in game): where the survey finds no way, the
+  scanner, guide's refusal and the end of a partial route say "past rough ground", "across water" or (riding, with
+  water unlocked) "across deep water" in place of "no way found". Two more surveys on foot take the zones for rough
+  ground, then for water as well, as open (`Tracer::see_through`, `core::left_out`); one does riding, as if he had
+  both skills. They have 150 cm squares, run on the survey's turns, begin again 50 m from where they began, and only
+  count where they got to the player's feet. The answer comes from the zones along the way they found
+  (`Planner::way_to`, `core::crossed`): a way that crosses none is one the map missed, and stays "no way found". So
+  does one too narrow for the squares, anything over 130 m or so off, and everything until they're done. Until then
+  the end of a route falls back on a look 2 to 4 m ahead (`barrier`). Log: `[nav] beyond ...`, `the way to ... left out`.
+- Played 2026-12-28: riding over rough ground works (Twilight Quarry to Flying Waters). On foot it failed: guide's own
+  search kept those surveys from running ("still looking" for a minute), one took 40 s, and by the ridge's edge one was
+  over after a single place, its square's middle shut in. So guide and autowalk now ask for their one target
+  (`Crossing`, `crossing_frame`; about 1000 squares offline), by turns with a search over 1 s and before a refusal.
+  Starts are loose (`PlanRequest::loose_start`): any square round the feet with a clear line to it. After 4 s without a
+  route: "There's a way, past rough ground. Still looking for another." Log: `[nav] with rough ground left out: ...`.
+  Not played yet.
 - Swimming: the sea's surface (z -16, `BP_FluxSurface_Coastline`) isn't solid. Esquie wades on the landscape under
   it, mostly at -350 (heights read from the packed level at the 914 water zones, 2026-12-25), so routes over water
   are ordinary ones. Boat mode begins by itself on coming into a water zone.
@@ -1073,7 +1089,9 @@ hit counts. Stairs and ramps (a walkable normal) and people don't. The hum is fu
 and fades to 15 % at 2 m, then stops; because it's one straight line, walking along a wall and past
 its end stops that side's hum at once (an opening). Uses the player's collision traces, so the
 game's invisible walls hum too: that's the edge a sighted player sees as the end of the walkable
-area. `[explore] wall <direction> N cm` / `gone` on each change.
+area. `[explore] wall <direction> N cm` / `gone` on each change. On the world map, rough ground and water have loops of
+their own in its place (`wall_near`, `wall_rough`, `wall_water`), with the same pitches and sides. Riding, his script
+and not collision stops him at water, so its zones are looked for every 50 cm out to 2 m.
 
 **Pings.** Every 2 s the things within 20 m across and 10 m up or down are gathered: the scanner's
 people (`BP_jRPG_NPC_Base_C`, camp Maelle; not the companions walking with you), objects
@@ -1327,6 +1345,13 @@ compiled, so not readable.
 **Direction words** (`[navigation] directions = camera | compass`): compass makes guide and the
 scanner use the level's compass points. Sound pans stay camera-relative, since the stick is.
 
+**Fixed cameras** (Lost Woods, `Level_Mini_CleasAreaOrange`, 2026-12-28): a `CineCameraActor` tagged `CameraOverride` films
+the level. While `BP_jRPG_Controller_World.HasCameraOverride` is true, the game sets the control rotation from that view
+(`UpdateControlRotationFromView`), so a turn is undone at once: eleven snaps in a row all started from yaw 108, and each
+was announced as done. Now (`route::camera_fixed`) direction words follow the stick there even with
+`directions = compass`, the turn commands say "Fixed camera", and facing says "Fixed camera, facing southeast": the way
+up on the stick goes. The world map isn't one: turns worked there. Log: `camera: held by the game`. Not played yet.
+
 **Snap camera to compass** (command, unbound by default): `SetControlRotation` to the nearest of
 the level's 8 points from the camera's yaw, pitch kept, and says "northeast". Snap camera
 left / right turn to the next point that way (`core::snap_point`; within 2 degrees of a point
@@ -1392,6 +1417,137 @@ lacked. It was taken out again.
 
 The Sanctuary's lower area (chests at 25430 49920, 30800 56670, 34535 58940 and 33972 53515, and the flag at
 23770 52940) is behind the painted boulder at 19785 50343: with it in the copy, no way; without, a route.
+
+## Route searches while riding: wide squares, two maps, no restarts (2026-12-27)
+
+In the log of 2026-12-27 many searches on Esquie ran out their 15 s. 50 cm squares for a body 5.6 m wide, checks 2 to 5
+times dearer than on foot, a search begun again whenever the player had moved, and the map lost at every mount.
+
+- **Squares of 150 cm for him** (`kRideCell`). Between such centres a floor can rise far more than a step, so
+  `Planner::follow` (cells over 100 cm, `wide()`) looks at the ground every 45 cm or less and sweeps the body along it.
+- **Two maps** (`g_other`, `swap_maps`). His is begun again if his skills or the zone rule changed, or if he was or is
+  mounted standing in a zone closed to him. Bridges and a level change clear both.
+- **No restarts**: past 15 s a search goes on if the player is on the move; off a partial route, or guide asked for again,
+  the search behind it is resumed. A finished route is joined at the leg beside the player (`leg_beside`).
+- **Timing**: `the search's time: ...` after a route that took over a second: checks by kind, and microseconds each.
+
+Offline copy (`assets/levels/worldmap`; 426 of 466 floor heights from the log within 20 cm; zones aren't in it). Checks at 50,
+150 and 200 cm: chest 34985, 7982, 5700 (the game's log: 34130 at 50); bridge 10754, 4934, 4390; unknown entrance 97289,
+14679, 14111; Flying Waters from the south 26846, 5531, 4577. A search with no way to find: 1058250, 115671, 80294, ending
+at the same place. At 200 cm one ride came out 145 m long against 121 m, so 150. A gap that only fits him between two
+centres could be missed; none was in these rides. Played 2026-12-28, world map only: 43 routes, median 37 ms, at most 580.
+
+## Routes lost to a far target (2026-12-28)
+
+Yellow Harvest, guide to the climbing wall by the Expedition flag, some 300 m of way: down to the ground, round to the far
+grapple and up. After the fall at 867 s that route was right (the grapple by the fall leads up to a ledge whose only way on
+is that same drop). But then:
+
+- The checked steps went all at once at 600,000 (`set_edge`), so a route planned again in 1 s took 27 and 37 s. Now
+  2,000,000 (`max_edges`), and past it the half farthest from the last search's start goes.
+- With the search out of time, the look past crates found the full way with no crate in it, and it was thrown away for the
+  first search's dead end. Such a way is taken now (`g_past.open`), and a search out of time no longer sets off that look
+  just because its route took more than a frame to straighten (`g_gave_up`).
+- A regular check that ran out of time could put its partial route in place of the full one being followed. The route stays.
+- Those checks took 4.3 s each, every 4 s. While one ran, autowalk didn't count as held up: it stood at a step for 40 s and
+  never knew. A check doesn't stop that count now, and they come at most a sixth of the time (4 to 30 s apart).
+
+Not played yet.
+
+## Drops past short ledges (2026-12-28)
+
+"Drop down, about 2 metres", and the player fell 6 to 8 m, autowalk too: the way down from the ledge north of the grapple in
+Yellow Harvest is a row of ledges about a metre wide, and the usual pace (stick all the way, 350 cm/s, no sprint) carries past them. `core::run_off` works
+out from the route, that speed and the level's gravity where that lands (742 cm there; measured 795 and 797). If
+that's 2 m or more past the first drop, guide says both: "drop down, about 2 metres to a ledge, 7 if you miss it". Not played yet.
+
+## The Chromatic Orphelins in Yellow Harvest (2026-12-28)
+
+"No way found" from the Glaise's arena (floor 6900) down to their cave (floor 767). The way, as a walkthrough the user
+pasted has it: climb the ledges on the right of the arena, drop down a deep shaft, turn left to the cave.
+
+- **Ledges:** seven `SM_Mantle` pieces round 47092..47430 -21264..-20426, up to a plateau at 7120. Coming from the flag
+  they are on the right (+y is right when facing +x). The planner climbed them already.
+- **Shaft:** 62 m down, x 44650..46450, y -21850..-19150, through a hole cut in the landscape (the engine's visibility layer,
+  `DataLayer`). From its foot it's 55 m to the Orphelins; the cave also joins ground walked early in the level.
+- **Why it was missed:** the planner looked 30 m down past an edge (`band_down`), and only in the next column, where the
+  rim is too steep to stand on. Now, where falls reset nobody, it looks 90 m down (`max_drop_look`) and up to 3.5 m out
+  past such a rim (`try_lip`).
+- **Seams:** looking that deep, a line slipped through a seam in the arena's floor and gave a 61 m "drop" (48375 -21825).
+  Over `band_down` the whole body has to fit all the way down.
+- Offline (`assets/levels/yellowforest`) routes are found from the arena and the flag, about 10 s each.
+- **Played 2026-12-28, works:** up the ledges, off the rim, "Fell 63 metres" in one go (2.5 s, past the ledge 6 m down, no
+  reset), then on foot to the Orphelins, 71 s from the first ledge route to the fight. The first ledge took three
+  jumps and about 15 s (47600 -21600): the route kept a jump to the spot beside it while the player stood there.
+
+Mistakes to avoid with offline copies: `assetdump land` gives heights without holes, so also run it with `holes` as the
+last argument and cut those squares out; `CROP` drops everything outside it and makes false openings at its edge; plain
+rocks can't be mantled, only Climbable ones. The south slope behind the arena's invisible wall is not the way.
+
+## Guide into walls, and round and round (2026-12-28)
+
+The player was led into walls and small corners, and round points they couldn't seem to hit. Six places in one log where
+they stayed within 3 m for 6 s or more while guide gave directions. What was found and changed:
+
+- To a target some 300 m off the regular new search took 4 to 10 s. By then the player had moved and it was thrown away
+  ("timed search took ... route kept"), so guide pointed from beside an old route. `start_local` searches only to a point of
+  the route some 15 m ahead and joins the rest on; all of it is searched again when that fails twice.
+- `guide_aim` points up to 5 m along the route and never asked if the way there was clear. `clear_aim` does
+  (`core::straight_way`, 5 times a second), and otherwise takes the next point or the route beside the player.
+- A tight corner had to be met within 40 cm. `past_corner` also counts it once the player can walk straight on to the next
+  leg.
+- "Now: jump up the step" came only after 4 s within 2 m, and once per place. It's now 3 s of pushing the stick with no
+  metre gained along the route, again every 6 s. Moves (jump, climb, drop) are named again within 2.5 m of the take-off:
+  every 5 s, 10 s with the stick let go.
+
+Not played yet.
+
+## Battles: the route waits (2026-12-28)
+
+A battle moves the party to an arena some 500 m off, and guide looked for its target from there: 16 searches in one log, up
+to 116 s, none with a way. After one battle it pointed back at the arena, "northwest, 550 metres". `fight_frame` drops the
+route at a battle's start (also in the transition into it) and looks again once nothing has held the player for 300 ms.
+`battle::active()` alone isn't enough: it ends with the last blow, 5 s or more before the player is back. The survey waits
+as well. If the target is the group just beaten (hidden by the game), "The target is gone." Not played yet.
+
+## Esquie's Nest: the way back after a fall (2026-12-27)
+
+On the high path to the journal (Reading Cube, 8370 -7455 -254) the player fell 16 m to the cave floor. The way back is
+the climbing wall at 12557 788, the fallen column at 24000 -5000 and the grapple point the player had used (23105 -5249).
+That point is 109 m from where they landed. The search looks 80 m round the start and the target when the target is
+45 m off, so the grapple point was out of its range, and the route led to the spot under the journal's shelf.
+
+- `widen_search`: a search that finds nothing and left ground out (`Planner::clipped`) goes on up to 200 m off, behind the
+  partial route. That target keeps the wide range.
+- `resume_search`: at the end of a partial route, or stuck on it, the search going on behind it is carried on, no longer
+  begun again, with the bigger share of each frame, up to 60 s.
+- A route more than 3 m overhead after a fall is dropped at once. Guide had pointed at it for 15 s, and the search got the
+  small share meanwhile.
+
+Checked offline on a copy of the level (`assets/levels/esquienest`: 1316 of 1361 floor heights from the logs within 20 cm;
+the column a cutscene knocks over was laid in by hand). At 80 m it ends at the same spot as in the game; at 200 m it finds
+the wall, the column and the grapple. That takes 84,000 places and 3.3 million world queries: at the game's rate of about
+43,000 a second, an estimated 75 to 80 s of new ground, less what is mapped already. A height term in the estimate made no
+difference to that. Not played yet.
+
+## Esquie's Nest: ledges skipped, and Esquie 32 m too low (2026-12-27, not tried in the game yet)
+
+From a play log (`logs/paintedaccess-esquie-2026-12-27.log`) and the level (`assets/levels/esquienest`, one map file;
+`floor.py` and `f2.py` print floor heights, within 5 cm of the game's at the spots compared).
+
+- **Climbs done without a jump.** A climb counted as over within 120 cm of its landing, across and in height, which
+  is true on the ground under a 1 m ledge. The jump assist said "done" 1 m below (12 times of 17: `jump assist
+  done` with no `mantle: jump pressed` before it), guide went on to the next move, and of two ledges, one over the
+  other, the lower was skipped and the upper tried from the ground (`181 cm up to go`, three misses).
+  `core::climbed`: the feet have to be over half the way up.
+- **Esquie "no way found".** His body is at -2319; he's talked to from a platform at 855 (`InteractionRange`, centre at
+  873). `set_character_goal` moved the goal across to that sphere but not up, so each search went through
+  everything in range (15-20 s) and ended in the pool under him. `nav::talk_spot` is now his place for the
+  scanner, the routes and arriving, when the sphere is 3 m or more off the body's height.
+- The way up is the stairs from (25600, -2725, 300) to the platform. Beside them is a pool (floor 40), whose ledges
+  are 100 and 85 cm high.
+- Not changed: the survey stops at its 60,000 places nearly every time here (42 of 45 surveys, up to nearly 4 minutes),
+  so far things stay "not known".
 
 ## Jumps at the limit, floors that move, falls (2026-12-24, not tried in the game yet)
 

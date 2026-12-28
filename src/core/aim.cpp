@@ -112,6 +112,46 @@ std::string_view side_in(std::string_view name) {
 
 }  // namespace
 
+const std::array<DiscPoint, kDiscPoints>& disc_points() {
+    static const auto points = [] {
+        std::array<DiscPoint, kDiscPoints> out{};
+        size_t i = 1;
+        for (const auto& [radius, n] : {std::pair{0.35, 6}, std::pair{0.65, 10}, std::pair{0.9, 14}}) {
+            for (int k = 0; k < n; ++k) {
+                const double a = 2 * 3.14159265358979 * k / n;
+                out[i++] = {radius * std::cos(a), radius * std::sin(a)};
+            }
+        }
+        return out;
+    }();
+    return points;
+}
+
+int best_showing(const std::array<bool, kDiscPoints>& shows, int before) {
+    constexpr double kAround = 0.45;  // reaches the neighbours in the same ring and the next
+    const auto& p = disc_points();
+    std::array<int, kDiscPoints> room{};
+    int best = -1;
+    for (size_t i = 0; i < kDiscPoints; ++i) {
+        if (!shows[i]) continue;
+        int around = 0;
+        bool all = true;
+        for (size_t j = 0; j < kDiscPoints; ++j) {
+            if (std::hypot(p[i].x - p[j].x, p[i].y - p[j].y) > kAround) continue;
+            if (shows[j]) ++around;
+            else all = false;
+        }
+        if (i == 0 && all) return 0;
+        room[i] = around;
+        if (best < 0 || around > room[static_cast<size_t>(best)]) best = static_cast<int>(i);
+    }
+    if (best >= 0 && before >= 0 && before < static_cast<int>(kDiscPoints) && shows[static_cast<size_t>(before)] &&
+        room[static_cast<size_t>(before)] + 1 >= room[static_cast<size_t>(best)]) {
+        return before;
+    }
+    return best;
+}
+
 std::string part_name(std::string_view component, std::string_view bone) {
     const std::string comp = strip_generic(component);
     std::string_view word = word_in(comp);

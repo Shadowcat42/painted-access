@@ -4,6 +4,7 @@
 #include <string>
 
 #include "core/json.h"
+#include "core/strings.h"
 #include "core/update.h"
 
 using namespace e33::core;
@@ -39,6 +40,16 @@ TEST_CASE("json: values, escapes and errors") {
     CHECK_FALSE(err.empty());
     CHECK_FALSE(json::parse("[1] 2"));
     CHECK_FALSE(json::parse("\"\\ud83d\""));
+}
+
+TEST_CASE("update: the version as said when the mod loads") {
+    CHECK(spoken_version(v("0.1.0")) == "0.1");
+    CHECK(spoken_version(v("0.1.2")) == "0.1.2");
+    CHECK(spoken_version(v("1.0.0")) == "1.0");
+    CHECK(spoken_version(v("0.2.0-beta.1")) == "0.2 beta 1");
+    CHECK(spoken_version(v("0.0.0-dev")) == "test build");
+    CHECK(spoken_version(v("0.0.0-dev.7")) == "test build 7");
+    CHECK(e33::strings::mod_loaded(spoken_version(v("0.1.0"))) == "Painted Access 0.1 loaded.");
 }
 
 TEST_CASE("update: version parsing and order") {
@@ -109,6 +120,20 @@ TEST_CASE("update: state file round trip") {
     const auto empty = parse_state("# nothing\nskipped = nonsense\n");
     CHECK_FALSE(empty.skipped);
     CHECK_FALSE(empty.installing);
+}
+
+TEST_CASE("update: April 1st notes come once a year") {
+    State s;
+    CHECK(april_fools(2027, 4, 1, s));
+    CHECK_FALSE(april_fools(2027, 3, 31, s));
+    CHECK_FALSE(april_fools(2027, 4, 2, s));
+    CHECK_FALSE(april_fools(2027, 1, 4, s));
+    s.april = 2027;
+    CHECK_FALSE(april_fools(2027, 4, 1, s));
+    s = parse_state(state_text(s));
+    REQUIRE(s.april);
+    CHECK(*s.april == 2027);
+    CHECK(april_fools(2028, 4, 1, s));
 }
 
 TEST_CASE("update: helper script quotes paths and relaunches") {

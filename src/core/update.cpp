@@ -105,6 +105,21 @@ int compare(const Version& a, const Version& b) {
     return x.size() < y.size() ? -1 : 1;
 }
 
+std::string spoken_version(const Version& v) {
+    std::string s;
+    std::string_view pre = v.pre;
+    if (v.dev()) {
+        s = strings::test_build;
+        pre.remove_prefix(3);  // "dev"
+    } else {
+        s = std::format("{}.{}", v.major, v.minor);
+        if (v.patch) s += std::format(".{}", v.patch);
+        if (!pre.empty()) s += ' ';
+    }
+    for (char c : pre) s += c == '.' ? ' ' : c;
+    return s;
+}
+
 const Asset* Release::asset(std::string_view name) const {
     for (const auto& a : assets) {
         if (a.name == name) return &a;
@@ -219,6 +234,7 @@ State parse_state(std::string_view text) {
         const size_t eq = line.find('=');
         if (eq == std::string_view::npos) continue;
         const auto key = trim(line.substr(0, eq));
+        if (key == "april") s.april = to_int(trim(line.substr(eq + 1)));
         const auto v = parse_version(line.substr(eq + 1));
         if (key == "skipped") s.skipped = v;
         else if (key == "installing") s.installing = v;
@@ -232,7 +248,12 @@ std::string state_text(const State& s) {
     if (s.skipped) out += "skipped = " + s.skipped->str() + "\n";
     if (s.installing) out += "installing = " + s.installing->str() + "\n";
     if (s.requested) out += "requested = " + s.requested->str() + "\n";
+    if (s.april) out += std::format("april = {}\n", *s.april);
     return out;
+}
+
+bool april_fools(int year, int month, int day, const State& s) {
+    return month == 4 && day == 1 && (!s.april || *s.april != year);
 }
 
 std::string helper_script(const HelperPlan& p) {

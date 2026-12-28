@@ -71,6 +71,7 @@ to look into the game itself, or to add a new game build: `tools/dumper7/README.
   - `ui-map.md`: how the game's menus are built.
   - `input-bindings.md`: the game's controls and the mod's.
   - `assists.md`: the assists.
+  - `minigames.md`: the Gestral Beach minigames.
 - `tools/assetdump/`: reads the game's own data, for finding out how it does something.
 - `docs/releasing.md`: how a release is made.
 

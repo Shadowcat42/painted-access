@@ -42,7 +42,8 @@ constexpr double kCostHurdle = 1500;
 // someone costs about a 9 m detour: a way round wins, and a crowd with no way round is still passed.
 constexpr double kPersonCost = 300;
 constexpr double kCostMantle = 150, kCostDrop = 60, kCostDropPerCm = 0.5, kCostJump = 200, kCostSprintJump = 400,
-                 kCostLink = 300;
+                 kCostLink = 300, kCostRim = 1500;  // the rim: more than a hop and what the weighted estimate gains over a long grapple
+constexpr double kRim = 40;  // cm of a grapple's range counted as its rim: a body's radius and a bit
 
 uint64_t column_key(int ix, int iy) {
     return (static_cast<uint64_t>(static_cast<uint32_t>(ix)) << 32) | static_cast<uint32_t>(iy);
@@ -190,6 +191,61 @@ void NavGrid::forget_empty() {
 int NavGrid::cell_of(double v) const { return static_cast<int>(std::floor(v / s_.cell)); }
 double NavGrid::centre(int i) const { return (i + 0.5) * s_.cell; }
 
+bool straight_way(WorldOracle& o, const MoveLimits& l, const P3& from, const P3& to) {
+    const double len = flat_distance(from, to);
+    if (len < 1) return std::fabs(from.z - to.z) <= l.step_height;
+    const int n = std::max(1, static_cast<int>(std::ceil(len / 25)));
+    const double r = l.capsule_radius * 0.9;
+    const double crouched = std::max(o.crouch_half_height(from), o.crouch_half_height(to));
+    const auto [lift, half] = body_check(l, crouched, r);
+    P3 at = from, swept = from;
+    for (int i = 1; i <= n; ++i) {
+        const double t = static_cast<double>(i) / n;
+        const double x = from.x + (to.x - from.x) * t, y = from.y + (to.y - from.y) * t;
+        const auto z = o.ground(x, y, at.z + l.step_height, at.z - l.step_height);
+        if (!z) return false;
+        at = {x, y, *z};
+        if (i % 2 && i < n) continue;
+        if (!o.sweep({swept.x, swept.y, swept.z + lift}, {at.x, at.y, at.z + lift}, r, half)) return false;
+        swept = at;
+    }
+    return std::fabs(at.z - to.z) <= l.step_height + 15;
+}
+
+std::optional<size_t> rejoin_at(const std::vector<Waypoint>& route, size_t next, const P3& feet, double ahead, double beyond) {
+    if (next == 0 || next >= route.size()) return std::nullopt;
+    double left = 0;
+    for (size_t k = next + 1; k < route.size(); ++k) left += flat_distance(route[k - 1].pos, route[k].pos);
+    double d = flat_distance(feet, route[next].pos);
+    for (size_t k = next; k < route.size() && left >= beyond; ++k) {
+        if (d >= ahead && route[k].move == Move::Walk) return k;
+        if (k + 1 >= route.size()) break;
+        const double leg = flat_distance(route[k].pos, route[k + 1].pos);
+        d += leg;
+        left -= leg;
+    }
+    return std::nullopt;
+}
+
+double run_off(const std::vector<Waypoint>& route, size_t i, const MoveLimits& l, double cell) {
+    if (i == 0 || i >= route.size() || route[i].move != Move::Drop) return 0;
+    const P3 edge = route[i - 1].pos;
+    const double dx = route[i].pos.x - edge.x, dy = route[i].pos.y - edge.y;
+    double fall = std::max(route[i].drop, edge.z - route[i].pos.z);
+    for (size_t k = i + 1; k < route.size(); ++k) {
+        if (route[k].move == Move::Walk) continue;
+        if (route[k].move != Move::Drop) break;
+        // The next edge, as far off as the run carries in the time it takes to fall there. The floor's edge is
+        // up to a column past the last mapped place on it, and the body leaves it with its middle.
+        const P3& next = route[k - 1].pos;
+        const double nx = next.x - edge.x, ny = next.y - edge.y, away = std::hypot(nx, ny);
+        const double carried = l.run_speed * std::sqrt(2 * fall / std::max(100.0, l.gravity)) + l.capsule_radius + cell;
+        if (away > carried || (away > cell && dx * nx + dy * ny < 0.5 * away * std::hypot(dx, dy))) break;
+        fall = edge.z - route[k].pos.z;
+    }
+    return fall;
+}
+
 bool on_next_leg(const P3& feet, const P3& wp, const P3& next) {
     if (flat_distance(feet, wp) >= 200) return false;
     const double lx = next.x - wp.x, ly = next.y - wp.y;
@@ -263,6 +319,11 @@ bool walk_reached(const P3& feet, const std::vector<Waypoint>& w, size_t i, doub
     const double past = ((feet.x - t.x) * lx + (feet.y - t.y) * ly) / len;
     const double side = std::fabs((feet.x - t.x) * ly - (feet.y - t.y) * lx) / len;
     return past >= 0 && d < 100 && side < tight;
+}
+
+bool climbed(const P3& feet, const P3& from, const P3& to, double step) {
+    const double up = to.z - from.z;
+    return up <= step || feet.z > from.z + up / 2;
 }
 
 P3 walk_aim(const P3& feet, const std::vector<Waypoint>& w, size_t i) {
@@ -432,16 +493,28 @@ int NavGrid::edge(uint64_t a, uint64_t b, uint8_t kind) const {
     return base_->edge(a, b, kind);
 }
 
+// Not all of them: that was done at 600,000, which the search and the survey fill together in a big level. A route
+// planned again in 1 s took 27 s from then on, and guide said it had none (Yellow Harvest, 2026-12-28).
+void NavGrid::drop_far_edges() {
+    std::vector<std::pair<double, uint64_t>> by_distance;
+    by_distance.reserve(edges_.size());
+    for (const auto& [c, list] : edges_) by_distance.push_back({flat_distance(column_centre(c), home_), c});
+    std::sort(by_distance.begin(), by_distance.end(), std::greater<>());
+    for (const auto& [d, c] : by_distance) {
+        if (edge_count_ <= s_.max_edges / 2) break;
+        const auto it = edges_.find(c);
+        edge_count_ -= it->second.size();
+        edges_.erase(it);
+    }
+}
+
 void NavGrid::set_edge(uint64_t a, uint64_t b, uint8_t kind, bool clear) {
     if (kind == kEdgeLine) {
         if (lines_.size() > 20000) lines_.clear();
         lines_[key_column(a)].push_back({a, b, kind, clear});
         return;
     }
-    if (edge_count_ > 600000) {
-        edges_.clear();
-        edge_count_ = 0;
-    }
+    if (edge_count_ > s_.max_edges) drop_far_edges();
     edges_[key_column(a)].push_back({a, b, kind, clear});
     ++edge_count_;
 }
@@ -475,8 +548,26 @@ P3 Planner::best_spot() const {
     return it == nodes_.end() ? req_.start : pos(it->second);
 }
 
+Strip::Strip(const std::vector<P3>& line, double margin) {
+    const int span = static_cast<int>(std::ceil(margin / kCell));
+    for (size_t i = 0; i < line.size(); ++i) {
+        const P3 a = line[i ? i - 1 : 0], b = line[i];
+        const int n = std::max(1, static_cast<int>(std::ceil(flat_distance(a, b) / kCell)));
+        for (int k = 0; k <= n; ++k) {
+            const double t = static_cast<double>(k) / n;
+            const int cx = cell(a.x + (b.x - a.x) * t), cy = cell(a.y + (b.y - a.y) * t);
+            for (int dx = -span; dx <= span; ++dx) {
+                for (int dy = -span; dy <= span; ++dy) {
+                    if (dx * dx + dy * dy <= span * span) cells_.insert(key(cx + dx, cy + dy));
+                }
+            }
+        }
+    }
+}
+
 void Planner::start(NavGrid& grid, const PlanRequest& r) {
     grid_ = &grid;
+    grid.set_home(r.start);
     req_ = r;
     status_ = PlanStatus::Searching;
     started_ = false;
@@ -524,7 +615,8 @@ int Planner::exit_at(const P3& feet) const {
 bool Planner::find_start(WorldOracle& o) {
     const auto& s = grid_->settings();
     const int cx = grid_->cell_of(req_.start.x), cy = grid_->cell_of(req_.start.y);
-    const double step = s.limits.step_height;
+    // The middle of a wide column lies up to 70% of its width from the feet, up or down a slope.
+    const double step = s.limits.step_height + (wide() ? s.cell * 0.7 : 0);
     int ix = cx, iy = cy;
     double best = 0;
     bool found = false;
@@ -581,6 +673,28 @@ bool Planner::find_start(WorldOracle& o) {
     best_h_ = closeness(pos(n));
     if (req_.survey) by_column_[column_key(ix, iy)].push_back(k);
     open_.push_back({h(n), 0, k});
+    if (!req_.loose_start) return true;
+    constexpr double kChest = 100;
+    for (int dx = -2; dx <= 2; ++dx) {
+        for (int dy = -2; dy <= 2; ++dy) {
+            const double away = std::hypot(dx, dy) * s.cell;
+            for (double f : grid_->column(o, cx + dx, cy + dy, req_.start.z)) {
+                if (std::fabs(f - req_.start.z) > s.limits.step_height + away) continue;
+                Node b;
+                b.ix = cx + dx;
+                b.iy = cy + dy;
+                b.z = f;
+                b.g = away;
+                const P3 at = pos(b);
+                if (!o.clear({req_.start.x, req_.start.y, req_.start.z + kChest}, {at.x, at.y, f + kChest})) continue;
+                const uint64_t kb = node_key(b.ix, b.iy, f);
+                if (!nodes_.try_emplace(kb, b).second) continue;
+                if (req_.survey) by_column_[column_key(b.ix, b.iy)].push_back(kb);
+                open_.push_back({b.g + h(b), b.g, kb});
+                std::push_heap(open_.begin(), open_.end(), std::greater<>());
+            }
+        }
+    }
     return true;
 }
 
@@ -595,7 +709,7 @@ void Planner::push(uint64_t from, int ix, int iy, double z, Move m, double cost,
     cand.ix = ix;
     cand.iy = iy;
     cand.z = z;
-    if (!req_.in_range(pos(cand))) {
+    if (!req_.in_range(pos(cand)) || (req_.strip && !req_.strip->holds(pos(cand)))) {
         clipped_ = true;
         return;
     }
@@ -634,6 +748,65 @@ void Planner::push(uint64_t from, int ix, int iy, double z, Move m, double cost,
     }
     open_.push_back({g + h(n), g, k});
     std::push_heap(open_.begin(), open_.end(), std::greater<>());
+}
+
+bool Planner::follow(WorldOracle& o, const P3& a, const P3& b) {
+    const auto& L = grid_->settings().limits;
+    const double step = L.step_height;
+    const int n = std::max(1, static_cast<int>(std::ceil(flat_distance(a, b) / 45)));
+    std::vector<P3> way{a};
+    for (int i = 1; i < n; ++i) {
+        const double t = static_cast<double>(i) / n;
+        const P3 p{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, 0};
+        const auto z = o.ground(p.x, p.y, way.back().z + step, way.back().z - step);
+        if (!z) return false;
+        way.push_back({p.x, p.y, *z});
+    }
+    if (std::fabs(way.back().z - b.z) > step) return false;
+    way.push_back(b);
+    // The body: in one go if it's flat enough, otherwise along the ground piece by piece.
+    double body = L.capsule_half_height;
+    for (const P3& p : {a, b}) {
+        if (const double c = o.crouch_half_height(p); c > 0) body = std::min(body, c);
+    }
+    const double r = L.capsule_radius * 0.9;
+    const auto [lift, half] = body_check(L, body < L.capsule_half_height ? body : 0, r);
+    const auto fits = [&](P3 p, P3 q) { return o.sweep({p.x, p.y, p.z + lift}, {q.x, q.y, q.z + lift}, r, half); };
+    // Starting and ending where the floor check found the body fits, which may be beside the column's centre.
+    const P3 sa = grid_->stand_at(grid_->cell_of(a.x), grid_->cell_of(a.y), a.z), sb = grid_->stand_at(grid_->cell_of(b.x), grid_->cell_of(b.y), b.z);
+    if (fits(sa, sb)) return true;
+    way.front() = sa;
+    way.back() = sb;
+    for (size_t i = 1; i < way.size(); ++i) {
+        if (!fits(way[i - 1], way[i])) {
+            o.too_narrow(a, b);
+            return false;
+        }
+    }
+    return true;
+}
+
+std::optional<double> Planner::walk_to(WorldOracle& o, uint64_t key, const Node& n, int jx, int jy, const std::vector<double>& floors) {
+    const P3 a = pos(n);
+    P3 b{grid_->centre(jx), grid_->centre(jy), 0};
+    const double most = flat_distance(a, b) + grid_->settings().limits.step_height;  // a slope of 45 degrees
+    std::vector<double> near;
+    for (double f : floors) {
+        if (std::fabs(f - n.z) <= most) near.push_back(f);
+    }
+    std::sort(near.begin(), near.end(), [&](double p, double q) { return std::fabs(p - n.z) < std::fabs(q - n.z); });
+    for (double f : near) {
+        b.z = f;
+        const uint64_t kb = node_key(jx, jy, f);
+        int ok = grid_->edge(key, kb, kEdgeWalk);
+        if (ok < 0) ok = grid_->edge(kb, key, kEdgeWalk);  // the same ground the other way
+        if (ok < 0) {
+            ok = follow(o, a, b) ? 1 : 0;
+            grid_->set_edge(key, kb, kEdgeWalk, ok == 1);
+        }
+        if (ok == 1) return f;
+    }
+    return std::nullopt;
 }
 
 bool Planner::walk_ok(WorldOracle& o, const P3& a, const P3& b, uint64_t ka, uint64_t kb, uint8_t kind) {
@@ -681,12 +854,52 @@ bool Planner::drop_ok(WorldOracle& o, const P3& a, const P3& b, double land_z, u
     // upper floor's knee height. A street the floor check had rejected (the body didn't fit beside
     // a curb) left only a hollow 6 m under it in the map, and guide said "drop down" onto a street
     // the player was walking on (Lumière, 2026-12-12).
-    const bool ok = o.clear({b.x, b.y, a.z + knee}, {b.x, b.y, land_z + L.step_height}) &&
+    bool ok = o.clear({b.x, b.y, a.z + knee}, {b.x, b.y, land_z + L.step_height}) &&
                     o.clear({a.x, a.y, a.z + knee}, {b.x, b.y, b.z + knee}) &&
                     o.clear({a.x, a.y, a.z + chest}, {b.x, b.y, b.z + chest}) &&
                     o.sweep({a.x, a.y, a.z + hh + kLift}, {b.x, b.y, b.z + hh + kLift}, L.capsule_radius * 0.9, hh);
+    // A long way down, the body has to fit too: a line slips through a seam between two floor pieces, and showed a 61 m
+    // drop in the middle of the Glaise's arena (2026-12-28).
+    if (ok && a.z - land_z > grid_->settings().band_down) {
+        ok = o.sweep({b.x, b.y, a.z + hh + kLift}, {b.x, b.y, land_z + hh + kLift}, L.capsule_radius * 0.9, hh);
+    }
     grid_->set_edge(ka, kb, kEdgeDrop, ok);
     return ok;
+}
+
+// Off an edge whose rim is too steep or narrow to stand on, with open air past it: walked off, the body slides or falls
+// clear of it. The shaft down to the Chromatic Orphelins in Yellow Harvest begins 1 to 3 m out from the last floor, and
+// the next column alone showed nothing to land on (2026-12-28).
+void Planner::try_lip(WorldOracle& o, uint64_t key, const Node& n, int dx, int dy) {
+    const auto& s = grid_->settings();
+    const auto& L = s.limits;
+    const P3 a = pos(n);
+    const double step = s.cell * ((dx && dy) ? kSqrt2 : 1.0), hh = L.capsule_half_height, knee = L.step_height + 10;
+    constexpr double kLift = 15;
+    const double r = L.capsule_radius * 0.9;
+    for (int k = 2; k * step <= s.max_lip; ++k) {
+        const int jx = n.ix + dx * k, jy = n.iy + dy * k;
+        const P3 b{grid_->centre(jx), grid_->centre(jy), n.z};
+        if (!o.clear({a.x, a.y, n.z + knee}, {b.x, b.y, n.z + knee})) return;  // a wall: nothing further out either
+        const auto land = o.ground(b.x, b.y, n.z + knee, n.z - s.max_drop_look);
+        if (!land) continue;
+        const double drop = n.z - *land;
+        if (drop <= L.step_height) return;  // ground again: walked or jumped to
+        if (drop <= s.max_jump_drop || classify_drop(L, drop, s.ledge_min_drop) == Drop::Reset) continue;
+        const std::vector<double> fl = grid_->column(o, jx, jy, *land);
+        const auto f = std::find_if(fl.begin(), fl.end(), [&](double z) { return std::fabs(z - *land) < 10; });
+        if (f == fl.end()) continue;
+        const uint64_t kb = node_key(jx, jy, *f);
+        int ok = grid_->edge(key, kb, kEdgeDrop);
+        if (ok < 0) {
+            const double up = hh + kLift;
+            ok = o.sweep({a.x, a.y, n.z + up}, {b.x, b.y, n.z + up}, r, hh) && o.sweep({b.x, b.y, n.z + up}, {b.x, b.y, *f + up}, r, hh) ? 1 : 0;
+            grid_->set_edge(key, kb, kEdgeDrop, ok == 1);
+        }
+        if (ok != 1) continue;
+        push(key, jx, jy, *f, Move::Drop, k * step + kCostDrop + drop * kCostDropPerCm, drop, -1);
+        return;
+    }
 }
 
 bool Planner::arc_ok(WorldOracle& o, const P3& a, const P3& b, uint64_t ka, uint64_t kb, uint8_t kind) {
@@ -795,7 +1008,7 @@ void Planner::jump_climb(WorldOracle& o, uint64_t key, const Node& n, int dx, in
 // A route looks from the places nearest its goal; a survey from many more, or what lies past
 // such a jump would count as out of reach. That adds about a third to a big level's survey (Flying Waters).
 bool Planner::last_resort() const {
-    if (resort_.empty() || req_.ground_only || expansions_ > req_.max_expansions) return false;
+    if (resort_.empty() || req_.ground_only || req_.strip || expansions_ > req_.max_expansions) return false;
     return resort_tried_ < (req_.survey ? kLastResortSurvey : kLastResortMax);
 }
 
@@ -1095,7 +1308,13 @@ void Planner::expand(WorldOracle& o, uint64_t key) {
         // Walk: the floor nearest our height, within a step.
         bool walk = false;
         double wz = 0;
-        for (double f : fl) {
+        if (wide()) {
+            if (const auto z = walk_to(o, key, n, jx, jy, fl)) {
+                if (req_.ground_only) stepped_.push_back({key, node_key(jx, jy, *z)});
+                push(key, jx, jy, *z, Move::Walk, len + std::fabs(*z - n.z) * 0.5, 0, -1);
+                continue;
+            }
+        } else for (double f : fl) {
             if (std::fabs(f - n.z) <= L.step_height && (!walk || std::fabs(f - n.z) < std::fabs(wz - n.z))) {
                 wz = f;
                 walk = true;
@@ -1145,6 +1364,17 @@ void Planner::expand(WorldOracle& o, uint64_t key) {
                 down = true;
             }
         }
+        // Nothing within the height a column is looked at in: further down, where no fall resets the player. The shaft to
+        // the Chromatic Orphelins in Yellow Harvest goes down 62 m, and was bottomless here (2026-12-28).
+        const bool harmless = !L.falls_reset || L.kill_fall > s.band_down;
+        for (double under = s.band_down; !down && harmless && under < s.max_drop_look && !ground_only; under += s.band_down) {
+            for (double f : grid_->column(o, jx, jy, n.z - under - s.band_up)) {
+                if (f < n.z - under + 1 && (!down || f > dzf)) {
+                    dzf = f;
+                    down = true;
+                }
+            }
+        }
         const double drop = down ? n.z - dzf : -1;
         const Drop cls = classify_drop(L, drop, s.ledge_min_drop);
         const bool survivable = down && cls != Drop::Reset && (!L.falls_reset || L.kill_fall > 0 || drop <= s.max_drop_unknown);
@@ -1157,6 +1387,7 @@ void Planner::expand(WorldOracle& o, uint64_t key) {
 
         // Jump across a gap: nothing to walk onto here.
         if (!ground_only) try_jump(o, key, n, d[0], d[1]);
+        if (!ground_only && harmless && (!survivable || drop < s.max_jump_drop)) try_lip(o, key, n, d[0], d[1]);
     }
 
     // Where the player has walked from here: proof that it can be, whatever the traces say.
@@ -1193,7 +1424,11 @@ void Planner::expand(WorldOracle& o, uint64_t key) {
         }
         const P3 b{grid_->centre(jx), grid_->centre(jy), z};
         const double dist = std::hypot(flat_distance(a, b), b.z - a.z);
-        push(key, jx, jy, z, l.move, dist + kCostLink, 0, l.id, false, false, &l);
+        // From the rim of a grapple's range only where there's nowhere nearer. A square by a ledge just too high to step
+        // onto counts as ground, but the body stops half a metre short of its middle: 4.9 m off a grapple that's offered
+        // from 4.4, autowalk stood there and guide said "Now" (Lumière, 2026-12-28). A hop onto that ledge got there.
+        const bool rim = l.move == Move::Grapple && l.radius > 2 * kRim && flat_distance(a, l.from) > l.radius - kRim;
+        push(key, jx, jy, z, l.move, dist + kCostLink + (rim ? kCostRim : 0), 0, l.id, false, false, &l);
     }
 }
 
@@ -1209,6 +1444,11 @@ void Planner::finish(uint64_t last, PlanStatus s) {
     }
     std::reverse(raw_.begin(), raw_.end());
     final_ = s;
+    if (req_.raw) {
+        route_ = raw_;
+        status_ = s;
+        return;
+    }
     smoothing_ = true;
     route_.clear();
     route_.push_back(raw_.front());
@@ -1222,6 +1462,22 @@ bool Planner::line_walkable(WorldOracle& o, const Waypoint& a, const Waypoint& b
     const double step = s.limits.step_height;
     const double len = flat_distance(a.pos, b.pos);
     if (len > s.smooth_max) return false;
+    if (wide()) {
+        const uint64_t ka = node_key(grid_->cell_of(a.pos.x), grid_->cell_of(a.pos.y), a.pos.z);
+        const uint64_t kb = node_key(grid_->cell_of(b.pos.x), grid_->cell_of(b.pos.y), b.pos.z);
+        int ok = grid_->edge(ka, kb, kEdgeLine);
+        if (ok < 0) {
+            ok = follow(o, a.pos, b.pos) ? 1 : 0;
+            grid_->set_edge(ka, kb, kEdgeLine, ok == 1);
+        }
+        const int n = static_cast<int>(len / 100);
+        for (int i = 1; ok == 1 && i < n; ++i) {
+            const double t = static_cast<double>(i) / n;
+            const P3 p{a.pos.x + (b.pos.x - a.pos.x) * t, a.pos.y + (b.pos.y - a.pos.y) * t, a.pos.z + (b.pos.z - a.pos.z) * t};
+            if (grid_->penalty_at(p) > 0 || exit_at(p) >= 0) ok = 0;
+        }
+        return ok == 1;
+    }
     const int samples = static_cast<int>(len / (s.cell * 0.5));
     double z = a.pos.z;
     for (int i = 1; i < samples; ++i) {
@@ -1363,19 +1619,35 @@ std::vector<Planner::Spot> Planner::spots(std::vector<std::pair<int, int>>& join
 }
 
 std::optional<Planner::Reach> Planner::reached(const P3& at, double radius, double height) const {
-    if (!grid_) return std::nullopt;
+    const Node* n = reached_node(at, radius, height);
+    return n ? std::optional(Reach{n->g, n->shut}) : std::nullopt;
+}
+
+std::vector<P3> Planner::way_to(const P3& at, double radius, double height) const {
+    std::vector<P3> out;
+    for (const Node* n = reached_node(at, radius, height); n && out.size() <= nodes_.size();) {
+        out.push_back(pos(*n));
+        const auto it = n->has_parent ? nodes_.find(n->parent) : nodes_.end();
+        n = it == nodes_.end() ? nullptr : &it->second;
+    }
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
+const Planner::Node* Planner::reached_node(const P3& at, double radius, double height) const {
+    if (!grid_) return nullptr;
     const int r = static_cast<int>(std::ceil(radius / grid_->settings().cell));
     const int cx = grid_->cell_of(at.x), cy = grid_->cell_of(at.y);
-    std::optional<Reach> best;
+    const Node* best = nullptr;
     for (int x = cx - r; x <= cx + r; ++x) {
         for (int y = cy - r; y <= cy + r; ++y) {
             const auto it = by_column_.find(column_key(x, y));
             if (it == by_column_.end()) continue;
             for (uint64_t k : it->second) {
                 const Node& n = nodes_.at(k);
-                if (!n.closed || (best && best->cost <= n.g)) continue;
+                if (!n.closed || (best && best->g <= n.g)) continue;
                 const P3 p = pos(n);
-                if (flat_distance(p, at) <= radius && std::fabs(p.z - at.z) <= height) best = Reach{n.g, n.shut};
+                if (flat_distance(p, at) <= radius && std::fabs(p.z - at.z) <= height) best = &n;
             }
         }
     }

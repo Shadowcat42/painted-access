@@ -49,6 +49,40 @@ core::Pcm hum() {
     return {1, kRate, std::move(pcm)};
 }
 
+// Rough ground: the wall hum broken up, thirteen short bursts a second, like dragging over stones. A seamless loop.
+core::Pcm rough() {
+    std::vector<int16_t> pcm(kRate);
+    for (int i = 0; i < kRate; ++i) {
+        const double t = static_cast<double>(i) / kRate, w = 2 * std::numbers::pi * t;
+        const double v = std::sin(w * 160) + 0.6 * std::sin(w * 320) + 0.5 * std::sin(w * 480) + 0.3 * std::sin(w * 800);
+        const double burst = std::pow(0.5 - 0.5 * std::cos(w * 13), 2);
+        pcm[static_cast<size_t>(i)] = static_cast<int16_t>(v / 2.4 * burst * 0.6 * 32767);
+    }
+    return {1, kRate, std::move(pcm)};
+}
+
+// Water: a soft hiss that swells and falls once a second. Made of whole-cycle partials at scattered phases, so it
+// loops without a seam.
+core::Pcm water() {
+    std::vector<double> sum(kRate, 0.0);
+    double phase = 0;
+    int partials = 0;
+    for (int f = 350; f <= 1400; f += 7, ++partials) {
+        phase = std::fmod(phase * 1.7 + 2.399963 * f, 2 * std::numbers::pi);
+        const double step = 2 * std::numbers::pi * f / kRate, level = 350.0 / f;
+        for (int i = 0; i < kRate; ++i) sum[static_cast<size_t>(i)] += level * std::sin(step * i + phase);
+    }
+    double peak = 1e-9;
+    for (int i = 0; i < kRate; ++i) {
+        double& v = sum[static_cast<size_t>(i)];
+        v *= 0.65 - 0.35 * std::cos(2 * std::numbers::pi * i / kRate);
+        peak = std::max(peak, std::fabs(v));
+    }
+    std::vector<int16_t> pcm(kRate);
+    for (int i = 0; i < kRate; ++i) pcm[static_cast<size_t>(i)] = static_cast<int16_t>(sum[static_cast<size_t>(i)] / peak * 0.6 * 32767);
+    return {1, kRate, std::move(pcm)};
+}
+
 // The balance tone: a soft reedy note, swelling five times a second so it isn't taken for the wall hum. A
 // seamless loop, like it.
 core::Pcm balance() {
@@ -104,6 +138,8 @@ core::Pcm tone_for(Cue c) {
         case Cue::DefendJump: return tones({{500, 1100, 90, 0}});                           // a quick rise
         case Cue::Way: return tones({{260, 520, 120, 0}, {520, 520, 110, 0}}, 0.45);         // a soft swell, up an octave
         case Cue::Balance: return balance();
+        case Cue::WallRough: return rough();
+        case Cue::WallWater: return water();
         case Cue::PlatformNear: return tones({{392, 392, 70, 10}, {587, 587, 70, 10}, {784, 784, 130, 0}});  // three steps up
         case Cue::PlatformAway: return tones({{587, 587, 70, 10}, {392, 392, 130, 0}}, 0.4);                 // two steps down
         case Cue::Boulder: return boulder();
@@ -145,6 +181,8 @@ std::string_view cue_id(Cue c) {
         case Cue::DefendJump: return "defend_jump";
         case Cue::Way: return "way";
         case Cue::Balance: return "balance";
+        case Cue::WallRough: return "wall_rough";
+        case Cue::WallWater: return "wall_water";
         case Cue::PlatformNear: return "platform_near";
         case Cue::PlatformAway: return "platform_away";
         case Cue::Boulder: return "boulder";

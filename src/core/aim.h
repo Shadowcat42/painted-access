@@ -4,6 +4,7 @@
 // from the camera.
 #pragma once
 
+#include <array>
 #include <string>
 #include <string_view>
 
@@ -37,6 +38,18 @@ double angular_radius(double radius, double distance);
 // The crosshair is on a point: within its angular radius, and never stricter than min_deg (a tiny
 // point would otherwise be impossible to hold).
 bool on_point(const AimOffset& o, double angular_radius_deg, double min_deg = 1.5);
+
+// Points spread over a target as the camera sees it, to test which of it something hides (a shield,
+// an arm): the middle, then three rings out to 0.9 of its radius. x is right, y is up, in radii.
+struct DiscPoint {
+    double x = 0, y = 0;
+};
+inline constexpr size_t kDiscPoints = 31;
+const std::array<DiscPoint, kDiscPoints>& disc_points();
+// The point to lead the player to, of those that show: the middle when it and what's around it do,
+// else the one with the most showing around it, so there's room to be a little off. `before` (the last
+// answer, or -1) is kept while it's nearly as good, so the tone doesn't hop about. -1: nothing shows.
+int best_showing(const std::array<bool, kDiscPoints>& shows, int before);
 
 // Where a part sits on its enemy as the camera sees it: the part's offset minus the centre's.
 // Rows and columns: 0 upper/left, 1 middle, 2 lower/right. An axis counts as middle when it is

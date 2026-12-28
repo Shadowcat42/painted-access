@@ -43,6 +43,7 @@ enum Event : int {
     kBoulder = 17,       // boulders dropped down a climbing wall
     kLeaveSlots = 19,    // the Pictos page: a move sideways off an equipped slot
     kLampLit = 40,       // the Lampmaster's Lamp Trial: one of its lamps flashed
+    kJumpFlare = 41,     // an attack that must be jumped: the game's flare appeared
     kVolleyShot = 30,    // Gestral Beach volleyball: the enemy sent a ball
     kPreConstruct = 10,  // UserWidget::PreConstruct: chapter title cards, which no screen event announces
 };
@@ -146,6 +147,9 @@ void on_event(Obj self, int event_id) {
         case kLampLit:
             cues::on_lamp_lit(self);
             break;
+        case kJumpFlare:
+            press_cue::on_jump_flare();
+            break;
         case kLeaveSlots:
             tile_lists::on_leave_slots(self);
             break;
@@ -207,6 +211,7 @@ void apply_settings(const core::Config& c) {
     assists::set_config(c);
     volley::set_config(c);
     press_cue::set_config(c);
+    nav::set_config(c);
     audio::set_volume(c.nav.cue_volume / 100.0);
     std::ofstream out{g_ini_path, std::ios::binary | std::ios::trunc};
     out << core::config_text(c);
@@ -555,8 +560,10 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     assists::set_config(config);
     volley::set_config(config);
     press_cue::set_config(config);
+    nav::set_config(config);
     nav::set_marks_path(ini_path.parent_path() / "paintedaccess_marks.txt");
     nav::set_hidden_path(ini_path.parent_path() / "paintedaccess_hidden.txt");
+    nav::set_travel_path(ini_path.parent_path() / "paintedaccess_entrances.txt");
     nav::set_numbers_path(ini_path.parent_path() / "paintedaccess_numbers.txt");
     route::set_spots_path(ini_path.parent_path() / "paintedaccess_spots.txt");
     engine::watch_function("BP_OnFocusReceived", kFocusReceived);
@@ -603,6 +610,7 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     // The Lamp Trial: the ritual's sequence calls these once per flash (the Alpha has its own).
     engine::watch_function("Idle2LampEvent", kLampLit);
     engine::watch_function("FXLampPuzzle_EventKey", kLampLit);
+    engine::watch_function("BP_FX_JumpFlare_C.ReceiveBeginPlay", kJumpFlare);
     // Not BP_OnHovered: it fires for whatever the mouse pointer rests on, which doubled every line.
     engine::set_event_handler(on_event);
     engine::set_tick_handler(on_tick, 5);  // ~every frame (the hook fires many times per frame); see on_tick

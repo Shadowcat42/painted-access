@@ -69,3 +69,18 @@ TEST_CASE("flying: told to go up, reminded, and told when it's enough") {
     CHECK_FALSE(t.update(20900, clear));
     CHECK_FALSE(t.update(21200, clear));  // round it: nothing to say
 }
+
+TEST_CASE("out of reach: what the way there has to cross") {
+    const RideSkills none, water{true, false};
+    CHECK(crossed({Zone::Walkable}, false, none) == Past::None);  // a way the map missed: no reason to give
+    CHECK(crossed({}, false, none) == Past::None);
+    CHECK(crossed({Zone::Walkable, Zone::Rough}, false, none) == Past::Rough);
+    CHECK(crossed({Zone::Water, Zone::Rough}, false, none) == Past::Water);
+    CHECK(crossed({Zone::DeepWater}, false, water) == Past::Water);  // on foot
+    CHECK(crossed({Zone::Rough}, true, none) == Past::None);
+    CHECK(crossed({Zone::DeepWater}, true, none) == Past::Water);
+    CHECK(crossed({Zone::Water}, true, water) == Past::None);
+    CHECK(crossed({Zone::Water, Zone::DeepWater}, true, water) == Past::DeepWater);
+    CHECK_FALSE(left_out(Past::Rough, Zone::Water));
+    CHECK_FALSE(left_out(Past::Water, Zone::Closed));
+}

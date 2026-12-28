@@ -122,6 +122,9 @@ if (args[0] == "landgrid") {
 if (args[0] == "land") {
     var ci = System.Globalization.CultureInfo.InvariantCulture;
     var box = args.Skip(2).Take(4).Select(a => double.Parse(a, ci)).ToArray();
+    // With a sixth argument "holes": only the points whose square (towards +x +y) is cut out of the ground, by the
+    // engine's visibility layer ("DataLayer", a hole from 170 of 255 up). No collision there.
+    bool holes = args.Length > 6 && args[6] == "holes";
     foreach (var p in File.ReadLines(args[1]).Where(l => l.Length > 0)) {
         foreach (var e in provider.LoadPackage(p).GetExports().Where(e => e.ExportType == "LandscapeComponent")) {
             var root = e.GetOrDefault<CUE4Parse.UE4.Assets.Exports.UObject?>("AttachParent");
@@ -139,10 +142,24 @@ if (args[0] == "land") {
             var bias = e.GetOrDefault("HeightmapScaleBias", new CUE4Parse.UE4.Objects.Core.Math.FVector4(0, 0, 0, 0));
             int ox = (int)Math.Round(bias.Z * mip.SizeX), oy = (int)Math.Round(bias.W * mip.SizeY);
             var d = mip.BulkData!.Data!;
+            byte[]? hd = null; int hw = 0, hx = 0, hy = 0, hc = 0;
+            if (holes) {
+                foreach (var a in e.GetOrDefault("WeightmapLayerAllocations", Array.Empty<CUE4Parse.UE4.Assets.Objects.FStructFallback>())) {
+                    if (a.GetOrDefault("LayerInfo", new CUE4Parse.UE4.Objects.UObject.FPackageIndex()).Name != "DataLayer") continue;
+                    var wt = e.GetOrDefault("WeightmapTextures", Array.Empty<CUE4Parse.UE4.Assets.Exports.Texture.UTexture2D>())[a.GetOrDefault<byte>("WeightmapTextureIndex")];
+                    var wm = wt.PlatformData.Mips.First(m => m.BulkData?.Data != null);
+                    var wb = e.GetOrDefault("WeightmapScaleBias", new CUE4Parse.UE4.Objects.Core.Math.FVector4(0, 0, 0, 0));
+                    hd = wm.BulkData!.Data!; hw = wm.SizeX; hx = (int)(wb.Z * wm.SizeX); hy = (int)(wb.W * wm.SizeY);
+                    hc = new[] { 2, 1, 0, 3 }[a.GetOrDefault<byte>("WeightmapTextureChannel")];
+                    Console.Error.WriteLine($"{e.Name} hole layer, texture {wt.Format} {wm.SizeX}x{wm.SizeY}, channel byte {hc}, from {hx} {hy}");
+                }
+                if (hd == null) continue;
+            }
             for (int sj = 0; sj < subs; sj++) for (int j = 0; j <= quads; j++) for (int si = 0; si < subs; si++) for (int i = 0; i <= quads; i++) {
                 double x = X(si * quads + i), y = Y(sj * quads + j);
                 if (x < box[0] || x > box[1] || y < box[2] || y > box[3]) continue;
                 int o = ((oy + sj * (quads + 1) + j) * mip.SizeX + ox + si * (quads + 1) + i) * 4;  // BGRA: height in R (high), G (low)
+                if (hd != null && (i == quads || j == quads || hd[((hy + sj * (quads + 1) + j) * hw + hx + si * (quads + 1) + i) * 4 + hc] < 170)) continue;
                 double h = ((d[o + 2] << 8 | d[o + 1]) - 32768) / 128.0;
                 Console.WriteLine(string.Format(ci, "{0:F1} {1:F1} {2:F1}", x, y, at.Z + sc.Z * (rel.Z + h)));
             }

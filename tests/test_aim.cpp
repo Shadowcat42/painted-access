@@ -1,3 +1,4 @@
+#include <cmath>
 #include <doctest/doctest.h>
 
 #include "core/aim.h"
@@ -92,4 +93,25 @@ TEST_CASE("a stretched hit shape is sized as the game sizes it") {
     CHECK(ball_radius(50, -1, 1, 1) == doctest::Approx(50));
     CHECK(capsule_radius(40, 1, 1.5) == doctest::Approx(60));
     CHECK(box_radius(30, 30, 30, 1, 1, 4) == doctest::Approx(60));
+}
+
+TEST_CASE("the tone leads to the part of a target that shows") {
+    std::array<bool, kDiscPoints> shows{};
+    CHECK(best_showing(shows, -1) == -1);  // all behind the shield
+    CHECK(best_showing(shows, 5) == -1);
+    shows.fill(true);
+    CHECK(best_showing(shows, -1) == 0);  // in the open: its middle
+    CHECK(best_showing(shows, 9) == 0);
+    // Only the right-hand side shows: a point well inside it, not on the edge of what hides the rest.
+    for (size_t i = 0; i < kDiscPoints; ++i) shows[i] = disc_points()[i].x > 0.2;
+    const int right = best_showing(shows, -1);
+    REQUIRE(right > 0);
+    CHECK(shows[static_cast<size_t>(right)]);
+    CHECK(disc_points()[static_cast<size_t>(right)].x > 0.3);
+    CHECK(best_showing(shows, right) == right);  // stays put
+    // A single gap is still found, whatever was picked before.
+    shows.fill(false);
+    shows[20] = true;
+    CHECK(best_showing(shows, right) == 20);
+    for (const auto& p : disc_points()) CHECK(std::hypot(p.x, p.y) <= 0.91);
 }

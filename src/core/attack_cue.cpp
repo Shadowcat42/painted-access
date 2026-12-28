@@ -42,6 +42,8 @@ const Attack* find_attack(std::string_view name) {
     return it != all.end() && it->name == name ? &*it : nullptr;
 }
 
+std::span<const std::string_view> timeline_attacks() { return kTimelines; }
+
 double real_seconds(std::span<const SpeedPoint> speeds, double from, double to) {
     if (to <= from) return 0;
     if (speeds.empty()) return to - from;

@@ -27,6 +27,7 @@
 #include "core/message.h"
 #include "core/nav_math.h"
 #include "core/strings.h"
+#include "core/travel.h"
 #include "input/input.h"
 #include "log.h"
 #include "speech/speech.h"
@@ -102,6 +103,7 @@ std::optional<TargetPoint> find_target_point(Obj a, const Vec3& from) {
     if (engine::is_a(a, "BP_GrapplePoint_C")) {
         if (auto v = component_location(engine::obj_prop(a, "InteractionRange"))) return TargetPoint{*v, 0};
     }
+    if (const auto v = nav::talk_spot(a)) return TargetPoint{*v, 0};
     if (Obj prompt = engine::obj_prop(a, "InteractionPromptLocation")) {
         if (auto v = component_location(prompt)) return TargetPoint{*v, 0};
     }
@@ -134,6 +136,14 @@ std::optional<TargetPoint> find_target_point(Obj a, const Vec3& from) {
 }  // namespace
 
 namespace nav {
+std::optional<Vec3> talk_spot(Obj a) {
+    if (!a || !engine::is_a(a, "BP_jRPG_NPC_Base_C")) return std::nullopt;
+    const auto body = location_of(a);
+    const auto at = component_location(engine::obj_prop(a, "InteractionRange"));
+    if (!body || !at || std::fabs(at->z - body->z) < 300) return std::nullopt;
+    return at;
+}
+
 std::optional<TargetShape> target_shape(Obj a) {
     // A sphere is taken as the upright cylinder inside it (0.7 of the radius across and in height).
     auto sphere = [](Obj s, double scale) -> std::optional<TargetShape> {
@@ -958,7 +968,7 @@ void scan(const Player& p) {
                 why = shut ? doors::behind(shut) : strings::no_way;
             } else if (r.reach == route::Reach::No) {
                 rank = 3;
-                why = strings::no_way;
+                why = r.past == core::Past::None ? strings::no_way : route::past_words(r.past);
             } else if (feet_z) {
                 order = core::unsettled_order(d, tp->pos.z - *feet_z);
             }
@@ -1118,6 +1128,10 @@ bool zone_live(Obj z) {
 // says which (only the point, "northeast"): the nearest (step 0), or the next one to the left (-1) or right (+1). The stick then
 // moves along that point and its neighbours until the camera turns again. The pitch is kept.
 void snap_camera(const Player& p, int step) {
+    if (route::camera_fixed()) {
+        speech::speak(strings::fixed_camera, speech::Kind::Answer);
+        return;
+    }
     const auto rot = engine::struct_prop(p.controller, "ControlRotation");
     const double pitch = engine::number_field(rot, "Pitch").value_or(0);
     const double camera = engine::number_field(rot, "Yaw").value_or(p.yaw);
@@ -1217,6 +1231,171 @@ void delete_mark() {
     if (save_marks()) speech::speak(strings::mark_deleted(name), speech::Kind::Answer);
 }
 
+// ---- Travel on the world map (the map_travel assist) ----
+// The game loads its world map at a named arrival point, as it does for "back to the world map" at a flag
+// (ChangeMapByAssetName). Every entrance has one of its own near it: within 40 m for most, 130 m at the biggest.
+
+bool g_travel_on = false;
+core::SeenEntrances g_seen;
+std::filesystem::path g_seen_path;
+engine::Ref g_travel_armed;  // pressed once
+Clock::time_point g_travel_at{};
+std::string g_travel_name;   // on the way there: said on arriving
+
+struct ArrivalPoint {
+    Obj actor;
+    std::string tag;
+    double d = 0;  // cm, level
+};
+
+std::optional<ArrivalPoint> nearest_arrival(Obj pawn, const Vec3& at) {
+    std::optional<ArrivalPoint> best;
+    for (Obj s : engine::actors_of_class(pawn, "BP_jRPG_MapSpawnPoint_C")) {
+        engine::Call c(s, "K2_GetActorLocation");
+        const auto pos = c && c.invoke() ? c.vec() : std::nullopt;
+        if (!pos) continue;
+        const double d = flat_distance(*pos, at);
+        if (best && best->d <= d) continue;
+        const std::string tag = engine::name_field(engine::struct_prop(s, "SpawnPointTag"), "TagName").value_or("");
+        if (!tag.empty() && tag != "None") best = ArrivalPoint{s, tag, d};
+    }
+    return best;
+}
+
+std::optional<ArrivalPoint> arrival_of(Obj entrance, Obj pawn) {
+    engine::Call c(entrance, "K2_GetActorLocation");
+    const auto pos = c && c.invoke() ? c.vec() : std::nullopt;
+    const auto s = pos ? nearest_arrival(pawn, *pos) : std::nullopt;
+    return s && s->d < 15000 ? s : std::nullopt;
+}
+
+void seen_at(const std::string& tag) {
+    if (!g_seen.add(tag)) return;
+    log::write("travel", "been at " + tag);
+    std::ofstream out{g_seen_path, std::ios::binary | std::ios::trunc};
+    out << g_seen.text();
+    out.close();
+    if (!out) log::error("travel: could not write {}", g_seen_path.string());
+}
+
+std::string destination(Obj entrance) {
+    return engine::name_field(engine::struct_prop(entrance, "LevelDestination"), "RowName").value_or("None");
+}
+
+// In a part of the map the player has discovered (what the map screen shows), by the game's own test.
+// Empty: it couldn't be asked.
+std::optional<bool> discovered(Obj entrance, Obj pawn) {
+    const auto maps = engine::actors_of_class(pawn, "BP_MiniMapCapture_C");
+    engine::Call at(entrance, "K2_GetActorLocation");
+    const auto pos = at && at.invoke() ? at.vec() : std::nullopt;
+    if (maps.empty() || !pos) return std::nullopt;
+    engine::Call flat(maps.front(), "ConvertLocationToMapLocation");
+    if (!flat || !flat.vec_arg("Location", *pos).invoke()) return std::nullopt;
+    engine::Call c(maps.front(), "IsLocationInUnlockedSection");
+    if (!c || !c.struct_arg("Location", flat.struct_out("2DPosition")).invoke()) return std::nullopt;
+    return c.boolean("IsInUnlockedSection");
+}
+
+std::optional<core::TravelFacts> travel_facts(Obj entrance, Obj pawn, const std::string& tag) {
+    core::TravelFacts f;
+    engine::Call v(engine::obj_prop(current_world(), "OwningGameInstance"), "HasVisitedLevel");
+    const bool asked = v && v.name_arg("LevelName", engine::struct_prop(entrance, "LevelDestination"), "RowName").invoke();
+    const auto visited = asked ? v.boolean() : std::nullopt;
+    const auto found = discovered(entrance, pawn);
+    if (!visited || !found) {
+        log::error("travel: the game couldn't be asked: visited {}, discovered {}", visited ? "read" : "unreadable", found ? "read" : "unreadable");
+        return std::nullopt;
+    }
+    f.visited = *visited;
+    f.discovered = *found;
+    const std::string level = destination(entrance);
+    int same = 0;
+    for (Obj a : engine::actors_of_class(pawn, "BP_jRPG_MapTeleportPoint_Interactible_C")) same += destination(a) == level;
+    f.only_one = same == 1;
+    f.seen_there = g_seen.has(tag);
+    return f;
+}
+
+void travel(const Player& p) {
+    auto say = [](std::string_view s) { speech::speak(s, speech::Kind::Answer); };
+    if (!g_travel_on) return say(strings::travel_off);
+    if (!route::on_world_map(p.controller)) return say(strings::travel_map_only);
+    const auto b = route::body();
+    if (b && b->riding) return say(strings::travel_riding);
+    const std::string held = b ? route::held_reason(*b) : "no body";
+    if (!b || b->airborne || !held.empty()) {
+        log::write("travel", "not now: " + (held.empty() ? std::string("in the air") : held));
+        return say(strings::travel_not_now);
+    }
+    Obj a = engine::resolve(g_selected);
+    if (!a || !world_entrance(a)) return say(strings::travel_pick);
+    const std::string name = entrance_label(a, p.pawn);
+    const auto to = arrival_of(a, p.pawn);
+    const auto facts = travel_facts(a, p.pawn, to ? to->tag : std::string());
+    if (!facts) return say(strings::travel_failed);
+    const core::TravelFacts& f = *facts;
+    log::write("travel", std::format("{} ({}): arrival {} {:.0f} m from it; visited {}, discovered {}, only entrance {}, seen there {}", name, destination(a),
+                                     to ? to->tag : "none", to ? to->d / 100 : 0, f.visited, f.discovered, f.only_one, f.seen_there));
+    switch (core::may_travel(f)) {
+        case core::TravelAnswer::NotBeen: return say(strings::travel_not_been);
+        case core::TravelAnswer::NotSeen: return say(strings::travel_not_seen);
+        case core::TravelAnswer::Go: break;
+    }
+    if (!to) return say(strings::travel_failed);
+    const auto now = Clock::now();
+    if (!(g_travel_armed == engine::ref(a)) || now - g_travel_at > std::chrono::seconds(3)) {
+        g_travel_armed = engine::ref(a);
+        g_travel_at = now;
+        return say(strings::travel_again(name));
+    }
+    g_travel_armed = {};
+    if (route::active()) route::stop();
+    engine::Call go = engine::Call::on_class("FL_jRPG_CustomFunctionLibrary_C", "ChangeMapByAssetName");
+    const bool sent = go && go.name_arg("LevelAssetName", current_world()).struct_arg("SpawnPointTag", engine::struct_prop(to->actor, "SpawnPointTag")).obj_arg("__WorldContext", p.pawn).invoke();
+    // The game marks the change at once, before its loading screen.
+    const bool under_way = engine::bool_prop(engine::obj_prop(current_world(), "OwningGameInstance"), "IsChangingMap").value_or(false);
+    log::write("travel", std::format("asked for {}: {}, map change {}", to->tag, sent ? "sent" : "call failed", under_way ? "under way" : "not begun"));
+    if (!sent || !under_way) return say(strings::travel_failed);
+    g_travel_name = name;
+    say(strings::travelling(name));
+}
+
+// Coming out on the world map, the player stands at an entrance's arrival point: they've been there.
+void arrival_frame() {
+    static engine::Ref world;
+    static Clock::time_point since{}, looked{};
+    static bool done = false;
+    const auto now = Clock::now();
+    if (now - looked < std::chrono::milliseconds(500)) return;
+    looked = now;
+    if (const auto w = engine::ref(engine::world()); !(w == world)) {
+        world = w;
+        since = {};
+        done = false;
+    }
+    if (done) return;
+    const auto p = player();
+    if (!p || !p->pawn) return;
+    if (!route::on_world_map(p->controller)) {
+        done = true;
+        return;
+    }
+    const auto b = route::body();
+    if (!b || !route::held_reason(*b).empty()) return;  // still loading in
+    if (since == Clock::time_point{}) since = now;
+    if (const auto s = b->riding ? std::nullopt : nearest_arrival(p->pawn, p->pos); s && s->d < 500) {
+        seen_at(s->tag);
+        done = true;
+    } else if (now - since > std::chrono::seconds(3)) {
+        done = true;  // a save made elsewhere on the map
+    }
+    if (done && !g_travel_name.empty()) {
+        log::write("travel", std::format("arrived at {:.0f} {:.0f} {:.0f}", p->pos.x, p->pos.y, p->pos.z));
+        speech::speak(strings::travelled(g_travel_name), speech::Kind::Event);
+        g_travel_name.clear();
+    }
+}
+
 // The selected person, object or exit: out of the lists, or back in them.
 void hide_item(const Player& p) {
     Obj a = engine::resolve(g_selected);
@@ -1314,6 +1493,7 @@ bool map_command(const Player& p, Command c) {
             if (route::active()) return false;  // it can still be stopped
             [[fallthrough]];
         case Command::HideItem:
+        case Command::Travel:
         case Command::SnapCamera:
         case Command::SnapCameraLeft:
         case Command::SnapCameraRight: speech::speak(strings::map_close_first, speech::Kind::Answer); return true;
@@ -1461,8 +1641,11 @@ void on_command(Command c) {
         case Command::HideItem:
             hide_item(*p);
             break;
+        case Command::Travel:
+            travel(*p);
+            break;
         case Command::Facing:
-            speech::speak(strings::facing(strings::compass_points[static_cast<size_t>(core::compass_sector(p->yaw - route::north_yaw()))]), speech::Kind::Answer);
+            speech::speak(strings::facing(strings::compass_points[static_cast<size_t>(core::compass_sector(p->yaw - route::north_yaw()))], route::camera_fixed()), speech::Kind::Answer);
             break;
         default:
             break;
@@ -1487,6 +1670,9 @@ void entrance_frame() {
     g_entered = {};
     Obj pawn = engine::player_pawn();
     if (!a || !pawn || !world_entrance(a) || !in_entrance(a, pawn)) return;  // an enemy, or an exit that's used at once
+    if (const auto b = route::body(); b && !b->flying) {
+        if (const auto s = arrival_of(a, pawn)) seen_at(s->tag);
+    }
     const std::string level = entrance_level(a);
     const int difficulty = entrance_difficulty(a);
     core::MessageBuilder mb;
@@ -1566,6 +1752,7 @@ void on_entrance(Obj entrance) { g_entered = engine::ref(entrance); }
 
 void frame() {
     if (g_entered.p) entrance_frame();
+    arrival_frame();
     route::frame();
 }
 
@@ -1581,6 +1768,18 @@ void set_marks_path(const std::filesystem::path& path) {
     int bad = 0;
     g_marks = core::Marks::parse(ss.str(), &bad);
     log::info("marks: {} read from {}{}", g_marks.all().size(), path.string(), bad ? std::format(", {} lines skipped", bad) : "");
+}
+
+void set_config(const core::Config& config) { g_travel_on = config.assists.map_travel; }
+
+void set_travel_path(const std::filesystem::path& path) {
+    g_seen_path = path;
+    std::ifstream in{path, std::ios::binary};
+    if (!in) return;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    g_seen = core::SeenEntrances::parse(ss.str());
+    log::info("travel: {} entrances read from {}", g_seen.size(), path.string());
 }
 
 void set_hidden_path(const std::filesystem::path& path) {

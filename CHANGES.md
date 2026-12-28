@@ -4,32 +4,60 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
-The first release of Painted Access, a mod that makes Clair Obscur: Expedition 33 playable with a
-screen reader. It has only been played in the earlier parts of the game so far, so expect rough
-edges.
-
-- Menus are read as you move: settings, saves, characters, skills, weapons, Pictos, Lumina,
-  attributes, shops and the expedition flag. Details can be reviewed a line at a time.
-- Conversations, subtitles, tutorials and notifications are read.
-- Battles: turns, targets, skills, damage, weaknesses and status effects, with every fighter, the
-  turn order and a log of the hits to review. Sounds for quick time events, aiming, and attacks that
-  can only be dodged or only be parried.
-- Finding your way: a scanner of what's around you, spoken directions to anything in it, and
-  autowalk, which walks you there. Routes include jumps, ladders, ropes, grapples and climbing walls.
-- Exploring on your own: sounds for walls and things nearby, a ledge guard, a compass, and marks you
-  can name.
-- Assists, all off until you turn them on: wider dodge and parry windows, a sound shortly before a hit
-  lands, longer strike reach, and enemies that stay put or don't notice you.
-- Hold Select and press Start, or press F2, for the mod's settings, where every command can be
-  changed. F1 says the commands that work where you are.
-- The mod's sounds are files you can swap for your own, and updates keep the ones you changed.
-- An installer that finds the game through Steam, and updates offered when the game starts.
+Initial public release.
 
 ## Before the first release
 
 What changed during development, newest first. **Spoilers:** it names characters, places and enemies.
 Some of it was changed again later, so older entries may no longer be true.
 
+- Guide and autowalk no longer stop just out of a grapple point's reach when there's a closer place to stand. Not tried in
+  the game yet.
+- Guide and autowalk set off sooner on new ground: they look over it in big steps first, then closely at the stretch
+  ahead, and go on looking for a shorter way while you walk. The scanner uses the same quick look to say sooner what can
+  be reached.
+- The mod says its version when it loads: "Painted Access 0.1 loaded."
+- Where the game holds the camera still, as in Lost Woods, directions are always the stick's ("ahead", "left"), also with
+  compass directions on, and trying to turn says "Fixed camera". Not tried in the game yet.
+- Outfits and haircuts are described too, the standard ones included: with one focused in the wardrobe or a shop, hold
+  Select and press Square, or press Home. Not tried in the game yet.
+- Guide and autowalk can take drops of more than 30 metres where falling does no harm, also where the edge is too steep to
+  stand on. That finds the way to the Chromatic Orphelins in Yellow Harvest.
+- A new assist, off at first: on the world map, travel straight to an entrance you've already been to. Select it, then hold
+  Select and hold D-pad right, or press B, twice. You arrive outside it.
+- World map: a place you can't get to says why when it's rough ground or water: "past rough ground", "across water". "No
+  way found" is left for the rest. The scanner and guide both say it. Explore's wall sound is different for rough ground
+  and for water; both are in the sound glossary. Riding Esquie, rough ground no longer sounds as a wall. The rough
+  ground sound has been tried in the game, the rest not yet.
+- Guide checks that you can walk straight to where it points, so walls and corners shouldn't be in the way. It keeps up
+  with where you are when the target is far off, and a corner counts as passed once the way on is clear, so you no longer
+  have to hit the exact spot. Not tried in the game yet.
+- Guide says again what to do at a jump, climb, drop or high step while you're still there. It said it once.
+- Guide says how far you fall when the ledge below is so short that walking off at the usual pace carries you past it:
+  "drop down, about 2 metres to a ledge, 7 if you miss it". It only gave the first drop.
+- In big levels, guide no longer loses a full route to a far target and leads you to a dead end, and finds its way again much
+  sooner. Auto-walk notices when it's stuck on the way there: it used to stand still without a word.
+- Guide and auto-walk wait during a battle and look for the way again after it. They used to go on searching from the
+  battle's arena, and could point you back to it afterwards. If you were on your way to the enemies you beat, they stop.
+- Battles: with the dodge and parry cue off, the jump sound now plays when the game warns of an attack you must jump, usually
+  about a second before it lands. With it on, it still plays at the moment to press. Not tried in the game yet.
+- Battles: when an enemy absorbs a hit and is healed by it, "Absorbed" is now said as the hit lands, and each one is in the
+  damage log. Only the amount healed was said before, seconds later. Not tried in the game yet.
+- Dodge and parry cue: every hit of the Glaise's earthquakes now has it, where only the first did. So do missing hits of 13
+  other attacks, among them Lancelier, Braseleur and Duelliste ones. Not tried in the game yet.
+- Dodge and parry cue: the Potier's pots now have it for each shot, but not for a pot you've shot off. So does the wave the
+  Braseleur sends along the ground, which you jump. Not tried in the game yet.
+- Riding Esquie, guide finds its way much faster, and no longer starts its search over because you moved or asked again.
+  The ground he and you have been over is remembered when you get on and off.
+- Free aim in battle: a target with something in front of it, such as a raised shield, is read as covered, and you're told
+  when that changes while you aim at it. When only part of it is hidden, the tone leads to the part that shows. Not tried in
+  the game yet.
+- After a fall, guide and auto-walk look much further off for the way back up, such as a climbing wall and a grapple point
+  passed earlier, where they used to lead to the spot below the target. In a very large area this can take a minute or
+  more; they say when they find it.
+- Guide, autowalk and the jump help no longer count a ledge about a metre high as climbed while you're still under it.
+  Esquie in his nest can be found: routes lead to the platform you talk to him from, not 30 metres below it. Not tried
+  in the game yet.
 - The scanner counts height for things it doesn't know the way to yet, so on a roof, people in the street below no longer
   come before what's up there with you.
 - The Lampmaster's Lamp Trial: each lamp is named as it flashes ("left lamp 2"), by the same name it has in the free aim

@@ -282,6 +282,7 @@ begin
     DeleteIfThere(Folder + '\paintedaccess.ini', Failed);
     DeleteIfThere(Folder + '\paintedaccess.log', Failed);
     DeleteIfThere(Folder + '\paintedaccess_marks.txt', Failed);
+    DeleteIfThere(Folder + '\paintedaccess_entrances.txt', Failed);
     DeleteIfThere(Folder + '\paintedaccess_hidden.txt', Failed);
     DeleteIfThere(Folder + '\paintedaccess_numbers.txt', Failed);
     DeleteIfThere(Folder + '\paintedaccess_spots.txt', Failed);

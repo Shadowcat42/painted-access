@@ -190,7 +190,8 @@ whether every active buff (passives from pictos?) is actually shown on the HUD.
 **Affinities (2026-12-19, from the game's scripts; not yet seen in a log).** Each hit makes its own
 WBP_HUD_DamageFeedback (SpawnDamagePopupFromDamages), whose Construct passes the hook. Beside the
 number it writes BattleDamages.BaseTypeAffinity: 2 "Weakness!" (damage x1.5), 3 "Resistant" (x0.5),
-4 "Nullified" (x0), 5 "Absorbed"; nothing for 1, neutral (ST_BattleTooltips; the enum's values
+4 "Nullified" (x0), 5 "Absorbed" (but an absorbed hit makes no such popup: only a heal number,
+WBP_JRPG_HPHealing with Reason 4, which shows "Absorbed" beside it; seen 2026-12-28, Glaise and Earth); nothing for 1, neutral (ST_BattleTooltips; the enum's values
 don't follow its names' numbers). `battle::on_damage_popup` queues the word; check_hp joins it to the
 HP drop, or says it alone after 250 ms when no health was lost. A critical (IsCriticalHit, gold number)
 is said after its number. The element (FinalAttackElement; its icon shows for all but Physical) goes
@@ -221,7 +222,12 @@ default; the opt-in dodge and parry cue does (docs/assists.md).
 
 **Attack kind: shown as effects on the enemy.** `StartUndodgeableAttack` spawns FX_Parry (parry
 only), `StartUnblockableAttack` FX_Dodge (dodge only), `StartGradientAttack` an explosion plus a
-screen post-process (it also sets undodgeable). Jumpable is a flag set at the hit, with no cue.
+screen post-process (it also sets undodgeable). Jumpable is a flag set at the hit,
+but the attack's sequence announces it: BP_FX_JumpFlare, a flare on the enemy that plays its own sound
+(SFX_FB_IconWarning) as it appears, usually 0.7 to 1.3 s before the hit. The tutorial card says attacks
+announced with a Jump flare must be jumped and can't be parried or dodged. 58 of the 64 sequences with
+a known jump hit have it, and 5 of the other 518 (2026-12-28). It plays whatever the mod's settings.
+Mod: with the dodge and parry cue off, the jump sound plays with the flare (untested in play).
 After a successful jump, the HUD's WBP_Battle_JumpCounterHint shows the button (with slow motion)
 while CanDoJumpCounterAttack is set. Mod: a sound on each flag's rising edge. No extracted enemy script
 or sequence calls the first two (2026-12-19), so the parry-only and dodge-only sounds may never play.
@@ -346,6 +352,11 @@ weak: the damage numbers and the game's hit sounds tell the player what pays off
   ray (ComputeFreeAim3rdPersonTargetLocation, MouseTargeting channel; Tracer::shot_ray) meets one of
   its shapes. Separate targets also count within their angular size. Each enemy's parts are logged
   once per aim (name, kind, multiplier, bone, radius), and each shot: what was chosen and what the ray was on.
+  Covered (user, 2026-12-27): the same ray is sent at 31 points over the target ten times a second. None meets
+  it: its line says "covered", and a change while it's chosen is said ("Covered", "Not covered") once it lasts 0.6 s. Some
+  do: the tone leads to the middle of what shows (core::best_showing). Case: the Ultimate Sakapatate raises its
+  shield at 80% health (Phase1Percentage) in front of its shoulder, which takes three hits (WeakSpotHP), after which the
+  shield is gone for good; breaking it stuns it and shows "shoulder weakspot is exposed" (whether that uncovers it is untested), but in a duel its two turns can use the stun up.
   Whether one is spent asks K2_IsCollisionEnabled; until 2026-12-24 it asked for a name that doesn't exist, so
   spent targets stayed listed as live.
 - Catapult Sakapatate (BP_EnemyBattle_AS_PotatobagMage): two parts, one at each end of its

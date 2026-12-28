@@ -31,6 +31,8 @@ boulder_past.wav: a boulder has gone past you.
 
 Exploring
 wall.wav: the hum of a wall close by. Its pitch and side say where the wall is.
+wall_rough.wav: on the world map, the same for rough ground, which can't be walked over.
+wall_water.wav: on the world map, the same for water.
 loot.wav: something to pick up or open.
 thing.wav: something else to use.
 person.wav: a person.
@@ -53,4 +55,4 @@ aim_on.wav: on target.
 Assists
 strike.wav: an enemy. While exploring, slow; as the strike range ping, quicker once one is within reach.
 defend.wav: dodge or parry now.
-defend_jump.wav: jump now.
+defend_jump.wav: an attack to jump. With the dodge and parry cue on, jump now; with it off, the hit is about a second away.

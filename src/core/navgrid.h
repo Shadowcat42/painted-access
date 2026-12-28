@@ -13,7 +13,9 @@
 // synthetic maps.
 #pragma once
 
+#include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <unordered_map>
@@ -77,6 +79,15 @@ public:
     // The floors a character can stand on in the column around (x, y): walkable slope and room for
     // the capsule. Searched from `top` down to `bottom`, any order.
     virtual std::vector<Floor> floors(double x, double y, double top, double bottom) = 0;
+    // The ground met first on the way down from `top` to `bottom` at (x, y), if it can be stood on: no check for the
+    // body's room. For following the ground between columns that lie far apart.
+    virtual std::optional<double> ground(double x, double y, double top, double bottom) {
+        std::optional<double> best;
+        for (const Floor& f : floors(x, y, top, bottom)) {
+            if (!best || f.z > *best) best = f.z;
+        }
+        return best;
+    }
     // True if nothing solid lies on the straight line from a to b.
     virtual bool clear(const P3& a, const P3& b) = 0;
     // True if a capsule (radius, half height) centred at a can move to b without hitting anything.
@@ -107,14 +118,17 @@ struct Link {
 
 struct NavSettings {
     MoveLimits limits;
-    double cell = 50;
+    double cell = 50;                // over 100 (a wide body): steps between columns follow the ground every 50 cm or so
     double band_up = 300;            // a column is searched from this far above the height it's needed at...
     double band_down = 3000;         // ...to this far below
+    double max_drop_look = 9000;     // ...and this far for a drop, where falls reset nobody
+    double max_lip = 350;            // how far out past a rim that can't be stood on a drop may begin
     double ledge_min_drop = 100;     // drops below this are just steps down
     double max_drop_unknown = 600;   // the biggest drop a route takes while the kill distance isn't known
     double max_jump_drop = 400;      // a jump may land this far below its take-off
     double takeoff_early = 30;       // autowalk presses jump once the floor ends this close ahead
     double smooth_max = 2000;        // longest straight run the route merges into one leg
+    size_t max_edges = 2000000;      // checked steps kept (24 bytes each); past it the farther half goes
 };
 
 // Cached floors per column, plus edges already checked. Lives as long as the level does.
@@ -123,6 +137,8 @@ public:
     explicit NavGrid(const NavSettings& s = {});
     const NavSettings& settings() const { return s_; }
     void set_limits(const MoveLimits& m) { s_.limits = m; }
+    void set_home(const P3& p) { home_ = p; }
+    size_t edge_count() const { return edge_count_; }
     void clear();
     // This map becomes `base` with those columns looked at afresh, for a search that supposes something in
     // them is gone. What it finds stays here: `base` keeps what really stands there. It reads `base` as it
@@ -205,6 +221,8 @@ private:
     // routes are long: kept apart, and dropped at any change (there are few).
     std::unordered_map<uint64_t, std::vector<Edge>> edges_, lines_;
     size_t edge_count_ = 0;
+    P3 home_{};  // where the last search began
+    void drop_far_edges();
     std::vector<Link> links_;
     std::vector<Penalty> penalties_;
     Penalty away_{};
@@ -233,6 +251,18 @@ struct Waypoint {
 // what the game walks up (Spring Meadows, before the second expedition flag, 2026-12-19).
 bool tight_corner(const std::vector<Waypoint>& route, size_t i);
 
+// Whether the body can walk from one place straight to the other: ground all the way with nothing over a step in it,
+// up or down, and room for the body. For where guide points; the routes themselves are checked by the planner.
+bool straight_way(WorldOracle& o, const MoveLimits& l, const P3& from, const P3& to);
+
+// Where to take up a route again some way ahead: the first walking point at least `ahead` cm on along it from
+// `feet` (route[next] being the next one), with at least `beyond` cm of route after it.
+std::optional<size_t> rejoin_at(const std::vector<Waypoint>& route, size_t next, const P3& feet, double ahead, double beyond);
+
+// How far route[i], a drop, really goes for someone who runs off its edge: past a ledge too short to land on at that
+// speed, down to the one below it, and so on. The drop itself where it's landed on.
+double run_off(const std::vector<Waypoint>& route, size_t i, const MoveLimits& l, double cell);
+
 // An upright box: something a route may lead through.
 struct Block {
     P3 centre, extent;  // extent: half its size each way
@@ -250,6 +280,11 @@ std::optional<Blocked> blocked_by(const std::vector<Waypoint>& route, const std:
 // Whether walking waypoint `i` counts as reached from `feet`: within 75 cm or already on the leg
 // after it; at a tight corner, within `tight` cm, or past it along its leg and that close to the side.
 bool walk_reached(const P3& feet, const std::vector<Waypoint>& route, size_t i, double tight);
+
+// Whether a jump or climb from `from` has got the feet up to `to`: over half its height, if it goes up more than a
+// step. "Within 120 cm" alone was true on the ground under a ledge 1 m up: the climb counted as done with no jump
+// made, and of two ledges, one over the other, the lower was skipped (Esquie's Nest, 2026-12-27).
+bool climbed(const P3& feet, const P3& from, const P3& to, double step);
 
 // Whether the player was put somewhere else rather than walking there: 20 m between two looks a frame or so apart,
 // and still that far off half a second later (a battle's stage may show for a moment as it starts or ends).
@@ -312,6 +347,19 @@ constexpr double reach_radius(double body, double player) { return std::max(150.
 // 2026-12-25). 10 cm to spare.
 constexpr double talk_radius(double sphere, double player) { return sphere + player - 10; }
 
+// The ground within `margin` of a line: where a search in small squares looks first, along a way found in big ones.
+class Strip {
+public:
+    Strip(const std::vector<P3>& line, double margin);
+    bool holds(const P3& p) const { return cells_.contains(key(cell(p.x), cell(p.y))); }
+
+private:
+    static constexpr double kCell = 100;
+    static int cell(double v) { return static_cast<int>(std::floor(v / kCell)); }
+    static uint64_t key(int x, int y) { return (static_cast<uint64_t>(static_cast<uint32_t>(x)) << 32) | static_cast<uint32_t>(y); }
+    std::unordered_set<uint64_t> cells_;
+};
+
 struct PlanRequest {
     // A target at `at`: the route has to end where the player counts as arrived, with 10 cm to spare.
     // Looser than that, the floor 2.4 m under a chest's ledge was a "found" route that never
@@ -340,6 +388,13 @@ struct PlanRequest {
     // from here (core/ways.h), which stops at `max_cost` cm of walking.
     bool ground_only = false;
     double max_cost = 1e18;
+    // Also from the squares round the feet that a clear line leads to. By a wall or on a ridge a wide square's middle
+    // can be somewhere no step leads on from: the search was over after one place (world map, 2026-12-28).
+    bool loose_start = false;
+    // The route as it was found, square by square: for making a strip of.
+    bool raw = false;
+    // Only this ground, if there is one.
+    std::shared_ptr<const Strip> strip;
 };
 
 class Planner {
@@ -355,6 +410,8 @@ public:
     // Stop searching: the next run() returns the best route so far as Partial.
     void give_up();
     PlanStatus status() const { return status_; }
+    // It left ground out: past its range, or past its size limit. Without a route, there may still be one.
+    bool clipped() const { return clipped_; }
     // While searching: the reached spot closest to the goal so far, where giving up would end the route.
     P3 best_spot() const;
     const std::vector<Waypoint>& route() const { return route_; }
@@ -367,6 +424,8 @@ public:
     };
     // The nearest reached spot within `radius` (flat) and `height` of `at`, if any.
     std::optional<Reach> reached(const P3& at, double radius, double height) const;
+    // The way it went there, start first. Empty if it didn't get there.
+    std::vector<P3> way_to(const P3& at, double radius, double height) const;
     // It went everywhere: whatever it didn't reach can't be reached from its start, as far as the map
     // shows. False if it stopped at its range or size limit, or isn't done.
     // Everything that's open has been seen; what's left is behind shut doors.
@@ -422,6 +481,7 @@ private:
         uint64_t key;
         bool operator>(const Open& o) const { return f > o.f; }
     };
+    const Node* reached_node(const P3& at, double radius, double height) const;
     P3 pos(const Node& n) const;
     double h(const Node& n) const;
     double closeness(const P3& p) const;  // for the partial route's end
@@ -430,9 +490,17 @@ private:
     void push(uint64_t from, int ix, int iy, double z, Move m, double cost, double drop, int link, bool over = false,
               bool standing = false, const Link* door = nullptr, const P3* trod = nullptr);
     bool walk_ok(WorldOracle& o, const P3& a, const P3& b, uint64_t ka, uint64_t kb, uint8_t kind);
+    // Columns too far apart to compare their floors alone: a slope of 20 degrees rises over a step from one to the next.
+    bool wide() const { return grid_->settings().cell > 100; }
+    // The ground walked from a towards b, looked at every 50 cm or so: each piece within a step of the last, and the
+    // body fits along it. False if it can't be walked, or ends more than a step from b.
+    bool follow(WorldOracle& o, const P3& a, const P3& b);
+    // Column (jx, jy)'s floor that walking there from n leads to, if any.
+    std::optional<double> walk_to(WorldOracle& o, uint64_t key, const Node& n, int jx, int jy, const std::vector<double>& floors);
     bool drop_ok(WorldOracle& o, const P3& a, const P3& b, double land_z, uint64_t ka, uint64_t kb);
     bool arc_ok(WorldOracle& o, const P3& a, const P3& b, uint64_t ka, uint64_t kb, uint8_t kind = 0);
     void try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int dy);
+    void try_lip(WorldOracle& o, uint64_t key, const Node& n, int dx, int dy);
     // The straight run there's room for behind a take-off, at its height, to its cell's centre.
     double runup_room(WorldOracle& o, const Node& n, int dx, int dy);
     // A running jump `dist` across onto a floor `dz` up from node n: the move, the run-up to start from

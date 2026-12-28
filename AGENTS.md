@@ -128,7 +128,8 @@ the game belongs there and gets a doctest.
 - Releases come from GitHub Actions when a `v*` tag is pushed: see docs/releasing.md. Never tag a
   version without the user's word.
 - Player-facing changes go in `CHANGES.md`. Until the first release, add them at the top of `## Before
-  the first release`, not under `## Unreleased`: that one is the first release's summary.
+  the first release`, and leave `## Unreleased` as it is. After it, add them under `## Unreleased` with
+  the change itself: that section becomes the release notes and what the updater shows players.
 
 ## Evidence
 

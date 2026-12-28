@@ -86,18 +86,29 @@ std::string_view dir_word(HumDir d) {
     }
 }
 
+std::string_view wall_word(core::Past p) {
+    return p == core::Past::None ? "wall" : p == core::Past::Rough ? "rough ground" : "water";
+}
+
+audio::Cue wall_cue(core::Past p) {
+    return p == core::Past::None ? audio::Cue::Wall : p == core::Past::Rough ? audio::Cue::WallRough : audio::Cue::WallWater;
+}
+
 void walls_frame(const route::Body& b) {
+    static std::array<core::Past, core::kHumDirs> kinds{};
     for (size_t i = 0; i < core::kHumDirs; ++i) {
         const auto d = static_cast<HumDir>(i);
-        const auto dist = route::wall_distance(b, b.yaw + core::hum_dir_bearing(d), kWallRange);
-        const float gain = dist ? core::wall_gain(*dist, kWallRange) : 0.0f;
+        const auto near = route::wall_near(b, b.yaw + core::hum_dir_bearing(d), kWallRange);
+        const float gain = near ? core::wall_gain(near->distance, kWallRange) : 0.0f;
         const auto v = core::wall_voice(d);
-        audio::set_loop(i, audio::Cue::Wall, gain, v.pan, v.pitch);
+        const bool other = near && near->kind != kinds[i];
+        if (near) kinds[i] = near->kind;
+        audio::set_loop(i, wall_cue(kinds[i]), gain, v.pan, v.pitch);
         const bool heard = gain > 0;
         if (heard) g_loops_live = true;
-        if (heard != g_wall_heard[i]) {
+        if (heard != g_wall_heard[i] || (heard && other)) {
             g_wall_heard[i] = heard;
-            log::write("explore", heard ? std::format("wall {} {:.0f} cm", dir_word(d), *dist) : std::format("wall {} gone", dir_word(d)));
+            log::write("explore", heard ? std::format("{} {} {:.0f} cm", wall_word(kinds[i]), dir_word(d), near->distance) : std::format("wall {} gone", dir_word(d)));
         }
     }
 }
@@ -462,9 +473,9 @@ void toggle() {
     g_way_queue.clear();
 }
 
-void play_wall_sample(HumDir d) {
+void play_wall_sample(HumDir d, core::Past kind) {
     const auto v = core::wall_voice(d);
-    for (size_t i = 0; i < core::kHumDirs; ++i) audio::set_loop(i, audio::Cue::Wall, i == static_cast<size_t>(d) ? 0.8f : 0.0f, v.pan, v.pitch);
+    for (size_t i = 0; i < core::kHumDirs; ++i) audio::set_loop(i, wall_cue(kind), i == static_cast<size_t>(d) ? 0.8f : 0.0f, v.pan, v.pitch);
     g_loops_live = true;
     g_sample_until = now_ms() + 600;
 }

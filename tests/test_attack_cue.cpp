@@ -71,6 +71,48 @@ TEST_CASE("script-timed attack: Volester's slow shot") {
     CHECK(real_seconds(slow->speeds, 0, 2.72) == doctest::Approx(2.90).epsilon(0.02));
 }
 
+TEST_CASE("attack table: markers with odd names") {
+    // The Glaise's earthquakes are marked "Hit x1", "Hit x1,2" and "Hit x1,5". In play (log of
+    // 2026-12-28) they landed at 1.608, 2.952 and 5.260 s.
+    const Attack* quakes = find_attack("SEQ_Glaise_MultiAOE");
+    REQUIRE(quakes);
+    REQUIRE(quakes->hits.size() == 3);
+    CHECK(quakes->hits[1].time == doctest::Approx(2.95).epsilon(0.002));
+    CHECK(quakes->hits[2].time == doctest::Approx(5.2333).epsilon(0.002));
+    // Marked "HitNormal+fx", and from a director named "... (Director BP)".
+    const Attack* hammer = find_attack("SEQ_MM_BlackSmith_HammerCombo");
+    REQUIRE(hammer);
+    CHECK(hammer->hits.size() == 3);
+    CHECK(find_attack("SEQ_Lancelier_SpearCombo"));
+}
+
+TEST_CASE("timeline attacks: the Potier's pots and the Braseleur's trail") {
+    const auto names = timeline_attacks();
+    REQUIRE(names.size() == 3);
+    for (const auto name : names) CHECK(find_attack(name));
+    // In play (log of 2026-12-28) the hits came 1.50 and 2.21 s after the timeline was first seen.
+    const Attack* pots = find_attack("Timeline_TurretRotationWhenShooting");
+    REQUIRE(pots);
+    REQUIRE(pots->hits.size() == 2);
+    CHECK(pots->hits[0].time == doctest::Approx(1.55));
+    CHECK(pots->hits[0].needs == "TurretRight");
+    CHECK(pots->hits[1].time == doctest::Approx(2.25));
+    CHECK(pots->hits[1].needs == "TurretLeft");
+    HitCues both(*pots);
+    CHECK_FALSE(both.due(1.1, 0.4));
+    CHECK(both.due(1.16, 0.4) == 0u);
+    CHECK_FALSE(both.due(1.8, 0.4));
+    CHECK(both.due(1.86, 0.4) == 1u);
+    // The trail plays at 1.666 times its speed: 0.63 on it is 0.38 s, so its cue comes at once.
+    const Attack* trail = find_attack("MoveTrailOnGround");
+    REQUIRE(trail);
+    REQUIRE(trail->hits.size() == 1);
+    CHECK(trail->hits[0].kind == HitKind::Jump);
+    CHECK(real_seconds(trail->speeds, 0, trail->hits[0].time) == doctest::Approx(0.378).epsilon(0.01));
+    HitCues jump(*trail);
+    CHECK(jump.due(0.02, 0.4) == 0u);
+}
+
 TEST_CASE("hit cues: one each, at the lead time") {
     const TimedHit hits[] = {{1.0f, HitKind::Normal}, {2.0f, HitKind::Jump}, {2.05f, HitKind::Normal}, {3.0f, HitKind::Gradient}};
     const Attack a{"test", hits, {}};

@@ -56,7 +56,8 @@ common can share a button:
 Scanner, guide, autowalk, camera, ledge guard, objective, explore and mark commands: World. Next /
 previous fighter and detail: Battle and Menu (one set for both, the user's call, 2026-12-22; in a
 menu without buffers they do nothing). HP, AP and character gauge: Battle. What you have to spend:
-Menu, on the same pages. Describe the weapon: Menu, with a weapon focused. The rest work everywhere. A press
+Menu, on the same pages. Describe: Menu, with a weapon, outfit or haircut
+focused. The rest work everywhere. A press
 with nothing to do says nothing (also the user's call: those inputs are free for other commands
 there later); the log has "[input] nothing to do here for ...".
 
@@ -84,12 +85,13 @@ there later); the log has "[input] nothing to do here for ...".
 | AP, in battle: the same way | Square | Home |
 | character gauge, in battle: the same way (Overcharge, Stains, Stance, Charges, Rank, Mask) | Triangle | End |
 | what you have to spend, on the menu pages with buffers: see below | X | `\` |
-| describe the focused weapon: what its picture looks like (`src/ui/looks.cpp`) | Square | Home |
+| describe the focused weapon, outfit or haircut: what it looks like (`src/ui/looks.cpp`) | Square | Home |
 | explore sounds on/off (wall hum and pings; docs/navigation.md, Explore mode) | right stick down | L |
 | drop mark (then type its name; Enter saves, Escape cancels) | none | K |
 | delete the selected mark (press twice) | none | J |
 | rename the selected mark | none | H |
 | hide or unhide the selected person, object or exit | hold X | Delete |
+| travel to the selected entrance, on the world map (press twice; the `map_travel` assist, docs/assists.md) | hold D-pad right | B |
 
 Buttons pressed while Select is held never reach the game, even if Select is let go first.
 

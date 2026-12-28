@@ -46,6 +46,7 @@ cu::State g_saved;
 std::mutex g_state_mutex;  // g_saved and its file
 std::string g_message;
 std::atomic<bool> g_checking_now{false};
+bool g_check_enabled = false;  // the player's setting
 
 using CreateWindowExWFn = HWND(WINAPI*)(DWORD, LPCWSTR, LPCWSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);
 CreateWindowExWFn g_real_create = nullptr;
@@ -211,13 +212,17 @@ std::string install(const cu::Release& release, const std::string& url, const st
     return {};
 }
 
-// The releases address: GitHub, or for testing a URL in paintedaccess-update-source.txt in
-// the mod's folder (developers only; players never have the file).
-std::string releases_url() {
-    const auto override_path = g_dir / L"paintedaccess-update-source.txt";
-    std::string text = read_file(override_path);
+// For testing: what paintedaccess-update-source.txt in the mod's folder says (developers only;
+// players never have the file). A releases URL, or "april" to have April 1st now.
+std::string test_source() {
+    std::string text = read_file(g_dir / L"paintedaccess-update-source.txt");
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ')) text.pop_back();
-    if (!text.empty()) {
+    return text;
+}
+
+// The releases address: GitHub, or the test source.
+std::string releases_url() {
+    if (const std::string text = test_source(); !text.empty() && text != "april") {
         log::info("updates: test source {}", text);
         return text;
     }
@@ -278,7 +283,30 @@ Look look(const std::optional<cu::Version>& skipped, int timeout_ms, Found& foun
     return Look::Available;
 }
 
-void check() {
+// April 1st: the update window with made-up notes, once a year. Whatever is chosen, nothing is
+// downloaded or changed, and a message says it was a joke.
+void april_fools() {
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    {
+        std::lock_guard lock(g_state_mutex);
+        if (test_source() != "april" && !cu::april_fools(now.wYear, now.wMonth, now.wDay, g_saved)) return;
+    }
+    int expected = Checking;
+    if (!g_state.compare_exchange_strong(expected, Dialog)) return;  // the game's window is already up
+    log::info("updates: April Fools");
+    {
+        std::lock_guard lock(g_state_mutex);
+        g_saved.april = now.wYear;
+        save_state();
+    }
+    const auto notes = std::string(strings::update_version_heading(strings::april_version)) + "\r\n" + cu::plain_notes(strings::april_notes);
+    dialog::show(strings::update_available(strings::april_version, g_current.str()), notes, nullptr);
+    dialog::tell(std::string(strings::april_reveal));
+}
+
+// Offers a newer version if there is one. False if there's nothing to offer.
+bool check() {
     std::optional<cu::Version> skipped;
     bool requested = false;
     {
@@ -287,13 +315,13 @@ void check() {
         requested = g_saved.requested.has_value();
     }
     Found found;
-    if (look(skipped, requested ? kRequestedTimeoutMs : kCheckTimeoutMs, found) != Look::Available) return;
+    if (look(skipped, requested ? kRequestedTimeoutMs : kCheckTimeoutMs, found) != Look::Available) return false;
     const auto& rel = found.offer.release;
 
     int expected = Checking;
     if (!g_state.compare_exchange_strong(expected, Dialog)) {
         log::info("updates: the game window is already up; asking at the next start");
-        return;
+        return true;
     }
     if (requested) {  // asked now, so the request is spent
         std::lock_guard lock(g_state_mutex);
@@ -316,11 +344,14 @@ void check() {
         }
         case dialog::Choice::Later: log::info("updates: not now"); break;
     }
+    return true;
 }
 
 DWORD WINAPI check_thread(LPVOID) {
     g_check_thread = GetCurrentThreadId();
-    check();
+    // A real update comes before the joke. A player who turned the check off gets neither.
+    const bool offered = !g_current.dev() && check();
+    if (!offered && g_check_enabled) april_fools();
     int s = g_state.load();
     while ((s == Checking || s == Dialog) && !g_state.compare_exchange_weak(s, Done)) {
     }
@@ -333,6 +364,7 @@ DWORD WINAPI check_thread(LPVOID) {
 
 void start(const std::filesystem::path& mod_dir, bool check_enabled) {
     g_dir = mod_dir;
+    g_check_enabled = check_enabled;
     g_current = cu::parse_version(kVersion).value_or(cu::Version{0, 0, 0, "dev"});
     log::info("Painted Access version {}", g_current.str());
     bool requested = false;
@@ -362,7 +394,9 @@ void start(const std::filesystem::path& mod_dir, bool check_enabled) {
     }
     if (g_current.dev()) {
         log::info("updates: dev build; not checking");
-        return;
+        SYSTEMTIME now{};
+        GetLocalTime(&now);
+        if (!cu::april_fools(now.wYear, now.wMonth, now.wDay, g_saved) && test_source() != "april") return;
     }
     g_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_mod_thread = GetCurrentThreadId();

@@ -52,8 +52,11 @@ The game has no "parry now" signal. A press starts a short window on the party m
   follows its event keys through the director and the enemy's script to the damage call, with
   Delays added and the hit's kind read from PerformStandardHit's arguments. `attack_table.py`
   writes them, with the sequence's slow-motion curve, to `src/core/attack_table.inc`, along with the
-  two kinds below: 594 entries, 1993 hits. Enemy files are extracted from
+  two kinds below: 607 entries, 2031 hits. Enemy files are extracted from
   `Characters/Enemies` and, for the Mime and Golgra, `Characters/Gestrals`.
+- **Marker names can hold anything** ("Hit x1,2", "HitNormal+fx", "... (Director BP)"). Until 2026-12-28
+  such names were cut short, which lost hits in 14 attacks: the Glaise's later earthquakes, the
+  Braseleur's hammer combos, four Lancelier attacks. `kismet.fn` now makes them plain for the tracing tools.
 - **Battle keyframes.** Most sequences mark their hits with `BattleKeyframes` tracks (value 2, "action
   effect"). The game counts them as it reaches them, on the sequence's own clock, and calls the
   handler the enemy bound with `BindActionEffectEvent`, passing the count; the handler decides what
@@ -69,7 +72,8 @@ The game has no "parry now" signal. A press starts a short window on the party m
   `python tools/assetdump/hit_times.py assets/enemies assets/enemies/hit_times.json B`,
   `python tools/assetdump/script_hits.py assets/enemies assets/enemies/script_hits.json B`,
   `python tools/assetdump/effect_hits.py assets/enemies assets/enemies/hit_times.json assets/enemies/effect_hits.json B`,
-  `python tools/assetdump/attack_table.py assets/enemies/hit_times.json assets/enemies/script_hits.json assets/enemies/effect_hits.json src/core/attack_table.inc`.
+  `python tools/assetdump/attack_table.py assets/enemies/hit_times.json assets/enemies/script_hits.json assets/enemies/effect_hits.json assets/enemies/timeline_hits.json src/core/attack_table.inc`,
+  after `python tools/assetdump/timeline_hits.py assets/enemies assets/enemies/timeline_hits.json B`.
 - **Script-timed attacks.** Some enemies count down to the hit with Delay nodes in their own script,
   from an animation montage (Volester, Gestral Dragoon) or from the sequence's start (Luster, two
   Gestral bullies). `tools/assetdump/script_hits.py` (same arguments as hit_times.py, output
@@ -77,6 +81,14 @@ The game has no "parry now" signal. A press starts a short window on the party m
   clock (`GetTimeSeconds`, what Delay uses) from the montage's start. Volester turns to its target
   first, so the same shot lands 2.72 s or 2.92 s into its sequence; from the montage it is always
   2.72 s.
+- **Blueprint timelines.** The Potier's pots and the Braseleur's trail along the ground use neither a
+  sequence nor a montage: a timeline component on the enemy has event keys that call the hit.
+  `tools/assetdump/timeline_hits.py` checks every enemy; only those two hit this way. The time is the
+  component's `GetPlaybackPosition`. A pot that was shot off (`TurretRight`, `TurretLeft`) gets no
+  cue. With the right pot gone the script starts the timeline at 0.6, which the position shows.
+  In play before this was built (log of 2026-12-28) the pots' hits came 25 to 50 ms before the table's
+  times. A Potier variant (Alternative3) fires six in a row through a third timeline, whose cue also
+  sounds for a pot that's gone. The new cues themselves are untested in play.
 - **Not covered yet.** Attacks that land through a projectile or a trail, and
   those with no marker. These stay silent.
 - **Where the attack is now.** `BP_EpicBattleSequenceActor_C` -> `LevelSequenceActor` ->
@@ -88,8 +100,10 @@ The game has no "parry now" signal. A press starts a short window on the party m
   hit. Hits under 40 ms apart count as one; a hit under 120 ms after the last cued one has no cue.
 - **Gradient once.** The game's gradient effect starts 0.3 to 1.7 s before the hit, and its cue used
   to play then. With this assist on and the hit known, it plays at the moment to press instead.
-- **Jump counter cue** still means the window after a successful jump. Jumpable attacks have no
-  marking we found in the game, so they have a sound of their own.
+- **Jump counter cue** still means the window after a successful jump. The game
+  announces a jumpable attack itself with a flare and a sound, usually 0.7 to 1.3 s ahead (Jump flare,
+  docs/combat-reader.md); this assist's jump sound marks the moment to press.
+  With the assist off, the same sound plays as the flare appears (`on_jump_flare`), since the game's is hard to hear.
 
 Log (`[presscue]`): each attack's start and whether it's in the table, each cue, each damage, dodge,
 parry or jump with the nearest expected hit and how long after the cue, and expected hits where
@@ -189,3 +203,27 @@ letting go and pushing again does. The route isn't replanned meanwhile. Controll
 sprint jump pressed as the feet left the edge (`takeoff_lead` in nav_route.cpp now allows for the frame rate; not
 tried yet). Within 1.5 m was too near: several presses 2 to 3 m off just hopped. Log: `[nav] jump assist: ...`, `done`, `failed`, `cancelled`. Without guide it
 does nothing: finding the landing from where the player faces would be a second step.
+
+## Travel on the world map (`map_travel`)
+
+The user's idea (2026-12-28): places already reached shouldn't need the walk back, such as the Gestral Village through
+the Sanctuary. World map only, on foot only, and you arrive outside the entrance. Tried in play 2026-12-28: to the Gestral Village entrance, 166 m away, arrived outside it.
+
+Select an entrance in the scanner, then hold D-pad right with Select (or B), twice within 3 s. `travel` in `nav.cpp`:
+
+- **The move**: `ChangeMapByAssetName` with the world map's own name and the arrival point's tag, the way a flag's "back to
+  the world map" does it, loading screen included. The game keeps that button back until later in the story; the assist
+  only goes between places on the world map, so it doesn't leave a level.
+- **Where**: the nearest `BP_jRPG_MapSpawnPoint` to the entrance. In the level data all 69 entrances have a different one
+  nearest, 10 to 130 m off, most within 40 m.
+- **Been there** (`core/travel.h`): the level is in the game's visited list, and the entrance is in a part of the map that's
+  been discovered (`IsLocationInUnlockedSection`). The visited list is by level, and the five beaches are one level, so
+  where a level has several entrances the mod must have seen the player at this one: walking into its box, or coming out
+  at its arrival point. Kept in `paintedaccess_entrances.txt`, one file for all saves.
+- First try (2026-12-28): every place was turned down. `Call` refuses functions with a parameter type it doesn't know, and
+  neither the 2D position of the discovered test nor the tag of the map change was on its list; the refusal counted as
+  "not discovered". Both are now (`supported_param`), and a question that can't be asked says "Travel didn't work".
+- Log: `[travel]`.
+
+To check in game: that the ground is there on arriving; that "At X" comes once you have control; what became of the
+enemies; that a beach not reached yet is refused.

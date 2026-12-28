@@ -68,8 +68,10 @@ constexpr std::array<CommandDefault, kCommandCount> kCommands{{
     {"ap", Button::Square, "home", CommandContext::Battle},
     // The level, the nearest place with a name, and the ways on from here (places.cpp).
     {"where_am_i", Button::DpadLeft, "n", CommandContext::World},
-    // What the focused weapon looks like (looks.cpp).
+    // What the focused weapon, outfit or haircut looks like (looks.cpp).
     {"describe", Button::Square, "home", CommandContext::Menu},
+    // The map_travel assist: to the selected entrance on the world map (nav.cpp).
+    {"travel", Chord{Button::DpadRight, true}, "b", CommandContext::World},
 }};
 
 // Ini ids. Xbox names are accepted as aliases for the same positions.
@@ -464,6 +466,7 @@ Config parse_config(std::string_view text) {
             else if (key == "enemiesstay") set_flag(a.enemies_stay);
             else if (key == "strikeping") set_flag(a.strike_ping);
             else if (key == "jumphelp") set_flag(a.jump_help);
+            else if (key == "maptravel") set_flag(a.map_travel);
             else if (key == "enemyawareness") {
                 const std::string v = normalise(l.value);
                 if (v == "normal") a.awareness = Awareness::Normal;
@@ -633,6 +636,9 @@ std::string config_text(const Config& d) {
         "# With guide on, stand still at a jump or climb it names and hold X (Cross): that one move is\n"
         "# done for you, then you have control again. A tap is your own jump, as always.\n"
         "jump_help = " + flag(d.assists.jump_help) + "\n"
+        "# On the world map, on foot: select an entrance you've been to and press travel twice to go straight\n"
+        "# there. You arrive outside it.\n"
+        "map_travel = " + flag(d.assists.map_travel) + "\n"
         "\n"
         "[updates]\n"
         "# When the game starts, ask GitHub whether a newer Painted Access is out, and if so show its\n"

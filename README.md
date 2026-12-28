@@ -65,7 +65,7 @@ To install by hand instead, unzip `PaintedAccess-<version>.zip` into
 `version.dll` goes next to the game's exe, because Windows looks for it there. Everything else is in
 the `paintedaccess` folder beside it: your settings, marks, hidden items and log, the sounds, and this readme.
 
-When you start the game, you should hear "Painted Access loaded."
+When you start the game, you should hear "Painted Access" with its version number, then "loaded."
 
 ## Controls
 
@@ -102,6 +102,7 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 | Explore sounds on or off | right stick down | L |
 | Make, rename or delete a mark | none | K, H or J |
 | Hide or unhide the selected person or thing | hold X for half a second | Delete |
+| On the world map: travel to the selected entrance, with that assist on (press twice) | hold D-pad right for half a second | B |
 
 The scanner's categories are Everything, People, Objects, Exits, Enemies, Story triggers, Places, Marks and
 Hidden. Hidden lists what you've hidden in this level; it stays out of the other categories and the explore sounds.
@@ -115,7 +116,7 @@ marks. With explore sounds on, a fork plays a sound towards each way on that's i
 | Next or previous fighter, or section | right stick right or left | `]` or `[` |
 | Next or previous line | right stick down or up | Page Down or Page Up |
 | In menus: how much you have to spend (Chroma, points, materials) | X | `\` |
-| In menus, on a weapon: what it looks like | Square | Home |
+| In menus, on a weapon, outfit or haircut: what it looks like | Square | Home |
 | In battle: the current character's HP | X | `\` |
 | In battle: their AP | Square | Home |
 | In battle: their own gauge | Triangle | End |
@@ -144,6 +145,7 @@ take effect at once and are saved.
   - Enemies that notice you less easily, or not at all.
   - With guide on, a jump or climb done for you: stand still within 3 metres of one guide names, and hold X on the
     controller. Tap it to jump yourself.
+  - On the world map, travel straight to an entrance you've already been to. You arrive outside it.
 - **Controller commands** and **Keyboard commands:** change any command.
 - **Sound glossary:** plays each of the mod's sounds by name.
 - **Updates:** turn the check at the start off, or check now.

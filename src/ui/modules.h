@@ -11,6 +11,7 @@
 
 #include "core/config.h"
 #include "core/explore.h"
+#include "core/riding.h"
 #include "core/ways.h"
 #include "speech/speech.h"
 #include "ui/widgets.h"
@@ -74,6 +75,8 @@ std::optional<Pingable> pingable(Obj actor, const engine::Vec3& from, bool inter
 const std::vector<const char*>& pingable_classes();
 // Where the marks file lives (in the mod's folder); read at once.
 void set_marks_path(const std::filesystem::path& path);
+void set_config(const core::Config& config);
+void set_travel_path(const std::filesystem::path& path);  // the entrances the player was seen at (core/travel.h)
 void set_hidden_path(const std::filesystem::path& path);  // likewise, what the player hid
 void set_numbers_path(const std::filesystem::path& path);  // the numbers of people who share a name
 bool hidden_by_player(Obj actor);
@@ -93,6 +96,9 @@ struct TargetShape {
     double half_height = 0;
 };
 std::optional<TargetShape> target_shape(Obj actor);
+// Where someone is talked to, if that isn't on the level their body is at: Esquie in his nest stands 32 m under the
+// platform he's talked to from. Nothing for everyone else.
+std::optional<engine::Vec3> talk_spot(Obj actor);
 std::string offset_to(const engine::Vec3& at);  // "3 metres, north", from the player
 // A world free-aim target's spoken name: the game's name for enemies and talking characters, else
 // what it is ("barrel").
@@ -221,7 +227,9 @@ struct ReachInfo {
     Reach reach = Reach::Unknown;
     double cost = 0;   // Yes: how far to walk from here (moves other than walking count extra)
     engine::Ref door;  // Shut: the door
+    core::Past past = core::Past::None;  // No, on the world map: what's in the way, once that's known
 };
+std::string_view past_words(core::Past p);  // "past rough ground", or empty
 ReachInfo reach_of(Obj target, const engine::Vec3& at);  // target may be null: just a spot
 bool surveyed();  // the survey of this ground is finished and still holds
 // The target turned out to have another name: the route's later lines use it. False if it isn't the
@@ -240,6 +248,8 @@ void play_glossary_cue(size_t index);  // a sound from the glossary (strings::cu
 double movement_yaw(Obj pawn, Obj controller);
 // [navigation] directions = compass: directions are spoken as the level's compass points.
 bool compass_mode();
+// The game holds the camera (a fixed view): it can't be turned, and directions are the stick's.
+bool camera_fixed();
 // The current level's north as a world yaw (degrees), as the game's compass shows it.
 double north_yaw();
 // The wider world map, by its own player controller. Not the pawn's bIsWorldMapPawn: the base
@@ -272,7 +282,12 @@ std::string held_reason(const Body& b);
 std::string quiet_reason(const Body& b);
 // How far from the body's edge the nearest wall is along a world yaw (degrees), up to `range` cm:
 // lines at knee and chest height; walkable slopes (stairs, ramps) and people don't count.
-std::optional<double> wall_distance(const Body& b, double world_yaw, double range);
+// On the world map, `kind` says when it's rough ground or water that stops the player there.
+struct WallNear {
+    double distance = 0;
+    core::Past kind = core::Past::None;
+};
+std::optional<WallNear> wall_near(const Body& b, double world_yaw, double range);
 // Can the player see `to`: a line on the Visibility channel from eye height that hits nothing, or
 // `target` itself, or ends within `near` cm of `to` (a big thing's edge shows past what's beside
 // it). Invisible walls are looked through. When it can't, `blocker` (if given) says what the line
@@ -320,7 +335,7 @@ namespace explore {
 void set_config(const core::Config& config);
 void toggle();
 void frame();  // every engine tick; runs at about 20 Hz
-void play_wall_sample(core::HumDir d);  // the sound glossary: half a second of that direction's hum
+void play_wall_sample(core::HumDir d, core::Past kind = core::Past::None);  // the sound glossary: half a second of that direction's hum
 }  // namespace explore
 
 // Named places: the expedition flags' areas, the level's exits seen, and "where am I". (places.cpp)
@@ -361,6 +376,8 @@ void reset();  // a battle starts
 // This enemy's attack has a gradient hit whose cue this assist will play at the moment to press:
 // the general gradient cue, at the game's effect, then stays quiet so the sound comes only once.
 bool gradient_ahead(Obj enemy);
+// The game's Jump flare appeared: with the assist off, the jump sound plays with it.
+void on_jump_flare();
 // A hit on `who` just landed or was avoided ("damage", "dodge", "parry", "jump"): logged against
 // what was expected.
 void on_outcome(Obj who, std::string_view what);
@@ -377,7 +394,7 @@ void speak_ap();
 void speak_mechanic();
 void set_config(const core::Config& config);
 void on_manager_event(Obj self);  // a battle manager function ran: that manager is the live one
-void on_damage_popup(Obj widget);  // a widget was constructed: a damage number's "Weakness!", "Resistant"...
+void on_damage_popup(Obj widget);  // a widget was constructed: a damage number's "Weakness!", "Resistant"..., a heal number's "Absorbed"
 void on_action_banner_hidden(Obj banner);  // WBP_HUD_BattleActionTooltip_C.Disappear ran
 Obj manager();           // the live battle manager while a battle is on, else null
 Obj reviewed_fighter();  // the character picked in the review lists, if any
@@ -403,11 +420,12 @@ bool open();                      // such a page is up
 void on_review(core::Command c);  // fighter: section; line: a line in it
 void speak_resource();            // how much the player has of what this page spends
 Obj focused_owner();              // the widget the focused button is part of, while such a page is up; else null
+Obj focused_any();                // the same on any page
 }  // namespace review
 
-// What the focused weapon looks like, on the pages that show its picture. (looks.cpp)
+// What the focused weapon, outfit or haircut looks like, on the pages that show its picture. (looks.cpp)
 namespace looks {
-bool available();  // a weapon has focus
+bool available();  // one of them has focus
 void speak();
 }  // namespace looks
 

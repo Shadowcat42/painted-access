@@ -452,6 +452,35 @@ TEST_CASE("finds a way that goes out past the goal and comes back") {
     CHECK(has_move(p.route(), Move::Grapple));
 }
 
+// Lumière's first grapple (log, 2026-12-28): the last square in its range lay against a ledge too high to step onto, where
+// the body stops short of the range.
+TEST_CASE("a grapple is started from well inside its range, or its rim if nothing else is there") {
+    for (const bool ledge : {true, false}) {
+        TestWorld w;
+        w.floors_at = [ledge](double x, double y) {
+            if (y < 0 || y >= 300) return std::vector<double>{};
+            if (x >= 0 && x < 900) return std::vector<double>{0};
+            if (ledge && x >= 900 && x < 1300) return std::vector<double>{49};
+            if (x >= 3000 && x < 3400) return std::vector<double>{600};
+            return std::vector<double>{};
+        };
+        NavGrid g;
+        Link l;
+        l.from = {1312, 125, 0};
+        l.to = {3200, 125, 600};
+        l.move = Move::Grapple;
+        l.id = 0;
+        l.radius = 438;  // 437 cm from the last low square's middle
+        g.set_links({l});
+        Planner p;
+        REQUIRE(plan(w, g, p, {125, 125, 0}, {3200, 125, 600}) == PlanStatus::Found);
+        const auto& r = p.route();
+        const auto it = std::find_if(r.begin(), r.end(), [](const Waypoint& x) { return x.move == Move::Grapple; });
+        REQUIRE(it != r.end());
+        CHECK((flat_distance(std::prev(it)->pos, l.from) <= 398) == ledge);
+    }
+}
+
 TEST_CASE("stays on its own floor under a bridge") {
     TestWorld w;
     w.floors_at = [](double x, double) {
@@ -1081,6 +1110,22 @@ TEST_CASE("corners on level ground and long legs are still cut") {
     CHECK_FALSE(walk_reached({115, 60, 20}, step, 1, 12));
 }
 
+// Esquie's Nest, 2026-12-27: all three were "reached" from the ground, no jump made.
+TEST_CASE("a ledge isn't climbed while the feet are still under it") {
+    const P3 pool{26075, -2475, 40}, ledge{26125, -2525, 142};
+    CHECK_FALSE(climbed({26070, -2480, 42}, pool, ledge, 45));
+    CHECK(climbed({26120, -2520, 140}, pool, ledge, 45));
+    CHECK_FALSE(climbed({24900, -2110, 119}, {24925, -2025, 139}, {24975, -2025, 220}, 45));
+    // The lower of two ledges: up on it, but not yet on the upper one.
+    const P3 ground{25725, -2025, 40}, lower{25675, -2025, 125}, upper{25625, -2025, 223};
+    CHECK_FALSE(climbed({25675, -1975, 42}, ground, lower, 45));
+    CHECK(climbed({25680, -2025, 120}, ground, lower, 45));
+    CHECK_FALSE(climbed({25680, -2025, 125}, lower, upper, 45));
+    // Level jumps, small steps and drops: height says nothing.
+    CHECK(climbed({0, 0, 0}, {0, 0, 0}, {200, 0, 30}, 45));
+    CHECK(climbed({200, 0, -100}, {0, 0, 0}, {200, 0, -100}, 45));
+}
+
 // The world map's character can't jump (JumpMaxCount 0): routes must not count on it.
 TEST_CASE("a character that can't jump gets no jumps or climbs, but still drops") {
     NavSettings s;
@@ -1470,6 +1515,41 @@ TEST_CASE("with fall resets off, a drop of any height is taken") {
     }
 }
 
+// The shaft to the Chromatic Orphelins in Yellow Harvest: 62 m down, its rim too steep to stand on.
+TEST_CASE("a deep shaft is dropped into where falls reset nobody, also past a rim that can't be stood on") {
+    for (const double rim : {0.0, 150.0, 600.0}) {
+        for (const bool resets : {false, true}) {
+            CAPTURE(rim);
+            CAPTURE(resets);
+            TestWorld w;
+            w.floors_at = [rim](double x, double) {
+                return x < 500 ? std::vector<double>{0.0} : x < 500 + rim ? std::vector<double>{} : std::vector<double>{-6200.0};
+            };
+            NavSettings s;
+            s.limits.kill_fall = resets ? 1800 : 0;
+            s.limits.falls_reset = resets;
+            NavGrid g(s);
+            Planner p;
+            const auto got = plan(w, g, p, {10, 10, 0}, {1510, 10, -6200});
+            CHECK((got == PlanStatus::Found) == (!resets && rim < 600));
+            if (got == PlanStatus::Found) CHECK(has_move(p.route(), Move::Drop));
+        }
+    }
+}
+
+TEST_CASE("a seam in the floor the body doesn't fit through is no shaft") {
+    TestWorld w;  // floor at 0 with one column open in it, the cave 62 m under it
+    w.floors_at = [](double x, double) { return std::vector<double>{x > 500 && x < 550 ? -6200.0 : 0.0}; };
+    w.solids = {{-9000, -9000, -300, 505, 9000, -10}, {545, -9000, -300, 9000, 9000, -10}};
+    NavSettings s;
+    s.limits.kill_fall = 0;
+    s.limits.falls_reset = false;
+    NavGrid g(s);
+    Planner p;
+    CHECK(plan(w, g, p, {10, 10, 0}, {525, 10, -6200}) != PlanStatus::Found);
+    CHECK_FALSE(has_move(p.route(), Move::Drop));
+}
+
 TEST_CASE("a survey stopped by its range rules out only what's well inside it") {
     TestWorld w;  // open ground everywhere: the survey stops at its range
     NavGrid g;
@@ -1646,4 +1726,232 @@ TEST_CASE("a narrow ledge a run would go over is still climbed by a jump that on
         return plan(w, g, p, {-500, 25, 0}, {275, 25, high});
     };
     CHECK((with_foot() == PlanStatus::Found));
+}
+
+// Esquie's Nest (log, 2026-12-27): fallen from a high path, the way back up began further off than the search looked, and
+// it ended at the foot of the shelf the target was on.
+TEST_CASE("a search that leaves ground out past its range says so, and a wider one finds the way back up") {
+    TestWorld w;
+    w.floors_at = [](double x, double y) {
+        if (std::fabs(y) > 200 || x < -200 || x > 6000) return std::vector<double>{};
+        return x < 5000 ? std::vector<double>{0, 1200} : std::vector<double>{0};
+    };
+    NavGrid g;
+    Link up;
+    up.from = {5500, 25, 0};
+    up.to = {4500, 25, 1200};
+    up.move = Move::Climb;
+    g.set_links({up});
+    const auto look = [&](double range, Planner& p) {
+        PlanRequest r;
+        r.start = {1000, 25, 0};
+        r.set_target({25, 25, 1200});
+        r.max_range = range;
+        p.start(g, r);
+        PlanStatus s;
+        do s = p.run(w); while (s == PlanStatus::Searching);
+        return s;
+    };
+    Planner near, wide;
+    CHECK(look(3000, near) == PlanStatus::Partial);
+    CHECK(near.clipped());
+    CHECK(look(9000, wide) == PlanStatus::Found);
+    CHECK_FALSE(wide.clipped());
+    CHECK(has_move(wide.route(), Move::Climb));
+}
+
+// Riding Esquie (log, 2026-12-27): 50 cm squares for a body 5.6 m wide took most of a minute to look round the world map.
+TEST_CASE("wide squares: the ground is followed from one to the next") {
+    const auto look = [](TestWorld& w, double cell, P3 start, P3 goal, Planner& p) {
+        NavSettings s;
+        s.cell = cell;
+        s.limits.can_jump = false;
+        NavGrid g(s);
+        PlanRequest r;
+        r.start = start;
+        r.set_target(goal);
+        r.max_range = 6000;
+        w.total = 0;
+        p.start(g, r);
+        PlanStatus st;
+        do st = p.run(w); while (st == PlanStatus::Searching);
+        return st;
+    };
+    Planner p;
+    SUBCASE("up a slope that rises more than a step from square to square") {
+        TestWorld w;
+        w.floors_at = [](double x, double) { return std::vector<double>{std::clamp(x * 0.5, 0.0, 1000.0)}; };
+        CHECK(look(w, 150, {-500, 25, 0}, {2500, 25, 1000}, p) == PlanStatus::Found);
+    }
+    SUBCASE("not up a ledge as high as such a slope, nor over a pit between two centres") {
+        TestWorld w;
+        w.floors_at = [](double x, double) { return std::vector<double>{x < 1000 ? 0.0 : 120.0}; };
+        CHECK(look(w, 150, {0, 25, 0}, {2000, 25, 120}, p) != PlanStatus::Found);
+        w.floors_at = [](double x, double) { return x > 1000 && x < 1040 ? std::vector<double>{} : std::vector<double>{0}; };
+        CHECK(look(w, 150, {0, 25, 0}, {2000, 25, 0}, p) != PlanStatus::Found);
+    }
+    SUBCASE("round a wall, and with far fewer looks at the world") {
+        TestWorld w;
+        w.solids = {{1000, -1500, 0, 1040, 1500, 400}};
+        REQUIRE(look(w, 50, {0, 25, 0}, {2000, 25, 0}, p) == PlanStatus::Found);
+        const int small = w.total;
+        REQUIRE(look(w, 150, {0, 25, 0}, {2000, 25, 0}, p) == PlanStatus::Found);
+        CHECK(w.total * 3 < small);
+        bool round = false;
+        for (const auto& q : p.route()) round = round || std::fabs(q.pos.y) > 1500;
+        CHECK(round);
+    }
+    SUBCASE("a start halfway up a slope, far from its square's middle") {
+        TestWorld w;
+        w.floors_at = [](double x, double) { return std::vector<double>{x * 0.8}; };
+        CHECK(look(w, 150, {148, 2, 148 * 0.8}, {1500, 25, 1200}, p) == PlanStatus::Found);
+        CHECK_FALSE(p.start_guessed());
+    }
+}
+
+// The edge of a ridge on the world map (log, 2026-12-28): the search was over after one place.
+TEST_CASE("wide squares: a loose start leaves a square whose middle is shut in") {
+    TestWorld w;
+    // A pen round the middle of the player's own square, who stands outside it.
+    w.solids = {{30, 30, 0, 38, 120, 300}, {112, 30, 0, 120, 120, 300}, {30, 30, 0, 120, 38, 300}, {30, 112, 0, 120, 120, 300}};
+    const auto look = [&](bool loose, bool survey, Planner& p) {
+        static NavGrid g;
+        NavSettings s;
+        s.cell = 150;
+        s.limits.can_jump = false;
+        g = NavGrid(s);
+        PlanRequest r;
+        r.start = {5, 5, 0};
+        r.set_target({2000, 75, 0});
+        r.max_range = 4000;
+        r.loose_start = loose;
+        r.survey = survey;
+        p.start(g, r);
+        PlanStatus st;
+        do st = p.run(w); while (st == PlanStatus::Searching);
+        return st;
+    };
+    Planner p;
+    CHECK(look(false, false, p) != PlanStatus::Found);
+    CHECK(p.expansions() < 5);
+    CHECK(look(true, false, p) == PlanStatus::Found);
+    look(true, true, p);
+    CHECK(p.reached({2000, 75, 0}, 150, 150));
+    CHECK(p.way_to({2000, 75, 0}, 150, 150).size() > 5);
+}
+
+TEST_CASE("survey: the way it went to a place") {
+    TestWorld w;
+    w.floors_at = [](double x, double y) {
+        return x >= 0 && x < 2000 && y >= 0 && y < 600 ? std::vector<double>{0} : std::vector<double>{};
+    };
+    NavGrid g;
+    Planner p;
+    REQUIRE(survey(w, g, p, {125, 325, 0}) == PlanStatus::Found);
+    const auto way = p.way_to({1800, 300, 0}, 100, 100);
+    REQUIRE(way.size() > 2);
+    CHECK(flat_distance(way.front(), {125, 325, 0}) < 60);
+    CHECK(flat_distance(way.back(), {1800, 300, 0}) <= 100);
+    for (size_t i = 1; i < way.size(); ++i) CHECK(flat_distance(way[i - 1], way[i]) < 200);
+    CHECK(p.way_to({3000, 300, 0}, 100, 100).empty());
+}
+
+// Yellow Harvest (log, 2026-12-28): the checked steps were all thrown away at a limit, and a route planned again in 1 s took 27 s.
+TEST_CASE("checked steps past the limit: the far ones go, the near ones stay") {
+    TestWorld w;
+    NavSettings s;
+    s.max_edges = 6000;
+    NavGrid g(s);
+    const auto look = [&](P3 start, P3 goal) {
+        PlanRequest r;
+        r.start = start;
+        r.set_target(goal);
+        Planner p;
+        p.start(g, r);
+        PlanStatus st;
+        do st = p.run(w); while (st == PlanStatus::Searching);
+        return st;
+    };
+    REQUIRE(look({0, 0, 0}, {1500, 0, 0}) == PlanStatus::Found);
+    REQUIRE(g.edge_count() > 0);
+    // Ground far from the player, until the limit has been passed many times over.
+    const auto far_key = [&](int i) { return node_key(1000 + i % 300, i / 300, 0); };
+    const size_t before = g.edge_count();
+    for (int i = 0; i < 30000; ++i) g.set_edge(far_key(i), far_key(i + 1), 0, true);
+    CHECK(g.edge_count() <= s.max_edges + 1);
+    CHECK(g.edge_count() > before);
+    w.total = 0;
+    REQUIRE(look({0, 0, 0}, {1500, 0, 0}) == PlanStatus::Found);
+    const int again = w.total;
+    NavGrid fresh(s);
+    g = fresh;
+    w.total = 0;
+    REQUIRE(look({0, 0, 0}, {1500, 0, 0}) == PlanStatus::Found);
+    CHECK(again * 5 < w.total);
+}
+
+// Yellow Harvest (log, 2026-12-28): "drop down, about 2 metres", and the player fell 8, three times over: the ledges
+// under the edge are a metre or so wide.
+TEST_CASE("a drop onto a ledge too short to land on at the usual pace goes on down") {
+    MoveLimits l;
+    l.gravity = 2450;
+    l.run_speed = 350;
+    const auto drop = [](double x, double y, double z, double h) {
+        Waypoint w{{x, y, z}, Move::Drop};
+        w.drop = h;
+        return w;
+    };
+    std::vector<Waypoint> r{{{36125, -25275, 1352}}, {{36325, -25225, 1291}}, drop(36375, -25175, 1044, 247), {{36425, -25125, 1017}},
+                            {{36375, -25075, 975}}, drop(36425, -25025, 735, 240), drop(36475, -24975, 549, 186), {{36575, -24925, 492}},
+                            {{36675, -24875, 422}}, drop(36725, -24825, 226, 196)};
+    CHECK(run_off(r, 2, l, 50) == doctest::Approx(742));  // fell 795, 797, and 313 + 645
+    CHECK(run_off(r, 9, l, 50) == doctest::Approx(196));  // the last one: only what it is
+    CHECK(run_off(r, 1, l, 50) == 0);                     // not a drop
+    // Room to land: the next edge is 6 m on.
+    std::vector<Waypoint> wide{{{0, 0, 500}}, drop(50, 0, 250, 250), {{600, 0, 250}}, drop(650, 0, 0, 250)};
+    CHECK(run_off(wide, 1, l, 50) == doctest::Approx(250));
+    // The next edge is back the other way: not where a run off this one goes.
+    std::vector<Waypoint> back{{{0, 0, 500}}, drop(50, 0, 250, 250), {{-100, 0, 250}}, drop(-150, 0, 0, 250)};
+    CHECK(run_off(back, 1, l, 50) == doctest::Approx(250));
+}
+
+// Yellow Harvest (log, 2026-12-28): guide pointed from beside its route through rocks to a point on it.
+TEST_CASE("guide's straight way: not through a wall, up a high step or over a hole") {
+    struct Land final : WorldOracle {
+        double wall = 1e9, step_at = 1e9, step = 0, hole = 1e9;
+        std::vector<Floor> floors(double, double, double, double) override { return {}; }
+        std::optional<double> ground(double x, double, double top, double bottom) override {
+            if (x > hole && x < hole + 100) return std::nullopt;
+            const double z = x >= step_at ? step : 0;
+            return z <= top && z >= bottom ? std::optional(z) : std::nullopt;
+        }
+        bool clear(const P3&, const P3&) override { return true; }
+        bool sweep(const P3& a, const P3& b, double r, double) override { return !(std::min(a.x, b.x) - r < wall && std::max(a.x, b.x) + r > wall); }
+        bool climbable(const P3&, const P3&) override { return false; }
+        bool out_of_time() override { return false; }
+    };
+    const MoveLimits l;
+    Land open;
+    CHECK(straight_way(open, l, {0, 0, 0}, {500, 0, 0}));
+    Land wall;
+    wall.wall = 250;
+    CHECK_FALSE(straight_way(wall, l, {0, 0, 0}, {500, 0, 0}));
+    CHECK(straight_way(wall, l, {0, 0, 0}, {150, 0, 0}));
+    Land low, high, hole;
+    low.step_at = high.step_at = 200;
+    low.step = l.step_height - 10;
+    high.step = l.step_height + 10;
+    hole.hole = 200;
+    CHECK(straight_way(low, l, {0, 0, 0}, {500, 0, low.step}));
+    CHECK_FALSE(straight_way(high, l, {0, 0, 0}, {500, 0, high.step}));
+    CHECK_FALSE(straight_way(hole, l, {0, 0, 0}, {500, 0, 0}));
+}
+
+TEST_CASE("taking up a route again ahead: at a walking point, with enough of it left") {
+    std::vector<Waypoint> r{{{0, 0, 0}}, {{1000, 0, 0}}, {{1600, 0, 0}, Move::Jump}, {{1800, 0, 0}}, {{4000, 0, 0}}};
+    CHECK(rejoin_at(r, 1, {0, 0, 0}, 1500, 1000) == std::optional<size_t>(3));  // not the jump's landing
+    CHECK(rejoin_at(r, 1, {0, 0, 0}, 900, 1000) == std::optional<size_t>(1));
+    CHECK_FALSE(rejoin_at(r, 1, {0, 0, 0}, 3000, 1000));                        // only its end is that far on
+    CHECK_FALSE(rejoin_at(r, 5, {0, 0, 0}, 100, 100));
+    CHECK_FALSE(rejoin_at({}, 0, {0, 0, 0}, 100, 100));
 }

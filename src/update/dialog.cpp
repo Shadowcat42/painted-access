@@ -110,6 +110,10 @@ INT_PTR CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             switch (LOWORD(wp)) {
                 case IDOK: {
                     if (ctx->busy) return TRUE;
+                    if (!ctx->install) {
+                        EndDialog(hwnd, static_cast<INT_PTR>(Choice::Install));
+                        return TRUE;
+                    }
                     ctx->busy = true;
                     // Focus onto the button, then rename it, so the screen reader says "Downloading".
                     const HWND button = GetDlgItem(hwnd, IDOK);
@@ -169,6 +173,10 @@ Choice show(const std::string& info, const std::string& changelog, std::function
         return Choice::Later;
     }
     return static_cast<Choice>(r);
+}
+
+void tell(const std::string& text) {
+    MessageBoxW(nullptr, widen(text).c_str(), widen(strings::update_title).c_str(), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
 }
 
 }  // namespace e33::update::dialog

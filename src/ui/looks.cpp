@@ -1,13 +1,17 @@
-// The describe command: what the focused weapon looks like (core/weapon_looks.h). Where the game
-// shows a weapon's picture (WBP_WeaponIcon, whose WeaponIcon image LoadWeaponIcon fills):
+// The describe command: what the focused weapon (core/weapon_looks.h), outfit or haircut
+// (core/wardrobe_looks.h) looks like.
+// Where the game shows a weapon's picture (WBP_WeaponIcon, whose WeaponIcon image LoadWeaponIcon fills):
 // - the weapons list, also the Curator's (WBP_Panel_WeaponElement.WeaponIcon);
 // - the character page's weapon slot (WBP_COV_WeaponElement.WeaponIcon);
 // - the Curator's upgrade of a picked weapon (WBP_BS_WeaponUpgrade: the cards beside it);
 // - the shop, on the focused row's card (WBP_ItemDetailsPanel.WBP_WeaponTooltip.WeaponIcon).
+// Outfits and haircuts: the wardrobe (WBP_SlotSquare_CustomizationPanel.ItemStaticData), and the shop's
+// rows (WBP_Merchant_Item_Row.MerchantItem.Item), unless the row is still locked: those draw no picture.
 #include <format>
 #include <string>
 
 #include "core/strings.h"
+#include "core/wardrobe_looks.h"
 #include "core/weapon_looks.h"
 #include "log.h"
 #include "speech/speech.h"
@@ -44,11 +48,37 @@ Obj picture() {
     return icon && !hidden(icon) ? icon : Obj{};
 }
 
+// The focused outfit's or haircut's item name ("SkinLune_Default"), or empty.
+std::string wardrobe_item() {
+    Obj owner = review::focused_any();
+    if (!owner || !prompts::live(owner)) return {};
+    engine::StructRef item;
+    if (engine::is_a(owner, "WBP_SlotSquare_CustomizationPanel_C")) {
+        item = engine::struct_prop(owner, "ItemStaticData");
+    } else if (engine::is_a(owner, "WBP_Merchant_Item_Row_C")) {
+        const engine::StructRef row = engine::struct_prop(owner, "MerchantItem");
+        if (!engine::bool_field(row, "IsVisible").value_or(false)) return {};
+        item = engine::struct_field(row, "Item");
+    }
+    if (!item) return {};
+    // An item's data asset says which it is, as LoadCustomizationIcon tells them apart.
+    Obj data = engine::obj_field(item, "Pictos_Data");
+    if (!engine::is_a(data, "BP_DataAsset_Item_CharacterSkin_C") && !engine::is_a(data, "BP_DataAsset_Item_CharacterFace_C")) return {};
+    return engine::name_field(item, "Item_HardcodedName").value_or(std::string());
+}
+
 }  // namespace
 
-bool available() { return static_cast<bool>(picture()); }
+bool available() { return picture() || !wardrobe_item().empty(); }
 
 void speak() {
+    if (const std::string item = wardrobe_item(); !item.empty()) {
+        std::string text(core::wardrobe_look(item));
+        log::write("looks", std::format("{} -> {}", item, text.empty() ? "no description" : "described"));
+        if (text.empty()) text = strings::no_look;
+        speech::speak(text, speech::Kind::Answer);
+        return;
+    }
     Obj icon = picture();
     if (!icon) return;
     const std::string texture =

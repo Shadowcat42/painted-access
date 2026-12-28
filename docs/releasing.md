@@ -6,9 +6,10 @@ Releases are built by GitHub Actions from a version tag. Nothing is tagged witho
 
 1. In `CHANGES.md`, rename `## Unreleased` to the new version and date, for example
    `## 0.2.0 (2027-01-15)`, and put a fresh, empty `## Unreleased` above it.
-   For the first release, `## Unreleased` holds a short summary of what the mod does, and the
-   changes made on the way are under `## Before the first release`, which stays out of the release
-   notes. Bring the summary up to date first. After that release, changes go under `## Unreleased`.
+   For the first release, `## Unreleased` says only "Initial public release." (the user's call,
+   2026-12-28), and the changes made on the way are under `## Before the first release`, which stays
+   out of the release notes. After that release, every player-facing change goes under
+   `## Unreleased` as it's made: that section is the next release's notes, and what the updater shows.
 2. If a game patch came out, make sure its build is in `src/core/game_versions.h`.
 3. Commit, then tag and push the tag:
 
@@ -76,6 +77,11 @@ tools\package.ps1 -Version 0.2.0
 - At the next start, if the version is still older than `installing`, the mod says the update
   didn't install.
 - While the repository is private, GitHub answers 404, which the log records as "no releases visible".
+
+- On April 1st, once a year, the same window offers a made-up version 4.1 (`april_notes` in strings.h).
+  Every button only leads to a message that it was a joke. A real update comes first, and with the
+  check turned off there's no joke either. Dev builds show it too. To see it on another day, put `april`
+  in `paintedaccess-update-source.txt`.
 
 Testing without GitHub: put a URL in `paintedaccess-update-source.txt` in the mod's folder (plain http
 is allowed for localhost only), serving a releases list in GitHub's format. Players never have

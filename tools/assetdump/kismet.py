@@ -6,13 +6,23 @@ Each line is "offset: statement". Jumps name their target offset; the ubergraph'
 are the offsets other functions pass to ExecuteUbergraph_<name>.
 """
 import json
+import re
 import sys
 
 
 def short(obj_name):
     # "Function'WBP_X_C:ShowTooltip'" -> "ShowTooltip"; "Class'/Script/UMG.Widget'" -> "Widget"
-    s = obj_name.split("'")[1] if "'" in obj_name else obj_name
+    # The name itself can hold a quote: "Function'BP_X_C:Goblu's Call'".
+    s = obj_name[obj_name.index("'") + 1:obj_name.rindex("'")] if obj_name.count("'") > 1 else obj_name
     return s.rsplit(":", 1)[-1].rsplit(".", 1)[-1]
+
+
+plain_names = False  # the tracing tools set this: they find calls by pattern
+
+
+def fn(name):
+    """A function's name. Blueprint ones can hold anything ("Hit x1,2", "HitNormal+fx", "X (Director BP)")."""
+    return re.sub(r"\W", "_", name) if plain_names and re.search(r"[^\w ?]", name) else name
 
 
 def prop(p):
@@ -58,7 +68,7 @@ def e(x):
         return f"{dst} = {e(x.get('Expression') or x.get('Assignment') or x.get('AssignmentExpression'))}"
     if i in ("EX_FinalFunction", "EX_LocalFinalFunction", "EX_VirtualFunction", "EX_LocalVirtualFunction", "EX_CallMath"):
         f = x.get("Function") or x.get("VirtualFunctionName")
-        name = short(f.get("ObjectName", "?")) if isinstance(f, dict) else str(f)
+        name = fn(short(f.get("ObjectName", "?")) if isinstance(f, dict) else str(f))
         return f"{name}({e(x.get('Parameters', []))})"
     if i == "EX_Context" or i == "EX_ClassContext" or i == "EX_Context_FailSilent":
         return f"{e(x.get('ObjectExpression'))}.{e(x.get('ContextExpression'))}"
@@ -95,9 +105,9 @@ def e(x):
         to = f"{e(x['AssigningProperty'])} = " if x.get("AssigningProperty") else ""
         return to + "[" + e(x.get("Elements") or x.get("Values") or []) + "]"
     if i in ("EX_BindDelegate", "EX_AddMulticastDelegate", "EX_RemoveMulticastDelegate", "EX_ClearMulticastDelegate"):
-        return f"{i[3:]}({e(x.get('Delegate'))}, {x.get('FunctionName', '')}{e(x.get('ObjectTerm'))}{e(x.get('DelegateToAdd'))})"
+        return f"{i[3:]}({e(x.get('Delegate'))}, {fn(str(x.get('FunctionName') or ''))}{e(x.get('ObjectTerm'))}{e(x.get('DelegateToAdd'))})"
     if i == "EX_InstanceDelegate":
-        return f"delegate {x.get('FunctionName')}"
+        return f"delegate {fn(str(x.get('FunctionName')))}"
     # Fallback: instruction and its nested expressions.
     kids = [e(v) for k, v in x.items() if isinstance(v, (dict, list)) and k not in ("Owner",)]
     return f"{i[3:]}({', '.join(k for k in kids if k)})"

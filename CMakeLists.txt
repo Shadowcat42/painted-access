@@ -45,6 +45,7 @@ add_library(e33core STATIC
     src/core/level_north.cpp
     src/core/traversal.cpp
     src/core/navgrid.cpp
+    src/core/scout.cpp
     src/core/moving.cpp
     src/core/tile_grid.cpp
     src/core/volley.cpp
@@ -66,6 +67,7 @@ add_library(e33core STATIC
     src/core/update.cpp
     src/core/wav.cpp
     src/core/weapon_looks.cpp
+    src/core/wardrobe_looks.cpp
 )
 target_include_directories(e33core PUBLIC src)
 
@@ -75,6 +77,8 @@ add_executable(e33core_tests
     tests/test_text.cpp
     tests/test_settled_flag.cpp
     tests/test_riding.cpp
+    tests/test_travel.cpp
+    tests/test_scout.cpp
     tests/test_play_state.cpp
     tests/test_announce_gate.cpp
     tests/test_input.cpp
@@ -96,6 +100,7 @@ add_executable(e33core_tests
     tests/test_update.cpp
     tests/test_wav.cpp
     tests/test_weapon_looks.cpp
+    tests/test_wardrobe_looks.cpp
 )
 target_include_directories(e33core_tests PRIVATE third_party/doctest)
 target_link_libraries(e33core_tests PRIVATE e33core)

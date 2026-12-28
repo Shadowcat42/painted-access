@@ -34,6 +34,8 @@ enum class Cue : uint8_t {
     Boulder, BoulderPast,
     // Beach volleyball: a ball sent, a fireball, its beats as it comes, and those where the player stands in its way.
     Ball, FireBall, BallBeat, BallHere,
+    // Explore on the world map: rough ground and water beside the player, in place of the wall hum (loops).
+    WallRough, WallWater,
     Count
 };
 inline constexpr size_t kCueCount = static_cast<size_t>(Cue::Count);

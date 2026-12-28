@@ -452,6 +452,9 @@ int classify(void* fn) {
     const std::string& n = obj_name(fn);
     int id = -1;
     if (auto w = g_watch_names.find(n); w != g_watch_names.end()) id = w->second;
+    else if (outer) {
+        if (w = g_watch_names.find(obj_name(outer) + "." + n); w != g_watch_names.end()) id = w->second;
+    }
     // Discovery aid: log the first call of every game-made (Blueprint) function, and of engine
     // functions about focus or navigation, so a play session maps what passes through the hook.
     void* owner = outer;
@@ -1382,7 +1385,7 @@ bool supported_param(void* field) {
     }
     if (p.type == "StructProperty") {
         const std::string n = struct_name_of(field);
-        return n == "Vector" || n == "Rotator" || n == "LinearColor" || n == "HitResult" || n == "QualifiedFrameTime";
+        return n == "Vector" || n == "Vector2D" || n == "GameplayTag" || n == "Rotator" || n == "LinearColor" || n == "HitResult" || n == "QualifiedFrameTime";
     }
     return false;
 }
@@ -1525,6 +1528,17 @@ Call& Call::name_arg(std::string_view name, const Call& from, std::string_view o
         return *this;
     }
     std::memcpy(at, src, sizeof(uint64_t));
+    return *this;
+}
+
+Call& Call::struct_arg(std::string_view name, StructRef s) {
+    void* field = nullptr;
+    void* at = param(name, {"StructProperty"}, &field);
+    if (!at || !s || rd<void*>(field, kStructPropStructOff) != s.type) {
+        bad_arg_ = true;
+        return *this;
+    }
+    std::memcpy(at, s.data, static_cast<size_t>(describe(field).element_size));
     return *this;
 }
 
@@ -1726,7 +1740,16 @@ std::optional<Hit> Tracer::past(Call& c) {
         c.array_arg("ActorsToIgnore", ignored_buf());
         if (!c.invoke()) return std::nullopt;
         auto hit = read_hit(c);
-        if (body_channel_ < 0 || i >= 32 || !hit || !hit->blocking || !hit->actor || !hit->component || blocks_channel(hit->component)) return hit;
+        if (i >= 32 || !hit || !hit->blocking || !hit->actor) return hit;
+        if (open_) {
+            const auto it = std::find_if(open_asked_.begin(), open_asked_.end(), [&](const auto& a) { return a.first == hit->actor.p; });
+            const bool open = it != open_asked_.end() ? it->second : open_asked_.emplace_back(hit->actor.p, open_(hit->actor)).second;
+            if (open) {
+                ignored_.push_back(hit->actor.p);
+                continue;
+            }
+        }
+        if (body_channel_ < 0 || !hit->component || blocks_channel(hit->component)) return hit;
         ignored_.push_back(hit->actor.p);
         through_->push_back(ref(hit->actor));
     }

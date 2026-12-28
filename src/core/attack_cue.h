@@ -16,6 +16,7 @@ enum class HitKind : uint8_t { Normal, Jump, Gradient };
 struct TimedHit {
     float time;  // seconds into the attack's timeline
     HitKind kind;
+    std::string_view needs = {};  // the enemy's yes-or-no property without which this hit doesn't come
 };
 // The timeline's own slow motion: game speed at a time, straight lines between points, and the
 // first and last points' speeds before and after them.
@@ -24,13 +25,15 @@ struct SpeedPoint {
 };
 struct Attack {
     std::string_view name;  // the level sequence ("SEQ_Lancelier_AttackFast"), or the animation
-                            // montage an enemy's own script counts from ("ENM_Volester_AttackSlow_Montage")
+                            // montage an enemy's own script counts from ("ENM_Volester_AttackSlow_Montage"),
+                            // or one of its Blueprint timelines ("Timeline_TurretRotationWhenShooting")
     std::span<const TimedHit> hits;
     std::span<const SpeedPoint> speeds;
 };
 
 std::span<const Attack> all_attacks();  // sorted by name
 const Attack* find_attack(std::string_view name);
+std::span<const std::string_view> timeline_attacks();  // the names above that are Blueprint timelines
 
 // Real seconds the timeline takes from one of its times to another (0 if `to` is not later).
 double real_seconds(std::span<const SpeedPoint> speeds, double from, double to);

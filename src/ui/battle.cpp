@@ -1098,6 +1098,34 @@ void on_manager_event(Obj self) {
     g_manager = r;
 }
 
+void log_damage(const std::string& line) {
+    g_damage_log.insert(g_damage_log.begin(), line);
+    if (g_damage_log.size() > kDamageLogMax) g_damage_log.pop_back();
+    // Reading the log: stay on the same hit as newer ones push it down.
+    if (g_review.fighter == g_hud) ++g_review.line;
+}
+
+// The number over a fighter that was healed (WBP_JRPG_HPHealing). A hit the target absorbs has no
+// damage number, only this one, with "Absorbed" beside it (EHealReason 4). The word is said as the
+// first hit lands, even at full health; the amount follows as any heal's does, from the health.
+void on_heal_popup(Obj widget) {
+    if (engine::byte_prop(widget, "Reason").value_or(0) != 4) return;
+    Obj who = engine::obj_prop(widget, "Actor_Reference");
+    Obj stats = stats_of(who);
+    if (!stats) return;
+    std::string word = engine::text_prop(engine::obj_prop(widget, "TextBlock_SecondFeedback_Weak"), "Text").value_or("");
+    if (word.empty()) word = strings::affinities[5];
+    const std::string name = info_of(who).name;
+    core::MessageBuilder mb;
+    mb.add(name);
+    mb.add(strings::healed(format_number(engine::number_prop(widget, "HealValue").value_or(0))));
+    mb.add(word);
+    const std::string line = mb.build();
+    log::write("battle", std::format("heal popup: {}", line));
+    log_damage(line);
+    g_popups.push_back({stats.p, name, word, false, Clock::now()});
+}
+
 // The number over a fighter that was hit (WBP_HUD_DamageFeedback, one per hit). Beside it the game
 // writes how the target takes that element, from BaseTypeAffinity: "Weakness!" in its own text,
 // "Resistant", "Nullified" or "Absorbed" in another; nothing when neutral. Construct fills both
@@ -1105,6 +1133,7 @@ void on_manager_event(Obj self) {
 // an element other than Physical has its icon beside it. All of it goes to the damage log; speech
 // leaves the element out (user, 2026-12-19).
 void on_damage_popup(Obj widget) {
+    if (engine::is_a(widget, "WBP_JRPG_HPHealing_C")) return on_heal_popup(widget);
     if (!engine::is_a(widget, "WBP_HUD_DamageFeedback_C")) return;
     Obj damages = engine::obj_prop(widget, "BattleDamages");
     const int affinity = engine::byte_prop(damages, "BaseTypeAffinity").value_or(0);
@@ -1142,12 +1171,7 @@ void on_damage_popup(Obj widget) {
     mb.add(word);
     const std::string line = mb.build();
     log::write("battle", std::format("damage popup: {} (affinity {}, element {}, reason {})", line, affinity, e, reason));
-    if (!number.empty() || !word.empty()) {
-        g_damage_log.insert(g_damage_log.begin(), line);
-        if (g_damage_log.size() > kDamageLogMax) g_damage_log.pop_back();
-        // Reading the log: stay on the same hit as newer ones push it down.
-        if (g_review.fighter == g_hud) ++g_review.line;
-    }
+    if (!number.empty() || !word.empty()) log_damage(line);
     if (crit || !word.empty()) g_popups.push_back({stats.p, name, word, crit, Clock::now()});
 }
 

@@ -35,7 +35,7 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
                      {{Id::AutoMoves}, {Id::LedgeGuard}, {Id::Beacon}, {Id::CueVolume}, {Id::Directions}, {Id::ClimbGuide},
                       {Id::Explore}, {Id::ExplorePings}, {Id::ExploreWalls}, {Id::ExploreThings}, {Id::ExplorePeople}, {Id::ExploreExits},
                       {Id::ExploreWays}, {Id::ExploreEnemies}, {Id::ExploreTraversal}, {Id::ExploreBreakables}}});
-    cats_.push_back({std::string(strings::cat_assists), {{Id::WiderWindows}, {Id::PressCue}, {Id::PressLead}, {Id::StrikeReach}, {Id::StrikePing}, {Id::EnemiesStay}, {Id::Awareness}, {Id::JumpHelp}}});
+    cats_.push_back({std::string(strings::cat_assists), {{Id::WiderWindows}, {Id::PressCue}, {Id::PressLead}, {Id::StrikeReach}, {Id::StrikePing}, {Id::EnemiesStay}, {Id::Awareness}, {Id::JumpHelp}, {Id::MapTravel}}});
     // Commands, in groups by where they're used.
     struct Group {
         std::string_view name;
@@ -43,7 +43,7 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
     };
     const std::vector<Group> groups = {
         {strings::group_navigation,
-         {Command::NextItem, Command::PreviousItem, Command::NextCategory, Command::PreviousCategory, Command::WhereIsItem, Command::HideItem, Command::WhereAmI,
+         {Command::NextItem, Command::PreviousItem, Command::NextCategory, Command::PreviousCategory, Command::WhereIsItem, Command::HideItem, Command::Travel, Command::WhereAmI,
           Command::Guide, Command::AutoWalk, Command::Facing, Command::SnapCamera, Command::SnapCameraLeft,
           Command::SnapCameraRight, Command::LedgeGuard, Command::Objective}},
         {strings::group_explore, {Command::Explore, Command::DropMark, Command::DeleteMark, Command::RenameMark}},
@@ -105,6 +105,7 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::EnemiesStay: return std::string(strings::set_enemies_stay);
         case Id::Awareness: return std::string(strings::set_awareness);
         case Id::JumpHelp: return strings::set_jump_help(cfg_.button_name(Button::Cross));
+        case Id::MapTravel: return std::string(strings::set_map_travel);
         case Id::UpdateCheck: return std::string(strings::set_update_check);
         case Id::CheckNow: return std::string(strings::set_check_now);
         case Id::PadCommand:
@@ -154,6 +155,7 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::StrikePing: return onoff(cfg_.assists.strike_ping);
         case Id::EnemiesStay: return onoff(cfg_.assists.enemies_stay);
         case Id::JumpHelp: return onoff(cfg_.assists.jump_help);
+        case Id::MapTravel: return onoff(cfg_.assists.map_travel);
         case Id::Awareness: return std::string(strings::awareness_values[static_cast<size_t>(cfg_.assists.awareness)]);
         case Id::UpdateCheck: return onoff(cfg_.update_check);
         case Id::CheckNow: return {};
@@ -334,6 +336,7 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
         case Id::StrikeReach: cfg_.assists.strike_reach = !cfg_.assists.strike_reach; break;
         case Id::StrikePing: cfg_.assists.strike_ping = !cfg_.assists.strike_ping; break;
         case Id::JumpHelp: cfg_.assists.jump_help = !cfg_.assists.jump_help; break;
+        case Id::MapTravel: cfg_.assists.map_travel = !cfg_.assists.map_travel; break;
         case Id::EnemiesStay: cfg_.assists.enemies_stay = !cfg_.assists.enemies_stay; break;
         case Id::PressCue: cfg_.assists.press_cue = !cfg_.assists.press_cue; break;
         case Id::PressLead: {

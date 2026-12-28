@@ -27,6 +27,10 @@ std::optional<Version> parse_version(std::string_view text);
 // <0, 0 or >0, semantic-versioning precedence (a pre-release sorts before its release).
 int compare(const Version& a, const Version& b);
 
+// How the version is said when the mod loads: "0.1" for 0.1.0, "0.1.2", "0.2 beta 1", and for a dev
+// build "test build" with its number, if GitHub built it.
+std::string spoken_version(const Version& v);
+
 struct Asset {
     std::string name;
     std::string url;  // browser_download_url
@@ -68,7 +72,10 @@ struct State {
     std::optional<Version> installing;  // the version an update was started for
     // Found by "Check for updates now": the next start asks about it even if checking is off.
     std::optional<Version> requested;
+    std::optional<int> april;  // the last year the April 1st notes were shown
 };
+// Whether to show the April 1st notes: on that day, once a year.
+bool april_fools(int year, int month, int day, const State& s);
 State parse_state(std::string_view text);
 std::string state_text(const State& s);
 

@@ -3,6 +3,7 @@
 // him by the kind of zone he comes into (DT_WorldMapZoneTypeRestrictions). Ground in no zone counts as water
 // (BP_WorldMapZoneDetectorComponent.DefaultZoneType).
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -36,6 +37,34 @@ inline bool rideable(const std::vector<Zone>& zones, const RideSkills& s) {
         if (!rideable(z, s)) return false;
     }
     return true;
+}
+
+// Why a place on the world map can't be got to from here: what's in the way, once a way is found by leaving it out.
+enum class Past : uint8_t { None, Rough, Water, DeepWater };
+
+// The zones a search for such a way takes as open.
+inline bool left_out(Past p, Zone z) {
+    switch (p) {
+        case Past::Rough: return z == Zone::Rough;
+        case Past::Water:
+        case Past::DeepWater: return z == Zone::Rough || z == Zone::Water || z == Zone::DeepWater;
+        case Past::None: break;
+    }
+    return false;
+}
+
+// What that way has to cross, from the zones it goes through. None: nothing the player couldn't cross now, so the
+// search only found a way the map had missed.
+inline Past crossed(const std::vector<Zone>& zones, bool riding, const RideSkills& s) {
+    Past worst = Past::None;
+    for (Zone z : zones) {
+        if (riding && rideable(z, s)) continue;
+        const Past p = z == Zone::Rough ? Past::Rough : z == Zone::Water ? Past::Water : z == Zone::DeepWater ? Past::DeepWater : Past::None;
+        // On foot both waters are as far out of reach: water is the plain word.
+        worst = std::max(worst, !riding && p == Past::DeepWater ? Past::Water : p);
+    }
+    // Riding without the first of the two skills, all water is just water.
+    return riding && !s.water && worst == Past::DeepWater ? Past::Water : worst;
 }
 
 // The world map's sea: its surface (BP_FluxSurface_Coastline). Nothing solid is there; Esquie swims by wading on

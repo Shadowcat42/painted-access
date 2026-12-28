@@ -264,7 +264,7 @@ TEST_CASE("settings menu: speech switches and the sound glossary") {
     g.open();
     for (int i = 0; i < 7; ++i) g.press(MenuKey::Down);
     const auto cat = g.press(MenuKey::Confirm);
-    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 39");
+    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 41");
     g.press(MenuKey::Down);
     const auto r = g.press(MenuKey::Confirm);
     CHECK(r.play_cue == 1);
@@ -280,27 +280,30 @@ TEST_CASE("settings menu: assists start off, awareness cycles both ways") {
     CHECK_FALSE(m.config().assists.strike_reach);
     CHECK_FALSE(m.config().assists.strike_ping);
     const auto first = m.press(MenuKey::Up);
-    CHECK(first.speech == "Wider dodge and parry windows, off, 1 of 8");
+    CHECK(first.speech == "Wider dodge and parry windows, off, 1 of 9");
     const auto on = m.press(MenuKey::Confirm);
     CHECK(on.changed);
     CHECK(on.speech == "on");
     CHECK(m.config().assists.wider_windows);
-    CHECK(m.press(MenuKey::Down).speech == "Dodge and parry cue, off, 2 of 8");
-    CHECK(m.press(MenuKey::Down).speech == "Dodge and parry cue, time before the hit, 300 milliseconds, 3 of 8");
+    CHECK(m.press(MenuKey::Down).speech == "Dodge and parry cue, off, 2 of 9");
+    CHECK(m.press(MenuKey::Down).speech == "Dodge and parry cue, time before the hit, 300 milliseconds, 3 of 9");
     CHECK(m.press(MenuKey::Right).speech == "325 milliseconds");
     CHECK(m.config().assists.press_lead == 325);
-    CHECK(m.press(MenuKey::Down).speech == "Longer strike reach, off, 4 of 8");
-    CHECK(m.press(MenuKey::Down).speech == "Strike range ping, off, 5 of 8");
-    CHECK(m.press(MenuKey::Down).speech == "Enemies don't wander, off, 6 of 8");
-    CHECK(m.press(MenuKey::Down).speech == "Enemy awareness, normal, 7 of 8");
+    CHECK(m.press(MenuKey::Down).speech == "Longer strike reach, off, 4 of 9");
+    CHECK(m.press(MenuKey::Down).speech == "Strike range ping, off, 5 of 9");
+    CHECK(m.press(MenuKey::Down).speech == "Enemies don't wander, off, 6 of 9");
+    CHECK(m.press(MenuKey::Down).speech == "Enemy awareness, normal, 7 of 9");
     CHECK(m.press(MenuKey::Right).speech == "reduced");
     CHECK(m.press(MenuKey::Right).speech == "none");
     CHECK(m.press(MenuKey::Right).speech == "normal");
     CHECK(m.press(MenuKey::Left).speech == "none");
     CHECK(m.config().assists.awareness == Awareness::None);
-    CHECK(m.press(MenuKey::Down).speech == "Guide: hold X to have a jump or climb done for you, off, 8 of 8");
+    CHECK(m.press(MenuKey::Down).speech == "Guide: hold X to have a jump or climb done for you, off, 8 of 9");
     CHECK(m.press(MenuKey::Confirm).speech == "on");
     CHECK(m.config().assists.jump_help);
+    CHECK(m.press(MenuKey::Down).speech == "World map: travel to entrances you've been to, off, 9 of 9");
+    m.press(MenuKey::Confirm);
+    CHECK(m.config().assists.map_travel);
 }
 
 TEST_CASE("config text: assists read back the same") {
@@ -313,6 +316,7 @@ TEST_CASE("config text: assists read back the same") {
     c.assists.strike_ping = true;
     c.assists.enemies_stay = true;
     c.assists.jump_help = true;
+    c.assists.map_travel = true;
     c.assists.awareness = Awareness::Reduced;
     const Config r = parse_config(config_text(c));
     CHECK(r.problems.empty());
@@ -324,6 +328,7 @@ TEST_CASE("config text: assists read back the same") {
     CHECK(r.assists.strike_ping);
     CHECK(r.assists.enemies_stay);
     CHECK(r.assists.jump_help);
+    CHECK(r.assists.map_travel);
     CHECK(r.assists.awareness == Awareness::Reduced);
     CHECK(parse_config("[assists]\nenemy_awareness = None\n").assists.awareness == Awareness::None);
     const Config bad = parse_config("[assists]\nenemy_awareness = sleepy\n");
