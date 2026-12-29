@@ -120,6 +120,20 @@ the camera (`SetControlRotation`, pitch kept) to face the target, so pushing for
 (`[nav] faced the target: yaw N`); a route that bends left the camera wherever it pointed at the
 start. Guide doesn't: the player is steering then.
 
+### Walking and running (2026-12-29, played the same day)
+
+The game's Toggle Walk (`WalkAction`: Left Ctrl, L1) switches `DesiredGait` between 0 walking (175 cm/s) and 1 running (350);
+letting go of sprint before the character got up to a sprint (`IsSprintRequested` is only set by then) sets it to the pace of
+that moment, `Gait`, which standing still is walking. So a tap of sprint on the spot really turns running into walking.
+Sprinting (2) says nothing itself: said as "Running", it made a sprint out of walking sound like two changes. `pace_frame` says "Walking" / "Running"
+at once (`core::PaceWatch`; a wait of 300 ms felt like lag to the user). It reads the value each
+tick (20 ms): `SetDesiredGait` is a plain native function, so no single event marks the change, and scripts call it inside
+themselves, past our hook. `OnGaitChanged` passes the hook, but it's the actual pace: it says nothing while standing still
+and passes through walking at each start. The character's `WalkAction` event may pass (not checked: the log leaves native
+functions out), but it's only the key, not the drops after a sprint or where the game makes the character walk. Autowalk and the jump assist keep it at running and stay quiet;
+what still differs when they end is said then. A place where the game itself makes the character walk
+(`CharacterMovementDataQueue`) sets the same value, so it's said there too.
+
 ### Ledge guard
 
 Exploration only; never in battle, menus, dialogue or auto-walk. Every 30 ms it looks about 1 m
@@ -1605,7 +1619,7 @@ Built for Gestral Beach's Wipeout; the course itself and its data are in [miniga
   stick pushed; not checked here. `in the air` lines in the log show such jumps and those at the limit.
   Since 2026-12-29 the search counts it (`kRollFall`, `kRoll` 3.5 m, a guess on the safe side: Wipeout's last wheel only shows it's more
   than 1.4 m): no floor in the roll's way costs 6 m of route, none beside it 3 m. Flying Waters' 37 routes and the tower's 28 are the same.
-- **Lining up** (`core::approach_off`, 2026-12-29, not played): where the last 2 m to a running jump's take-off come in more than 20
+- **Lining up** (`core::approach_off`, 2026-12-29, played): where the last 2 m to a running jump's take-off come in more than 20
   degrees off its line (35 for a run's jump), autowalk goes back for a run-up in line with it, if there's ground for one. Decided once, 1.5 to 6 m
   before; not on wheels, platforms, in a race or for standing jumps. The log says `the way there is N degrees off its line`.
 - **Keeping to the line** (`core::push_to`): one jump at the limit ran in at 79 degrees instead of 84 and fell. It pushes
@@ -1618,7 +1632,7 @@ Built for Gestral Beach's Wipeout; the course itself and its data are in [miniga
   `stick_towards`. The upper end is taken as 1, which isn't confirmed. The player's own stick is filtered the same way.
 - **Narrow ground** (2026-12-25): autowalk comes back to the strip's middle over 1.5 m (`core::along_middle`), and the
   walked trail is kept by the middle. Before, a walk along the edge taught routes the edge.
-- **Corners of beams** (2026-12-29, log `logs/paintedaccess-wipeout-4.log`; the fix not tried yet). With the dead zone
+- **Corners of beams** (2026-12-29, log `logs/paintedaccess-wipeout-4.log`; the fix played since). With the dead zone
   allowed for, autowalk made all three beam jumps in both its runs, then fell where the sixth beam meets the seventh at a
   right angle: it turned 75 cm early, over the drop, and the route's corner, a map square's centre, led along the next
   beam's edge. `core::strip_corner` measures both strips at 1 and 2.2 m from the corner and turns where their middles cross;

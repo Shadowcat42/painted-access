@@ -24,33 +24,33 @@ struct CommandDefault {
 
 // Defaults, as the player set them up (2026-12-12; 2026-12-17: Stop dropped, since guide and
 // autowalk stop when pressed again; repeat on Circle; help unbound, as it's in the settings menu). Every button pressed with the mod button held is
-// hidden from the game, the D-pad included; left on it stays free.
+// hidden from the game, the D-pad included; left on it stays free. The keys are the player's own layout too (2026-12-29).
 constexpr std::array<CommandDefault, kCommandCount> kCommands{{
-    {"next_item", Button::R1, "]", CommandContext::World},
-    {"previous_item", Button::L1, "[", CommandContext::World},
-    {"next_category", Button::R2, "page_down", CommandContext::World},
-    {"previous_category", Button::L2, "page_up", CommandContext::World},
-    {"where_is_it", Button::Cross, "\\", CommandContext::World},
-    {"guide", Button::Square, "home", CommandContext::World},
-    {"auto_walk", Button::Triangle, "end", CommandContext::World},
+    {"next_item", Button::R1, ".", CommandContext::World},
+    {"previous_item", Button::L1, ",", CommandContext::World},
+    {"next_category", Button::R2, "]", CommandContext::World},
+    {"previous_category", Button::L2, "[", CommandContext::World},
+    {"where_is_it", Button::Cross, "/", CommandContext::World},
+    {"guide", Button::Square, "shift+/", CommandContext::World},
+    {"auto_walk", Button::Triangle, "ctrl+/", CommandContext::World},
     {"facing", Button::R3, "insert", CommandContext::World},
     {"snap_camera", Button::RStickUp, "none", CommandContext::World},
-    {"snap_camera_left", Button::RStickLeft, "none", CommandContext::World},
-    {"snap_camera_right", Button::RStickRight, "none", CommandContext::World},
+    {"snap_camera_left", Button::RStickLeft, "alt+a", CommandContext::World},
+    {"snap_camera_right", Button::RStickRight, "alt+d", CommandContext::World},
     {"ledge_guard", Button::DpadUp, "f6", CommandContext::World},
     {"objective", Button::DpadRight, "f8", CommandContext::World},
     // Reads the commands that work right now. No default chord: the settings menu's Help reads them all.
     {"help", std::nullopt, "f1", CommandContext::Everywhere},
     {"settings", Button::Options, "f2", CommandContext::Everywhere},
-    {"repeat_last", Button::Circle, "f3", CommandContext::Everywhere},
+    {"repeat_last", Button::Circle, "`", CommandContext::Everywhere},
     {"reset_speech", Button::L3, "f9", CommandContext::Everywhere},
     // Review lists, in battle and on pages with buffers: right stick left/right between fighters, up/down through a fighter's lines.
-    {"next_fighter", Button::RStickRight, "]", CommandContext::BattleAndMenu},
-    {"previous_fighter", Button::RStickLeft, "[", CommandContext::BattleAndMenu},
-    {"next_line", Button::RStickDown, "page_down", CommandContext::BattleAndMenu},
-    {"previous_line", Button::RStickUp, "page_up", CommandContext::BattleAndMenu},
+    {"next_fighter", Button::RStickRight, "ctrl+right", CommandContext::BattleAndMenu},
+    {"previous_fighter", Button::RStickLeft, "ctrl+left", CommandContext::BattleAndMenu},
+    {"next_line", Button::RStickDown, "ctrl+down", CommandContext::BattleAndMenu},
+    {"previous_line", Button::RStickUp, "ctrl+up", CommandContext::BattleAndMenu},
     // The current character's gauge (Overcharge, Stains, Stance...). HP and AP are at the end.
-    {"mechanic", Button::Triangle, "end", CommandContext::Battle},
+    {"mechanic", Button::Triangle, "g", CommandContext::Battle},
     // Explore mode. Right stick down is the last free world chord; marks are named by typing, so
     // their commands are on the keyboard (bind a button in the settings menu if wanted).
     {"explore", Button::RStickDown, "l", CommandContext::World},
@@ -64,8 +64,8 @@ constexpr std::array<CommandDefault, kCommandCount> kCommands{{
     // How much the player has of what the open page spends (review.cpp).
     {"resource", Button::Cross, "\\", CommandContext::Menu},
     // The current character's, in battle.
-    {"hp", Button::Cross, "\\", CommandContext::Battle},
-    {"ap", Button::Square, "home", CommandContext::Battle},
+    {"hp", Button::Cross, "h", CommandContext::Battle},
+    {"ap", Button::Square, "m", CommandContext::Battle},
     // The level, the nearest place with a name, and the ways on from here (places.cpp).
     {"where_am_i", Button::DpadLeft, "n", CommandContext::World},
     // What the focused weapon, outfit or haircut looks like (looks.cpp).

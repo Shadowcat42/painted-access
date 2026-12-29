@@ -527,3 +527,35 @@ TEST_CASE("narrow ground: turned in a little at the very side") {
     CHECK(e33::core::lean_in(-1, 70) * 180 / 3.14159265 == doctest::Approx(6));
     CHECK(e33::core::lean_in(0.9, 70) > 0);
 }
+
+TEST_CASE("the pace is said as soon as it changes") {
+    PaceWatch w;
+    auto after = [&](bool walking, uint64_t from, bool quiet = false) {
+        std::optional<bool> said;
+        for (uint64_t t = from; t < from + 1000; t += 33)
+            if (const auto s = w.frame(walking ? 0 : 1, quiet, t)) {
+                CHECK(!said);  // once
+                said = s;
+            }
+        return said;
+    };
+    CHECK(!after(false, 1000));  // running from the start: nothing new
+    CHECK(after(true, 2000) == true);
+    CHECK(!after(true, 3000));
+    CHECK(after(false, 4000) == false);
+    CHECK(w.frame(0, false, 5000) == true);  // at once
+    CHECK(!w.frame(0, false, 5033));
+    CHECK(!w.frame(2, false, 5066));  // a sprint out of walking and back into it: nothing new
+    CHECK(!w.frame(0, false, 5100));
+    CHECK(!w.frame(2, false, 5133));
+    CHECK(w.frame(1, false, 5166) == false);  // it left running behind
+    CHECK(!w.frame(2, false, 5200));
+    CHECK(w.frame(0, false, 5233) == true);  // sprint let go of standing still: the game goes to walking
+    CHECK(w.frame(1, false, 5266) == false);
+    CHECK(!after(true, 7000, true));  // autowalk
+    CHECK(after(true, 8000) == true);  // still so when it ends
+    CHECK(!after(false, 9000, true));
+    CHECK(after(false, 10000) == false);
+    w.reset();
+    CHECK(after(true, 11000) == true);  // walking from the start
+}

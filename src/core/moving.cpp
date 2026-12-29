@@ -341,6 +341,22 @@ P3 along_middle(const P3& feet, double dx, double dy, const P3& aim) {
     return {feet.x + ux * ahead - uy * side, feet.y + uy * ahead + ux * side, feet.z + (aim.z - feet.z) * ahead / d};
 }
 
+std::optional<bool> PaceWatch::frame(int gait, bool quiet, uint64_t now_ms) {
+    const bool walking = gait == 0;
+    if (quiet || gait == 2 || (known_ && walking == said_)) {
+        since_ = 0;
+        return std::nullopt;
+    }
+    if (!since_) since_ = now_ms;
+    if (!known_ && now_ms - since_ < kSettle) return std::nullopt;
+    since_ = 0;
+    // Running is what the game starts with, so only walking is news at first.
+    const bool news = known_ || walking;
+    known_ = true;
+    said_ = walking;
+    return news ? std::optional(walking) : std::nullopt;
+}
+
 Push after_dead_zone(double x, double y, double dead) {
     dead = std::clamp(dead, 0.0, 0.9);
     auto axis = [&](double v) { return std::fabs(v) <= dead ? 0.0 : std::copysign((std::fabs(v) - dead) / (1 - dead), v); };

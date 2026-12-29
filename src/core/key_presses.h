@@ -45,4 +45,28 @@ private:
     std::array<bool, 256> down_{};
 };
 
+// The screen reader's keys: Caps Lock, Insert, and whatever goes down while one is held. The mod's hook hears a key
+// before the screen reader's does, so in the mod's menus, which take every key, NVDA's commands were dead (2026-12-29).
+class ReaderKeys {
+public:
+    static bool is_modifier(int vk) { return vk == 0x14 || vk == 0x2D; }
+    // Each press, repeat and release as the hook hears it. True: it's for the screen reader, let it through. One that went
+    // through goes on doing so until it's let go, also after the modifier. `take_insert`: the menu waits for a key to
+    // bind, which Insert can be.
+    bool pass(int vk, bool down, bool take_insert) {
+        if (vk < 0 || vk > 255) return false;
+        bool& through = through_[static_cast<size_t>(vk)];
+        if (!down) {
+            const bool was = through;
+            through = false;
+            return was;
+        }
+        if (!through) through = is_modifier(vk) ? !(vk == 0x2D && take_insert) : through_[0x14] || through_[0x2D];
+        return through;
+    }
+
+private:
+    std::array<bool, 256> through_{};
+};
+
 }  // namespace e33::core

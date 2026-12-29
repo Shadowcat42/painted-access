@@ -195,19 +195,19 @@ TEST_CASE("settings menu: the mod button cancels a capture; Square or Backspace 
 }
 
 TEST_CASE("settings menu: keys are captured, checked and swapped") {
-    auto m = in_group(7, 0);  // keyboard commands, navigation: next item (])
+    auto m = in_group(7, 0);  // keyboard commands, navigation: next item (.)
     CHECK(m.press(MenuKey::Confirm).speech == "Press a key for Next item. Escape cancels, Backspace unbinds.");
     CHECK(m.key(0x0D).speech == "That key can't be used. Press another, or Escape.");  // Enter
     CHECK(m.key(0x26).speech == "Arrows need Control, Alt or Shift. Press another, or Escape.");
     CHECK(m.key(0x26 | kKeyCtrl).speech == "Control Up Arrow");
     CHECK(parse_config(config_text(m.config())).keys[0] == (0x26 | kKeyCtrl));
     m.press(MenuKey::Confirm);
-    m.key(0xDD);
+    m.key(0xBE);
     m.press(MenuKey::Confirm);
     CHECK(m.capture() == Capture::Key);
-    const auto r = m.key(0xDB);  // [, previous item's
-    CHECK(r.speech == "left bracket, Previous item now on right bracket");
-    CHECK(m.config().keys[idx(Command::PreviousItem)] == 0xDD);
+    const auto r = m.key(0xDB);  // [, previous category's
+    CHECK(r.speech == "left bracket, Previous category now on period");
+    CHECK(m.config().keys[idx(Command::PreviousCategory)] == 0xBE);
     m.press(MenuKey::Confirm);
     CHECK(m.key(0x08).speech == "unbound");
     CHECK(m.config().keys[0] == 0);
@@ -236,7 +236,7 @@ TEST_CASE("config text: what the menu writes reads back the same") {
     c.pad[idx(Command::Explore)].reset();  // right stick down's default
     c.pad[idx(Command::Help)] = Chord(Button::DpadLeft, true);
     c.read_dialogue = false;
-    c.keys[idx(Command::Settings)] = 'M';
+    c.keys[idx(Command::Settings)] = 'Y';
     const Config r = parse_config(config_text(c));
     CHECK(r.problems.empty());
     CHECK(r.names == ButtonNames::Xbox);

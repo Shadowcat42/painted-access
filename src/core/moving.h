@@ -126,6 +126,22 @@ struct Push {
     double x = 0, y = 0;
 };
 Push through_dead_zone(double x, double y, double dead);
+// The pace the game is set to, walking or running: it changes with Toggle Walk, and by itself when sprint is let go of at
+// a slow moment. Nothing on the screen says so but the slower character.
+class PaceWatch {
+public:
+    // `gait`: the pace wanted now, 0 walking, 1 running, 2 sprinting. Sprinting is the player's own hold, so it says nothing;
+    // what counts is the pace it leaves behind, which can be either. `quiet`: not the time to say it (autowalk sets the pace itself, a scene, a menu);
+    // what differs by the end of that is said then. True for walking, false for running, when there's something to say.
+    std::optional<bool> frame(int gait, bool quiet, uint64_t now_ms);
+    void reset() { known_ = false; since_ = 0; }  // another character: its pace is where we start from
+
+private:
+    static constexpr uint64_t kSettle = 300;  // only for a character just come into: a change after that is said at once
+    bool known_ = false, said_ = false;
+    uint64_t since_ = 0;
+};
+
 // What the game makes of a stick at (x, y): each axis by itself, nothing within `dead` of its middle. And the stick
 // that leaves it with (x, y).
 Push after_dead_zone(double x, double y, double dead);

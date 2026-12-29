@@ -5353,6 +5353,24 @@ void balance_frame(const Me& m) {
     audio::set_loop(kBalanceSlot, audio::Cue::Balance, b.gain, pan_for(side - m.yaw), b.pitch);
 }
 
+// Says when the game goes over to walking or back, by the pace it wants: the pace it has also passes through walking each
+// time the character sets off. Autowalk and the jump assist put it back to running themselves (keep_running).
+void pace_frame(const Me& m) {
+    static core::PaceWatch watch;
+    static engine::Ref who;
+    if (m.riding) return;
+    if (const engine::Ref me = engine::ref(m.pawn); !(who == me)) {
+        who = me;
+        watch.reset();
+    }
+    const auto pace = engine::byte_prop(m.pawn, "DesiredGait");  // EALSGait: walking, running, sprinting
+    if (!pace) return;
+    const auto say = watch.frame(*pace, g_r.walking || m.custom || m.falling || !beacon_allowed(m), now_ms());
+    if (!say) return;
+    log::write("nav", std::format("the game's pace: {}, speed {:.0f}", *say ? "walking" : "running", speed(m)));
+    speech::speak(strings::pace(*say), speech::Kind::Event);
+}
+
 void guard_frame(const Me& m) {
     const uint64_t now = now_ms();
     if (now - g_guard_last < 30) return;
@@ -6492,6 +6510,8 @@ void frame() {
     engine::set_stage("nav: ledge guard");
     if (slow_tick) balance_frame(*m);
     if (slow_tick) guard_frame(*m);
+    engine::set_stage("nav: pace");
+    if (slow_tick) pace_frame(*m);
     engine::set_stage("nav: camera watch");
     if (slow_tick) camera_watch_frame(*m);
     engine::set_stage("nav: interact watch");

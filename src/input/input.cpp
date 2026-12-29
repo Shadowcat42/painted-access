@@ -494,6 +494,8 @@ std::string typed_char(const KBDLLHOOKSTRUCT* k) {
     return len > 0 ? std::string(out, static_cast<size_t>(len)) : std::string();
 }
 
+core::ReaderKeys g_reader_keys;  // the hook thread's
+
 LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
     if (code == HC_ACTION) {
         const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lparam);
@@ -505,6 +507,9 @@ LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
         const bool passes = (k->flags & LLKHF_INJECTED) || alt || vk == VK_LWIN || vk == VK_RWIN ||
                             vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU;
         const bool injected = k->flags & LLKHF_INJECTED;
+        const bool reader = !injected && g_reader_keys.pass(static_cast<int>(vk), down, g_key_capture.load());
+        // NVDA+Ctrl+Up is NVDA's, whatever Ctrl+Up is bound to. A modifier alone can still be a command's key.
+        const bool with_reader = reader && !core::ReaderKeys::is_modifier(static_cast<int>(vk));
         // Let go before it counted as a hold: the player's own jump.
         if (!down && !injected && g_key_blocked[vk].load() && static_cast<int>(vk) == g_jump_key.load() && g_jump_down_at.exchange(0)) g_jump_tapped = true;
         if (g_key_blocked[vk].load()) {
@@ -512,20 +517,20 @@ LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
             else if (g_menu_on.load() && vk >= VK_LEFT && vk <= VK_DOWN) push_menu({false, Button{}, static_cast<int>(vk)});
             return 1;
         }
-        if (down && !passes && g_menu_on.load() && game_in_front()) {
+        if (down && !passes && !reader && g_menu_on.load() && game_in_front()) {
             g_key_blocked[vk] = true;
             speech::note_input(true);
             push_menu({false, Button{}, static_cast<int>(vk), false, typed_char(k), held_mods()});
             return 1;
         }
         // Only as it goes down: one already held when Ctrl joins it is the game's, which must hear it let go.
-        if (down && !(k->flags & LLKHF_INJECTED) && !g_menu_on.load() && !(GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) &&
+        if (down && !injected && !with_reader && !g_menu_on.load() && !(GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) &&
             bound_combination(vk) && game_in_front()) {
             g_key_blocked[vk] = true;
             speech::note_input(true);
             return 1;
         }
-        if (down && !passes && g_jump_armed.load() && static_cast<int>(vk) == g_jump_key.load() && !(GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) && game_in_front()) {
+        if (down && !passes && !with_reader && g_jump_armed.load() && static_cast<int>(vk) == g_jump_key.load() && !(GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) && game_in_front()) {
             g_key_blocked[vk] = true;
             g_jump_down_at = GetTickCount64();
             speech::note_input(true);

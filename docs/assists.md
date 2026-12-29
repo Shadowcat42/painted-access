@@ -198,7 +198,7 @@ autowalk's own code does that one move (`g_r.assist`), then control returns once
 move nothing is held back, so running jumps aren't late. Tap or hold makes no difference to the game's jump
 (always 96-99 cm), so nothing is lost by it. A stick already pushed towards the jump doesn't cancel it;
 letting go and pushing again does. The route isn't replanned meanwhile. The jump key does the
-same (2026-12-29, not played): the keyboard hook keeps the press from the game and, let go early, the mod presses the key itself for 80 ms.
+same (2026-12-29, played): the keyboard hook keeps the press from the game and, let go early, the mod presses the key itself for 80 ms.
 
 **In play (2026-12-24):** 8 holds on the Sanctuary's cage climb, 7 done; it got the player to the top. The miss was a
 sprint jump pressed as the feet left the edge (`takeoff_lead` in nav_route.cpp now allows for the frame rate; not

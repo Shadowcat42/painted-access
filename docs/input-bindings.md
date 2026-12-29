@@ -37,6 +37,10 @@ D-pad left is "where am I" (2026-12-23); an ini that already has another command
 "where am I" then has only its key. In the settings menu the commands are grouped: Navigation, Explore
 and marks, Battle and menu pages, General.
 
+The keyboard's defaults are the player's own layout too, since 2026-12-29 (an ini keeps the keys it has). Only the camera
+turns differ: the player had Shift+A and Shift+D, but with Left Shift held to sprint, the game's default, those turn instead of
+stepping sideways. Alt is free: Left Alt is `StanceAction` in `IMC_Default`, and the character's script for it is empty. Ctrl+`/` also toggles the game's walk while that's on Left Ctrl; autowalk sets running back.
+
 **Held buttons (2026-12-25, the user's idea).** With Select held, a button pressed and the same button held for half a
 second (`core::kChordHoldMs`) are two bindings (`core::Chord`), and any command can be on either: `hide_item = hold cross`.
 A button that has a held command where the player is (`tell_holdable`) acts when let go, or when Select is; every other
@@ -63,27 +67,27 @@ there later); the log has "[input] nothing to do here for ...".
 
 | Command | Controller (hold Select, then) | Keyboard |
 |---|---|---|
-| next item / previous item (while aiming in the world: next / previous target in reach) | R1 / L1 | `]` / `[` |
-| next category / previous category | R2 / L2 | Page Down / Page Up |
-| where is it (selected item's distance and direction) | X | `\` |
-| guide me (spoken turns along the path; again to stop) | Square | Home |
-| autowalk (again to stop) | Triangle | End |
+| next item / previous item (while aiming in the world: next / previous target in reach) | R1 / L1 | `.` / `,` |
+| next category / previous category | R2 / L2 | `]` / `[` |
+| where is it (selected item's distance and direction) | X | `/` |
+| guide me (spoken turns along the path; again to stop) | Square | Shift+`/` |
+| autowalk (again to stop) | Triangle | Ctrl+`/` |
 | where am I: level, nearest used flag, ways on in sight | D-pad left | `N` |
 | facing (compass) | R3 | Insert |
 | snap camera to compass | right stick up | none |
-| snap camera left / right (next compass point) | right stick left / right | none |
+| snap camera left / right (next compass point) | right stick left / right | Alt+A / Alt+D |
 | ledge guard on/off | D-pad up | F6 |
 | objective (story point) | D-pad right | F8 |
 | settings menu (anywhere) | Start | F2 |
 | help (anywhere): the commands that work right now; the settings menu's last entry reads them all | none | F1 |
-| repeat last line (anywhere); includes conversation and subtitle lines turned off in settings | Circle | F3 |
+| repeat last line (anywhere); includes conversation and subtitle lines turned off in settings | Circle | `` ` `` |
 | buttons on this screen (anywhere): every prompt the game shows there | D-pad down | F7 |
 | reset speech | L3 | F9 |
-| next / previous fighter, in battle (review lists); next / previous section on the victory screen and the menu pages (character, skills, skill tree, pictos) | right stick right / left | `]` / `[` |
-| next / previous detail of that fighter, or line of that section | right stick down / up | Page Down / Page Up |
-| HP, in battle: the current character's; on an enemy's turn, each party member's | X | `\` |
-| AP, in battle: the same way, then the party's gradient charges | Square | Home |
-| character gauge, in battle: the same way (Overcharge, Stains, Stance, Charges, Rank, Mask) | Triangle | End |
+| next / previous fighter, in battle (review lists); next / previous section on the victory screen and the menu pages (character, skills, skill tree, pictos) | right stick right / left | Ctrl+Right / Ctrl+Left |
+| next / previous detail of that fighter, or line of that section | right stick down / up | Ctrl+Down / Ctrl+Up |
+| HP, in battle: the current character's; on an enemy's turn, each party member's | X | H |
+| AP, in battle: the same way, then the party's gradient charges | Square | M |
+| character gauge, in battle: the same way (Overcharge, Stains, Stance, Charges, Rank, Mask) | Triangle | G |
 | what you have to spend, on the menu pages with buffers: see below | X | `\` |
 | describe the focused weapon, outfit or haircut: what it looks like (`src/ui/looks.cpp`) | Square | Home |
 | explore sounds on/off (wall hum and pings; docs/navigation.md, Explore mode) | right stick down | L |
@@ -148,6 +152,12 @@ if none is bound the plain key's command runs, so holding Shift to run changes n
 modifier. Alt+F4, Ctrl+Alt+Delete and Shift with a numpad digit are refused. The keyboard hook keeps the key of a bound
 combination from the game everywhere, also where its command rests, but only when it goes down with the modifier held
 already: one the game has seen go down must be seen let go. The modifiers themselves reach the game (Left Ctrl is Toggle Walk by default).
+
+## The screen reader's keys (2026-12-29, played the same day)
+
+In the mod's menus and text prompts the keyboard hook takes every key, and it runs before NVDA's. Caps Lock, Insert and whatever goes
+down with them are let through (`core::ReaderKeys`), there and past bound combinations and the jump assist's held key.
+While the menu waits for a key to bind, Insert is taken: it can be one. Ctrl and Shift alone stay the menu's.
 
 ## The player's own bindings
 

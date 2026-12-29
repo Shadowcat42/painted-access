@@ -63,7 +63,10 @@ TEST_CASE("defaults: Share is the mod button, PlayStation names") {
     CHECK(c.commands_for_button(Button::DpadDown) == std::vector{Command::ScreenButtons});
     CHECK(c.commands_for_button(Button::Circle) == std::vector{Command::RepeatLast});
     CHECK(c.commands_for_button(Button::Share).empty());
-    CHECK(c.commands_for_key(0xDD) == std::vector{Command::NextItem, Command::NextFighter});  // ], world and battle
+    CHECK(c.commands_for_key(0xBE) == std::vector{Command::NextItem});  // period
+    CHECK(c.commands_for_key(0xDD) == std::vector{Command::NextCategory});  // ]
+    CHECK(c.commands_for_key(0x27 | kKeyCtrl) == std::vector{Command::NextFighter});
+    CHECK(c.commands_for_key('H') == std::vector{Command::RenameMark, Command::Hp});  // world and battle
     // The battle review lists are on the right stick; the mod cue is off.
     CHECK(c.commands_for_button(Button::RStickRight) == std::vector{Command::SnapCameraRight, Command::NextFighter});  // world and battle
     CHECK(c.commands_for_button(Button::RStickUp) == std::vector{Command::SnapCamera, Command::PreviousLine});  // world and battle
@@ -72,7 +75,10 @@ TEST_CASE("defaults: Share is the mod button, PlayStation names") {
     CHECK(c.commands_for_button(Button::Cross) == std::vector{Command::WhereIsItem, Command::Resource, Command::Hp});
     CHECK(c.commands_for_button(Button::Square) == std::vector{Command::Guide, Command::Ap, Command::Describe});
     CHECK(c.commands_for_button(Button::Triangle) == std::vector{Command::AutoWalk, Command::Mechanic});
-    CHECK(c.commands_for_key(0xDC) == std::vector{Command::WhereIsItem, Command::Resource, Command::Hp});  // backslash
+    CHECK(c.commands_for_key(0xBF) == std::vector{Command::WhereIsItem});  // slash, and with Shift and Ctrl
+    CHECK(c.commands_for_key(0xBF | kKeyShift) == std::vector{Command::Guide});
+    CHECK(c.commands_for_key(0xBF | kKeyCtrl) == std::vector{Command::AutoWalk});
+    CHECK(c.commands_for_key(0xDC) == std::vector{Command::Resource});  // backslash
     CHECK(c.problems.empty());
 }
 
@@ -96,7 +102,7 @@ TEST_CASE("rebinding, Xbox aliases, unbinding, and ; as a key") {
     const Config c = parse_config(
         "[controller]\nmod_button = back\nhold_ms = 120\n"
         "[controller_commands]\nnext_item = rb\nfacing = none\nguide = right_stick_down\n"
-        "[keyboard_commands]\nprevious_category = ;\nhelp = F4\nnext_item = Page Down\n");
+        "[keyboard_commands]\nprevious_category = ;\nhelp = F4\nnext_item = ]\nnext_line = ]\n");
     CHECK(c.mod_button == Button::Share);
     CHECK(c.hold_ms == 120);
     CHECK(c.commands_for_button(Button::R1) == std::vector{Command::NextItem});
@@ -104,8 +110,8 @@ TEST_CASE("rebinding, Xbox aliases, unbinding, and ; as a key") {
     CHECK(c.commands_for_button(Button::RStickDown) == std::vector{Command::Guide, Command::NextLine});
     CHECK(c.commands_for_key(0xBA) == std::vector{Command::PreviousCategory});
     CHECK(c.commands_for_key(0x73) == std::vector{Command::Help});
-    // next_item took Page Down from next_category, which is listed after it, so that one loses it.
-    CHECK(c.commands_for_key(0x22) == std::vector{Command::NextItem, Command::NextLine});
+    // next_item took ] from next_category, which is listed after it, so that one loses it.
+    CHECK(c.commands_for_key(0xDD) == std::vector{Command::NextItem, Command::NextLine});
     CHECK(c.keys[static_cast<size_t>(Command::NextCategory)] == 0);
     // And guide took right stick down from explore, listed after it.
     CHECK_FALSE(c.pad[static_cast<size_t>(Command::Explore)]);

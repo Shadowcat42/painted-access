@@ -75,6 +75,9 @@ press another button. A quick tap of Select still does what it does in the game.
 DualShock 4 without Steam Input, clicking the touchpad works as Select too. On the keyboard,
 the mod's keys work by themselves.
 
+Left Control switches between walking and running (Toggle Walk). That's the game's default. You might want to move it, in
+the game's settings: Controls, Edit Bindings. On a controller it's on L1.
+
 The mod uses PlayStation button names. To hear Xbox names, open the mod's settings, Speech.
 
 **Anywhere**
@@ -82,7 +85,7 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 | Command | Hold Select and press | Keyboard |
 |---|---|---|
 | Mod settings; every command can be changed there | Start | F2 |
-| Say the last line again | Circle | F3 |
+| Say the last line again | Circle | `` ` `` (left of 1) |
 | Buttons the game shows on this screen | D-pad down | F7 |
 | Help: the commands that work where you are | none | F1 |
 | Reset speech | L3 | F9 |
@@ -91,15 +94,16 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 
 | Command | Hold Select and press | Keyboard |
 |---|---|---|
-| Next or previous item; while aiming, next or previous target | R1 or L1 | `]` or `[` |
-| Next or previous category | R2 or L2 | Page Down or Page Up |
-| Where is the selected item | X | `\` |
-| Guide me to it (again to stop) | Square | Home |
-| Walk me to it (again to stop) | Triangle | End |
+| Next or previous item; while aiming, next or previous target | R1 or L1 | period or comma |
+| Next or previous category | R2 or L2 | `]` or `[` |
+| Where is the selected item | X | `/` |
+| Guide me to it (again to stop) | Square | Shift+`/` |
+| Walk me to it (again to stop) | Triangle | Ctrl+`/` |
 | Current objective, and select the way to it | D-pad right | F8 |
 | Where am I: the nearest place with a name, and the ways on from here | D-pad left | N |
 | Which way am I facing | R3 | Insert |
-| Turn the camera to a compass point | right stick up, left or right | none |
+| Turn the camera to the nearest compass point | right stick up | none |
+| Turn the camera to the next compass point, left or right | right stick left or right | Alt+A or Alt+D |
 | Ledge guard on or off | D-pad up | F6 |
 | Explore sounds on or off | right stick down | L |
 | Make, rename or delete a mark | none | K, H or J |
@@ -115,13 +119,13 @@ marks. With explore sounds on, a fork plays a sound towards each way on that's i
 
 | Command | Hold Select and press | Keyboard |
 |---|---|---|
-| Next or previous fighter, or section | right stick right or left | `]` or `[` |
-| Next or previous line | right stick down or up | Page Down or Page Up |
+| Next or previous fighter, or section | right stick right or left | Ctrl+Right or Ctrl+Left |
+| Next or previous line | right stick down or up | Ctrl+Down or Ctrl+Up |
 | In menus: how much you have to spend (Chroma, points, materials) | X | `\` |
 | In menus, on a weapon, outfit or haircut: what it looks like | Square | Home |
-| In battle: the current character's HP | X | `\` |
-| In battle: their AP, and the party's gradient charges | Square | Home |
-| In battle: their own gauge | Triangle | End |
+| In battle: the current character's HP | X | H |
+| In battle: their AP, and the party's gradient charges | Square | M |
+| In battle: their own gauge | Triangle | G |
 
 In free aim in battle, next and previous fighter pick the enemy, and next and previous line the
 spot on it to aim at.

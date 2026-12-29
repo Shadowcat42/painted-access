@@ -486,6 +486,8 @@ inline std::string enemy_count(std::string_view name, int n) { return n > 1 ? st
 // The scanner's height: "18 metres up", "6 metres down".
 inline std::string height(int m, bool up) { return std::format("{} {}", metres(m), up ? "up" : "down"); }
 inline std::string facing(std::string_view compass) { return std::format("Facing {}", compass); }
+// The game's pace changed (its Toggle Walk).
+inline std::string_view pace(bool walking) { return walking ? "Walking" : "Running"; }
 // The game holds the camera still (Lost Woods): it can't be turned.
 inline constexpr std::string_view fixed_camera = "Fixed camera";
 inline std::string facing(std::string_view compass, bool fixed) {

@@ -33,7 +33,8 @@ TEST_CASE("key presses: with the default keys, no command is shadowed by another
     for (size_t i = 0; i < kCommandCount; ++i) {
         if (!c.keys[i]) continue;
         KeyPresses k;
-        CHECK(has(k.update(c.keys, 0, [&](int vk) { return vk == c.keys[i]; }), static_cast<Command>(i)));
+        const int key = key_code(c.keys[i]);
+        CHECK(has(k.update(c.keys, c.keys[i] & ~key, [&](int vk) { return vk == key; }), static_cast<Command>(i)));
     }
 }
 
@@ -55,4 +56,27 @@ TEST_CASE("key presses: a combination takes the key; without one, the plain key 
     KeyPresses k;
     CHECK(k.update(keys, 0, down).empty());
     CHECK(k.update(keys, kKeyCtrl, down).empty());
+}
+
+TEST_CASE("the screen reader's keys go through the mod's menus") {
+    constexpr int caps = 0x14, insert = 0x2D, t = 'T', down_arrow = 0x28;
+    ReaderKeys r;
+    CHECK(!r.pass(down_arrow, true, false));  // the menu's
+    CHECK(!r.pass(down_arrow, false, false));
+    for (const int modifier : {caps, insert}) {
+        CHECK(r.pass(modifier, true, false));
+        CHECK(r.pass(t, true, false));
+        CHECK(r.pass(modifier, false, false));
+        CHECK(r.pass(t, true, false));  // still repeating after the modifier: its release has to arrive too
+        CHECK(r.pass(t, false, false));
+        CHECK(!r.pass(t, true, false));  // a new press is the menu's again
+        CHECK(!r.pass(t, false, false));
+    }
+    // Waiting for a key to bind: Insert can be one, Caps Lock can't.
+    CHECK(!r.pass(insert, true, true));
+    CHECK(!r.pass(t, true, true));
+    CHECK(!r.pass(insert, false, true));
+    CHECK(!r.pass(t, false, true));
+    CHECK(r.pass(caps, true, true));
+    CHECK(r.pass(t, true, true));
 }

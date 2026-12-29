@@ -7,20 +7,29 @@ Player-facing changes, newest first.
 ## 0.2.0 (2026-12-29)
 
 This release is mostly about playing on the keyboard. It also adds autoaim, reads the game's rebinding pages and setting
-descriptions, and makes narrow beams and spinning wheels easier. What hasn't been tried in the game yet is listed at the end.
+descriptions, and makes narrow beams and spinning wheels easier.
 
 ### Keyboard
 
+Blame the mod developer for not doing this before. He forgot, because he's primarily a controller boy.
+
 - Autowalk works on the keyboard with no controller connected. Before, it said it was walking and stood still. Pressing one of your
   movement keys cancels it, as pushing the stick does.
-- The review lists work on the keyboard: right and left bracket between fighters or sections, Page Down and Page Up
-  through the details. The keys for HP, AP, the character gauge, what a page spends, and descriptions had the same fault: each is
-  shared with a command for exploring, and only that one got the press.
+- New default keys. Period and comma step through items, right and left bracket through categories. Slash says where the selected
+  item is, Shift+Slash guides you to it and Ctrl+Slash walks you there. Ctrl with the arrows moves through the review
+  lists. In battle, H is HP, M is AP and G is the character's gauge. Alt+A and Alt+D turn the camera to the next compass point,
+  and the key left of 1 repeats the last line. If you're updating, you keep the keys you have; to get these, delete the
+  [keyboard_commands] part of `paintedaccess.ini`.
+- The review lists work on the keyboard. Their keys, and the ones for HP, AP, the character gauge, what a page spends, and
+  descriptions, did nothing before: each was shared with a command for exploring, and only that one got the press.
 - The mod's keyboard commands can use Control, Alt and Shift with a key, arrows included: Control Up Arrow, say. Set them in the
   mod's settings, Keyboard commands. The game doesn't get the key of such a combination, but it does get Control, Alt or
   Shift themselves, so check what you have on those.
 - The ledge guard holds back your movement keys at a drop, as it does the stick: keep holding for two seconds to go over, or press
   another direction to walk along the edge.
+- The mod says "Walking" and "Running" when the game switches between them. Its Toggle Walk is on Left Control (and L1) by
+  default. You might want to move it.
+- NVDA's own commands work while the mod's settings are open. The mod took every key there, Caps Lock and Insert included.
 - If you have the jump assist on, holding your jump key does the jump or climb that guide names. A tap is still your own jump.
 
 ### Buttons and settings
@@ -57,16 +66,6 @@ descriptions, and makes narrow beams and spinning wheels easier. What hasn't bee
 - Autowalk lines up with a running jump before it takes off, if the way there comes in at an angle.
 - After a long fall the character rolls on several metres. Routes now jump where there's floor to roll on, when they can.
 - Autowalk no longer drops to walking pace after a sprint, or changes its route in the middle of a jump or a run-up.
-
-### Not tried in the game yet
-
-These are built and pass the mod's own tests, but nobody has played with them. Please report anything odd.
-
-- Autoaim outside battle, and big targets staying in the list there.
-- On the keyboard: cancelling autowalk with a movement key, its running and jumping with no controller connected, and the
-  keys for HP, AP and the character gauge in battle.
-- The latest changes to the ledge guard, on beams and at sprint jumps.
-- Autowalk lining up before a running jump.
 
 ## 0.1.0 (2026-12-28)
 
