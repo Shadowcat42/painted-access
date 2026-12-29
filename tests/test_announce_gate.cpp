@@ -88,6 +88,11 @@ TEST_CASE("repeat and reset") {
 TEST_CASE("strings helpers") {
     CHECK(e33::strings::position(1, 7) == "2 of 7");
     CHECK(e33::strings::percent(80) == "80 percent");
+    CHECK(e33::strings::charge_cost("1") == "1 gradient charge");
+    CHECK(e33::strings::charge_cost("3") == "3 gradient charges");
+    CHECK(e33::strings::gradient_gauge(1, 3, 40) == "Gradient charges 1 of 3, next 40 percent");
+    CHECK(e33::strings::gradient_gauge(3, 3, 100) == "Gradient charges 3 of 3");
+    CHECK(e33::strings::gradient_gained(2, 3) == "Gradient charge gained, 2 of 3");
 }
 
 TEST_CASE("version table lookup") {

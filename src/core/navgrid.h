@@ -38,6 +38,9 @@ double flat_distance(const P3& a, const P3& b);
 // to. Being merely "beyond" it isn't enough: after a stall the detour's first waypoints all lie
 // within 2 m, and that skipped the whole detour, straight back into the gap (Lumière, 2026-12-14).
 bool on_next_leg(const P3& feet, const P3& wp, const P3& next);
+// Ground buried just under a floor the body stands on (landscape under a low rock): the body check begins a step up, so
+// it passes over the upper one and finds room. `upper`: the lowest floor found above it so far.
+inline bool buried(double upper, double ground, double step) { return upper - ground <= step + 5; }
 
 enum class Move : uint8_t { Walk, Drop, Mantle, Jump, SprintJump, ShortJump, Ladder, Rope, Grapple, Climb, Door, Ride,
                             Platform };  // Platform: carried across by one that goes to and fro on its own

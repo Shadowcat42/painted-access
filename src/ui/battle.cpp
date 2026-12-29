@@ -14,6 +14,7 @@
 #include <format>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "core/message.h"
@@ -34,6 +35,7 @@ engine::Ref g_hud;
 
 engine::Ref g_turn_char;
 int32_t g_turn_count = -1;
+int g_gradient_charges = -1;  // the party's, as last seen this battle; -1 before the first look
 // Noise control: the target (everyone in it, for a skill that hits a group) last spoken in this
 // targeting, and the action wheel last read this battle.
 std::vector<engine::Ref> g_target_spoken;
@@ -290,7 +292,9 @@ std::string describe_skill_button(Obj button, int index) {
     }
     mb.add(title);
     const std::string ap = text_of_prop(button, "WBP_HUD_AP_ICO");
-    if (!ap.empty()) mb.add(strings::ap_cost(ap));
+    // ESkillType 2 is a gradient attack, paid for in charges (ConsumeCharge takes this same number).
+    const bool gradient = engine::byte_prop(engine::obj_prop(button, "WBP_HUD_AP_ICO"), "SkillCostType").value_or(0) == 2;
+    if (!ap.empty()) mb.add(gradient ? strings::charge_cost(ap) : strings::ap_cost(ap));
     // Icons for the character's mechanic: the stains Lune's skill generates, the stance Maelle's
     // switches to... (BP_SkillDataComponent_*.ModifySkillButton). The description doesn't say these.
     for (Obj e : dynamic_entries(engine::obj_prop(button, "DynamicEntryBox_AdditionalEffects")))
@@ -905,6 +909,18 @@ std::string mechanic_line(Obj fighter) {
     return value;
 }
 
+// The gradient gauge: one for the whole party. Empty while the game doesn't show it (the battle
+// screen collapses it until someone in the party has a gradient attack).
+std::string gradient_line(Obj manager) {
+    Obj gauge = engine::obj_prop(engine::resolve(g_hud), "WBP_GradientChargeGauge");
+    Obj system = engine::obj_prop(manager, "GradientGaugeSystem");
+    if (!gauge || !system || hidden(gauge)) return {};
+    const int max = engine::int_prop(system, "MaxCharges").value_or(0);
+    if (max <= 0) return {};
+    return strings::gradient_gauge(engine::int_prop(system, "AvailableCharges").value_or(0), max,
+                                   core::bar_percent(engine::number_prop(system, "CurrentProgress").value_or(0), 1.0));
+}
+
 std::vector<std::string> review_lines(Obj fighter, Obj manager) {
     std::vector<std::string> lines;
     Obj stats = stats_of(fighter);
@@ -919,7 +935,10 @@ std::vector<std::string> review_lines(Obj fighter, Obj manager) {
         return lines;
     }
     const bool party = contains(engine::obj_array_prop(manager, "PlayerCharacters"), fighter);
-    if (party) lines.push_back(strings::ap_line(format_number(i.ap)));
+    if (party) {
+        lines.push_back(strings::ap_line(format_number(i.ap)));
+        if (std::string g = gradient_line(manager); !g.empty()) lines.push_back(std::move(g));
+    }
     // The portrait's shield counter shows only when there is a shield.
     if (const auto bmax = engine::int64_prop(stats, "StunBreakBarMax"); bmax && *bmax > 0 && !party) {
         lines.push_back(strings::break_bar(core::bar_percent(
@@ -943,9 +962,10 @@ namespace battle {
 
 void on_review_inner(core::Command c);
 // Something about whoever's turn it is; on an enemy's turn, about every living party member, each
-// with their name. `line` gives it for one fighter, or nothing.
+// with their name. `line` gives it for one fighter, or nothing. `shared` is the whole party's, said
+// once at the end.
 template <class Fn>
-void speak_current(std::string_view what, std::string_view none, Fn&& line) {
+void speak_current(std::string_view what, std::string_view none, Fn&& line, const std::string& shared = {}) {
     Obj manager = engine::resolve(g_manager);
     if (!active()) {
         speech::speak(strings::not_in_battle, speech::Kind::Answer);
@@ -967,6 +987,7 @@ void speak_current(std::string_view what, std::string_view none, Fn&& line) {
         }
     }
     if (text.empty()) text = none;
+    if (!shared.empty()) text += ". " + shared;
     log::write("battle", std::format("{} -> \"{}\"", what, text));
     speech::speak(text, speech::Kind::Answer);
 }
@@ -982,7 +1003,8 @@ void speak_hp() {
 }
 
 void speak_ap() {
-    speak_current("ap key", strings::no_fighters, [](Obj c) { return strings::ap_line(format_number(info_of(c).ap)); });
+    speak_current("ap key", strings::no_fighters, [](Obj c) { return strings::ap_line(format_number(info_of(c).ap)); },
+                  gradient_line(engine::resolve(g_manager)));
 }
 
 void on_review(core::Command c) {
@@ -1056,6 +1078,7 @@ void reset_battle() {
     }
     g_turn_char = {};
     g_turn_count = -1;
+    g_gradient_charges = -1;
     g_target_spoken.clear();
     g_targeting_since = {};
     g_wheel_spoken.clear();
@@ -1096,6 +1119,20 @@ void on_manager_event(Obj self) {
     log::write("battle", "battle manager announced itself");
     reset_battle();
     g_manager = r;
+}
+
+// The gradient gauge changed (its widget was told), or a battle began: say a charge just gained.
+// Spending is the player's own choice, and a gauge the game doesn't show isn't spoken of.
+void on_gradient_gauge() {
+    Obj manager = engine::resolve(g_manager);
+    Obj system = engine::obj_prop(manager, "GradientGaugeSystem");
+    if (!system) return;
+    const int now = engine::int_prop(system, "AvailableCharges").value_or(0);
+    const int before = std::exchange(g_gradient_charges, now);
+    if (now == before) return;
+    log::write("battle", std::format("gradient charges {} -> {}", before, now));
+    if (before < 0 || now < before || gradient_line(manager).empty()) return;
+    speech::speak(strings::gradient_gained(now, engine::int_prop(system, "MaxCharges").value_or(0)), speech::Kind::Event);
 }
 
 void log_damage(const std::string& line) {
@@ -1215,6 +1252,7 @@ void tick() {
         const auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count();
         if (us >= 4000) log::write("perf", std::format("battle {}: {:.1f} ms", what, us / 1000.0));
     };
+    if (g_gradient_charges < 0) on_gradient_gauge();  // what the battle starts with, unspoken
     timed("enemies", [&] { check_enemies(manager); });
     timed("turn", [&] { check_turn(manager); });
     timed("wheels", [&] { check_skill_wheels(); });

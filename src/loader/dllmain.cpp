@@ -212,7 +212,7 @@ DWORD WINAPI main_thread(LPVOID) {
     if (const auto m = update::startup_message(); !m.empty()) speech::speak(m, speech::Kind::Event);
 
     // Attach once the engine has loaded its classes: retry every half second for up to 3 minutes.
-    input::install(config);
+    input::install(config, build->sony_pad_read, build->sony_pad_read_state);
     ui::register_with_engine(config, dir / L"paintedaccess.ini");
     const engine::Addresses addresses{build->gobjects, build->append_string, build->process_event, build->gworld};
     auto result = engine::InstallResult::NotReady;

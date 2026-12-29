@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <array>
+#include <limits>
 #include <map>
 #include <tuple>
 #include <chrono>
@@ -550,14 +551,14 @@ void forget_things() {
 
 // Floors and line checks through the engine's traces, within a time budget.
 // What a route search's time went on, by kind of check, since it began (start_plan): logged with the route.
-enum Check : uint8_t { kFloorLine, kZone, kFit, kGround, kLine, kSweep, kChecks };
+enum Check : uint8_t { kFloorLine, kZone, kFit, kNoFit, kAside, kGround, kLine, kSweep, kChecks };
 struct CheckCost {
     int n = 0;
     Clock::duration time{};
 };
 std::array<CheckCost, kChecks> g_check_cost;
 std::string check_costs() {
-    static constexpr const char* kNames[] = {"floor lines", "zones", "body fits", "ground", "lines", "sweeps"};
+    static constexpr const char* kNames[] = {"floor lines", "zones", "body fits", "bodies that didn't fit", "bodies moved aside", "ground", "lines", "sweeps"};
     std::string out;
     for (int i = 0; i < kChecks; ++i) {
         const auto& c = g_check_cost[static_cast<size_t>(i)];
@@ -601,7 +602,7 @@ public:
             moving(core::floor_at(r.at(0), x, y, kRaftInset));
             moving(core::floor_at(r.at(1), x, y, kRaftInset));
         }
-        double z = top;
+        double z = top, upper = std::numeric_limits<double>::max();
         for (int layer = 0; layer < 5 && z > bottom; ++layer) {
             ++queries;
             const auto hit = [&] {
@@ -622,6 +623,8 @@ public:
             z = fz - 20;
             if (in_fall(x, y, fz)) break;  // falls back to a spawn point before getting there
             if (is_pawn(hit->actor) || hit->normal.z < l_.walkable_floor_z) continue;
+            // Autowalk pushed at a 46 cm rock whose buried ground the route ran over (below Stone Wave Cliffs, 2026-12-28).
+            if (core::buried(upper, fz, l_.step_height)) continue;
             // The body's room, from a step up to head height: anything lower is stepped onto, as
             // the character does. Tested from 5 cm up, a 15 cm curb beside the cell rejected a
             // street, and routes "dropped" through it to a hollow below (Lumière, 2026-12-12).
@@ -635,13 +638,17 @@ public:
             const auto [lift, half] = core::body_check(l_, crouch_half_at({x, y, fz}), r);
             const Vec3 c{x, y, fz + lift};
             ++queries;
-            const Timed timed(kFit);
+            const auto t0 = Clock::now();
             const auto fit = t_.capsule(c, c, r, half);
+            auto& cost = g_check_cost[fit && !fit->blocking ? kFit : kNoFit];
+            ++cost.n, cost.time += Clock::now() - t0;
+            const size_t before = out.size();
             if (fit && !fit->blocking) out.push_back({fz});
             else if (fit) {
                 if (!is_pawn(fit->actor)) met(*fit, x, y);
                 if (const auto at = room_nearby(*fit, c, r, half)) out.push_back({fz, at->first, at->second});
             }
+            if (out.size() > before) upper = fz;
         }
         return out;
     }
@@ -660,6 +667,7 @@ public:
         for (const auto& [dx, dy] : dirs) {
             ++queries;
             const Vec3 at{c.x + dx * 20, c.y + dy * 20, c.z};
+            const Timed timed(kAside);
             const auto again = t_.capsule(at, at, r, half);
             if (again && !again->blocking) return std::pair{dx * 20, dy * 20};
         }

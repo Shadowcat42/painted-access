@@ -1,9 +1,10 @@
 // Player input for the mod's own commands, kept apart from the game's.
 //
-// Controller: hooks XInputGetState (the game reads controllers through XInput) and runs every
-// snapshot through core::PadFilter, so the mod button and its chords are hidden from the game and
-// a tap of the mod button still reaches it. A Raw Input backend for controllers the game reads
-// directly can be added here later without touching anything above.
+// Controller: hooks both ways the game reads one, XInputGetState and, for PlayStation pads that
+// Windows shows as themselves, Sony's own library inside the exe (core/sony_pad.h). Every snapshot
+// runs through core::PadFilter, so the mod button and its chords are hidden from the game and
+// a tap of the mod button still reaches it. With several pads, or one that comes both ways, one
+// counts at a time (core/pad_arbiter.h): "the player's controller" below.
 //
 // Keyboard: polls the configured keys from a thread of its own while the game window is in front.
 //
@@ -23,8 +24,9 @@
 namespace e33::input {
 
 // Installs the controller hook and starts the keyboard thread. Call once, after MH_Initialize is
-// allowed (MinHook may already be initialised by the engine layer).
-bool install(const core::Config& config);
+// allowed (MinHook may already be initialised by the engine layer). The two offsets are the build's
+// (core/game_versions.h), 0 if not known.
+bool install(const core::Config& config, uint32_t sony_read, uint32_t sony_read_state);
 
 std::vector<core::Command> take_commands();
 
@@ -62,21 +64,21 @@ bool take_jump_hold();
 bool game_in_front();
 
 // How long since the player last turned the camera themselves (right stick past its dead zone on
-// controller 0, as the game sees it, or any mouse movement); UINT64_MAX if never.
+// the player's controller, as the game sees it, or any mouse movement); UINT64_MAX if never.
 uint64_t look_input_age_ms();
 
-// How many times Square has gone down on controller 0 as the game sees it (the player's or the
+// How many times Square has gone down on the player's controller as the game sees it (the player's or the
 // mod's press), for the log.
 uint32_t square_presses();
 
-// Auto-moves: buttons pressed for the player on controller 0, after the mod's own filtering, so the
+// Auto-moves: buttons pressed on the player's controller, after the mod's own filtering, so the
 // game sees an ordinary press. press_button holds the button for `ms`; hold_button keeps it down
 // until released. L2/R2 are pressed fully.
 void press_button(core::Button b, unsigned ms);
 void hold_button(core::Button b, bool down);
 void release_all_buttons();
 
-// Ledge guard. The player's own left stick as last read from controller 0 (-1..1, y up), before any
+// Ledge guard. The player's own left stick as last read from their controller (-1..1, y up), before any
 // change of ours, and how long ago that was; and a block that takes the stick's push along (nx, ny)
 // (stick space, a unit vector) out of what the game sees, until switched off.
 struct Stick {

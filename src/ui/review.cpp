@@ -306,7 +306,12 @@ std::optional<Section> skill_section(Obj t) {
     if (Obj grid = engine::obj_prop(t, "TooltipGrid"); grid && hidden(grid)) return std::nullopt;
     Section s{shown(engine::obj_prop(t, "SkillName")), {}};
     if (s.name.empty()) return std::nullopt;
-    if (std::string ap = shown(engine::obj_prop(t, "APIcon")); !ap.empty()) s.lines.push_back(strings::ap_cost(ap));
+    // Only the skill tree has gradient attacks (ESkillType 2), which cost charges; the tooltip doesn't
+    // keep its skill, but the tree does.
+    Obj tree = ancestor_of_class(t, "WBP_Panel_SkillTree_C", 12);
+    const bool gradient = engine::byte_prop(engine::obj_prop(tree, "SelectedSkillAsset"), "SkillType").value_or(0) == 2;
+    if (std::string ap = shown(engine::obj_prop(t, "APIcon")); !ap.empty())
+        s.lines.push_back(gradient ? strings::charge_cost(ap) : strings::ap_cost(ap));
     for (auto& l : description(engine::obj_prop(t, "SkillDescription"))) s.lines.push_back(std::move(l));
     // Extra effects: icons (skill_extra) or text; an entry with neither is a decoration ("+").
     for (Obj e : dynamic_entries(engine::obj_prop(t, "DynamicEntryBox_AdditionalEffects"))) {

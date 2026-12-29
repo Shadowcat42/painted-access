@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <numbers>
 
 #include "core/ledge_guard.h"
@@ -1029,6 +1030,12 @@ TEST_CASE("a talking character's name: the subtitles' where that's surely theirs
     CHECK(talker_name("Gestral Elder", {"Gestral Merchant", "Gestral Elder"}) == "Gestral Elder");
     CHECK(talker_name("", {"Gestral Merchant", "Gestral Elder"}).empty());
     CHECK(talker_name("Jujubree", {}) == "Jujubree");
+}
+
+TEST_CASE("ground buried under a low rock is no floor") {
+    CHECK(buried(1508, 1464, 45));  // the rock below Stone Wave Cliffs
+    CHECK_FALSE(buried(1700, 1464, 45));  // a floor below another
+    CHECK_FALSE(buried(std::numeric_limits<double>::max(), 1464, 45));  // nothing above
 }
 
 TEST_CASE("a warp is told from walking, and from a moment on a battle's stage") {

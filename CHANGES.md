@@ -11,6 +11,20 @@ Initial public release.
 What changed during development, newest first. **Spoilers:** it names characters, places and enemies.
 Some of it was changed again later, so older entries may no longer be true.
 
+- What the mod says is also shown in braille, with NVDA, JAWS and the other screen readers whose braille Prism supports.
+  Not tried on a braille display yet.
+- DualSense and DualShock 4 controllers work with the mod without Steam Input too. The game reads them in a way of its own,
+  which the mod didn't see: no mod button, no moving in the mod's settings. Create is Select, and so is a click of the
+  touchpad, which is what the game itself uses there; a quick tap of either pauses. Not tried in the game yet.
+- With more than one controller connected, the one you're using counts, and the game sees the others at rest. Not tried in
+  the game yet.
+- Battles: gradient charges are read. Each party member's list has a line for them after AP ("Gradient charges 1 of 3,
+  next 40 percent"), and the AP button says them after the AP. The gauge is shared by the whole party. "Gradient charge
+  gained, 2 of 3" is said when one is gained. A gradient attack's cost is now said in charges, in battle and on the skill tree; it was said as AP. Not tried in the game yet.
+- World map: Stone Wave Cliffs' objective is the entrance you can walk to, not the exit across the water, where the game's
+  own marker is. The far end of a level is called its exit. Not tried in the game yet.
+- Routes no longer run over ground buried under a low rock, where autowalk pushed at the rock and stopped. Not tried in
+  the game yet.
 - Guide and autowalk no longer stop just out of a grapple point's reach when there's a closer place to stand. Not tried in
   the game yet.
 - Guide and autowalk set off sooner on new ground: they look over it in big steps first, then closely at the stretch

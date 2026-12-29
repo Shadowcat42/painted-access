@@ -7,8 +7,36 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace e33::core {
+
+// The far end of a level, by the arrival point its entrance leads to ("Level.SpawnPoint.SeaCliff.Exit").
+inline bool far_end(std::string_view spawn) { return spawn.ends_with(".Exit") || spawn.ends_with(".EndPath"); }
+
+struct EntranceEnd {
+    std::string level;
+    std::string spawn;    // the arrival point inside it
+    bool marked = false;  // the game's map marks it as the objective
+    bool been = false;    // the player has been at it
+};
+
+// Which entrances lead to the objective: the marked ones, but the way in instead of a marked far end the player hasn't
+// come out of yet. Stone Wave Cliffs has its marker on the far end, over water, and the way in has none (2026-12-28).
+inline std::vector<size_t> objective_ends(const std::vector<EntranceEnd>& all) {
+    std::vector<size_t> out;
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (!all[i].marked) continue;
+        size_t to = i;
+        if (far_end(all[i].spawn) && !all[i].been) {
+            for (size_t k = 0; k < all.size(); ++k) {
+                if (all[k].level == all[i].level && !far_end(all[k].spawn)) to = k;
+            }
+        }
+        if (std::find(out.begin(), out.end(), to) == out.end()) out.push_back(to);
+    }
+    return out;
+}
 
 struct TravelFacts {
     bool visited = false;     // the game: its level has been visited

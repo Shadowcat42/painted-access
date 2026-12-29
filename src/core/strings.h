@@ -91,6 +91,8 @@ inline constexpr std::string_view wheel_gradient = "Gradient attacks";
 inline std::string column(int index0, int count) { return std::format("column {} of {}", index0 + 1, count); }
 inline std::string switch_column(std::string_view button) { return std::format("{} switches column", button); }
 inline std::string ap_cost(std::string_view ap) { return std::format("{} AP", ap); }
+// A gradient attack costs charges of the party's gradient gauge instead of AP.
+inline std::string charge_cost(std::string_view n) { return std::format("{} gradient {}", n, n == "1" ? "charge" : "charges"); }
 inline std::string stock(std::string_view n) { return std::format("{} left", n); }
 inline constexpr std::string_view locked = "locked";
 // Character customization: the wardrobe's own category names (WBP_Category_Customization
@@ -220,6 +222,13 @@ inline constexpr std::string_view no_aim_targets = "Nothing to shoot from here";
 // Battle review lists: one per fighter, a line per detail.
 inline std::string shield(std::string_view n) { return std::format("Shield {}", n); }
 inline std::string ap_line(std::string_view n) { return std::format("{} AP", n); }
+// The party's gradient gauge: charges held, and how full the bar for the next one is. Full: no next.
+inline std::string gradient_gauge(int charges, int max, int next_percent) {
+    std::string s = std::format("Gradient charges {} of {}", charges, max);
+    if (charges < max) s += ", next " + percent(next_percent);
+    return s;
+}
+inline std::string gradient_gained(int charges, int max) { return std::format("Gradient charge gained, {} of {}", charges, max); }
 inline std::string mechanic(std::string_view name, std::string_view value) { return std::format("{}, {}", name, value); }
 // Each character's gauge on their battle portrait, named as the game's skill tree groups them.
 // Values are the game's own words (enum display names: EAttackType, E_Perfection_Ranks,
@@ -459,6 +468,7 @@ inline std::string exit_to(std::string_view area) { return std::format("Exit to 
 inline constexpr std::string_view exit_unnamed = "Exit";
 // The world map's level entrances. Named once the game would name them (nav.cpp, entrance_named).
 inline std::string entrance_to(std::string_view level) { return std::format("{} entrance", level); }
+inline std::string exit_of(std::string_view level) { return std::format("{} exit", level); }
 inline constexpr std::string_view entrance_unknown = "Unknown entrance";
 inline constexpr std::string_view entrance_objective = "objective";
 // The entrance's smoke: the game colours it by the level's difficulty for the party.

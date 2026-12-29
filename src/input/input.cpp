@@ -14,7 +14,9 @@
 
 #include "core/hold_or_tap.h"
 #include "core/ledge_guard.h"
+#include "core/pad_arbiter.h"
 #include "core/pad_filter.h"
+#include "core/sony_pad.h"
 #include "core/strings.h"
 #include "log.h"
 #include "speech/speech.h"
@@ -54,7 +56,7 @@ void push(core::Command c) {
     if (g_queue.size() < 32) g_queue.push_back(c);
 }
 
-// ---- Controller (XInput) ----
+// ---- Controller (XInput, and PlayStation pads the game reads itself) ----
 
 struct Mapping {
     WORD xinput;
@@ -125,7 +127,8 @@ void apply(XINPUT_GAMEPAD& g, uint32_t suppress, uint32_t inject) {
 struct Pad {
     std::unique_ptr<core::PadFilter> filter;
     XINPUT_GAMEPAD last_out{};
-    DWORD packet_bias = 0;  // bumped when our changes alter what the game sees, so it re-reads
+    DWORD packet_bias = 0;  // XInput: bumped when our changes alter what the game sees, so it re-reads
+    bool seen = false;      // logged as there
     uint32_t stick = 0;     // right stick direction bits, for hysteresis
     uint32_t pressed = 0;   // press_bits last poll, to see new presses
     bool in_menu = false;
@@ -208,22 +211,41 @@ std::atomic<uint32_t> g_holdable{0};
 using GetStateFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
 GetStateFn g_real_get_state = nullptr;
 std::mutex g_pad_mutex;
-std::array<Pad, XUSER_MAX_COUNT> g_pads;
+// The XInput pads, then the PlayStation ones the game reads directly.
+constexpr size_t kSonyPads = 4;
+constexpr size_t kPads = XUSER_MAX_COUNT + kSonyPads;
+std::array<Pad, kPads> g_pads;
+core::PadArbiter<kPads> g_arbiter;  // under g_pad_mutex
 
-DWORD WINAPI get_state_detour(DWORD user, XINPUT_STATE* state) {
-    const DWORD r = g_real_get_state(user, state);
-    if (r != ERROR_SUCCESS || !state || user >= XUSER_MAX_COUNT) return r;
-    std::lock_guard lock(g_pad_mutex);
-    Pad& pad = g_pads[user];
+// One snapshot of a pad: takes the mod's commands from it and changes it to what the game should see.
+// Caller holds g_pad_mutex.
+void process(size_t source, XINPUT_GAMEPAD& g) {
+    Pad& pad = g_pads[source];
+    if (!pad.seen) {
+        pad.seen = true;
+        if (source < XUSER_MAX_COUNT) log::write("pad", std::format("XInput controller {} is there", source));
+        else log::write("pad", "PlayStation controller, read directly by the game, is there");
+    }
     if (!pad.filter) {
         pad.filter = std::make_unique<core::PadFilter>(g_config.mod_button, static_cast<uint32_t>(g_config.hold_ms));
     }
     // Read before the mod's own injected input (auto-walk's stick), so only the player's counts.
-    const uint32_t pb = press_bits(state->Gamepad);
+    const uint32_t pb = press_bits(g);
+    const bool steering = std::abs(g.sThumbLX) > kPlayerStickDeadzone || std::abs(g.sThumbLY) > kPlayerStickDeadzone;
+    const bool active = g_arbiter.update(GetTickCount64(), source, pb || steering);
+    if (!active) {
+        // Not the player's now: the game sees it at rest. What it holds is no new press if it takes over.
+        pad.pressed = pb;
+        pad.stick = stick_bits(g, pad.stick);
+        pad.logged = to_mask(g);
+        pad.menu_prev = pad.logged | pad.stick;
+        g = {};
+        return;
+    }
     if (pb) speech::note_input((pb & ~pad.pressed) != 0);  // held too: a held D-pad repeats a slider
     pad.pressed = pb;
-    pad.stick = stick_bits(state->Gamepad, pad.stick);
-    const uint32_t raw = to_mask(state->Gamepad);
+    pad.stick = stick_bits(g, pad.stick);
+    const uint32_t raw = to_mask(g);
     const uint32_t held = raw | pad.stick;
     // Every button press, by name, so a log shows what the player pressed when a screen did
     // something unexpected (the skill tree's assign prompt fired by itself, 2026-12-15).
@@ -245,13 +267,8 @@ DWORD WINAPI get_state_detour(DWORD user, XINPUT_STATE* state) {
         }
         pad.menu_prev = held;
         pad.menu_latch = held;
-        state->Gamepad = XINPUT_GAMEPAD{};
-        if (std::memcmp(&state->Gamepad, &pad.last_out, sizeof pad.last_out) != 0) {
-            pad.last_out = state->Gamepad;
-            ++pad.packet_bias;
-        }
-        state->dwPacketNumber += pad.packet_bias;
-        return r;
+        g = {};
+        return;
     }
     if (pad.in_menu) {
         pad.in_menu = false;
@@ -259,30 +276,21 @@ DWORD WINAPI get_state_detour(DWORD user, XINPUT_STATE* state) {
     }
     pad.menu_latch &= held;
     const auto out = pad.filter->update(GetTickCount64(), held & ~pad.menu_latch, g_holdable.load());
-    apply(state->Gamepad, out.suppress | pad.menu_latch, out.inject);
+    apply(g, out.suppress | pad.menu_latch, out.inject);
     // While the mod button is held the right stick belongs to the mod: the game must not see the
     // smaller movements either (camera in free aim, text scrolling).
-    if (raw & core::bit(g_config.mod_button)) state->Gamepad.sThumbRX = state->Gamepad.sThumbRY = 0;
-    if (user == 0) {
-        if (std::abs(state->Gamepad.sThumbRX) > kRightStickDeadzone || std::abs(state->Gamepad.sThumbRY) > kRightStickDeadzone) {
-            g_look_at = GetTickCount64();
-        }
-        g_player_x = state->Gamepad.sThumbLX / 32767.0f;
-        g_player_y = state->Gamepad.sThumbLY / 32767.0f;
-        g_player_read = GetTickCount64();
-        apply_jump_hold(state->Gamepad);
-        apply_walk(state->Gamepad);
-        apply_block(state->Gamepad);
-        apply_injected(state->Gamepad);
-        const bool square = to_mask(state->Gamepad) & core::bit(Button::Square);
-        if (square && !g_square_down) ++g_square_presses;
-        g_square_down = square;
-    }
-    if (std::memcmp(&state->Gamepad, &pad.last_out, sizeof pad.last_out) != 0) {
-        pad.last_out = state->Gamepad;
-        ++pad.packet_bias;
-    }
-    state->dwPacketNumber += pad.packet_bias;
+    if (raw & core::bit(g_config.mod_button)) g.sThumbRX = g.sThumbRY = 0;
+    if (std::abs(g.sThumbRX) > kRightStickDeadzone || std::abs(g.sThumbRY) > kRightStickDeadzone) g_look_at = GetTickCount64();
+    g_player_x = g.sThumbLX / 32767.0f;
+    g_player_y = g.sThumbLY / 32767.0f;
+    g_player_read = GetTickCount64();
+    apply_jump_hold(g);
+    apply_walk(g);
+    apply_block(g);
+    apply_injected(g);
+    const bool square = to_mask(g) & core::bit(Button::Square);
+    if (square && !g_square_down) ++g_square_presses;
+    g_square_down = square;
 
     if (out.entered_by_hold && g_config.announce_mod_layer) speech::speak(strings::mod_layer, speech::Kind::Answer);
     // Every command on the button; the game thread keeps the one for the current context.
@@ -293,7 +301,102 @@ DWORD WINAPI get_state_detour(DWORD user, XINPUT_STATE* state) {
     };
     for (Button b : out.chords) run(b);
     for (Button b : out.holds) run({b, true});
+}
+
+DWORD WINAPI get_state_detour(DWORD user, XINPUT_STATE* state) {
+    const DWORD r = g_real_get_state(user, state);
+    if (!state || user >= XUSER_MAX_COUNT) return r;
+    std::lock_guard lock(g_pad_mutex);
+    if (r != ERROR_SUCCESS) {
+        g_arbiter.gone(user);
+        return r;
+    }
+    Pad& pad = g_pads[user];
+    process(user, state->Gamepad);
+    if (std::memcmp(&state->Gamepad, &pad.last_out, sizeof pad.last_out) != 0) {
+        pad.last_out = state->Gamepad;
+        ++pad.packet_bias;
+    }
+    state->dwPacketNumber += pad.packet_bias;
     return r;
+}
+
+// ---- PlayStation pads (Sony's library, built into the exe: core/sony_pad.h) ----
+
+core::PadSnapshot to_snapshot(const XINPUT_GAMEPAD& g) {
+    core::PadSnapshot s{.lx = g.sThumbLX, .ly = g.sThumbLY, .rx = g.sThumbRX, .ry = g.sThumbRY, .l2 = g.bLeftTrigger, .r2 = g.bRightTrigger};
+    for (const auto& e : kMap)
+        if (g.wButtons & e.xinput) s.buttons |= core::bit(e.button);
+    return s;
+}
+
+XINPUT_GAMEPAD to_xinput(const core::PadSnapshot& s) {
+    XINPUT_GAMEPAD g{.bLeftTrigger = s.l2, .bRightTrigger = s.r2, .sThumbLX = s.lx, .sThumbLY = s.ly, .sThumbRX = s.rx, .sThumbRY = s.ry};
+    for (const auto& e : kMap)
+        if (s.buttons & core::bit(e.button)) g.wButtons |= e.xinput;
+    return g;
+}
+
+std::array<int, kSonyPads> g_sony_handles{-1, -1, -1, -1};  // -1: free; under g_pad_mutex
+
+void process_sony(int handle, core::SonyPadData* d) {
+    std::lock_guard lock(g_pad_mutex);
+    auto slot = std::find(g_sony_handles.begin(), g_sony_handles.end(), handle);
+    if (!d || !d->connected) {  // the game asks for all four, there or not
+        if (slot != g_sony_handles.end()) g_arbiter.gone(XUSER_MAX_COUNT + (slot - g_sony_handles.begin()));
+        return;
+    }
+    if (d->buttons & core::kSonyIntercepted) return;
+    if (slot == g_sony_handles.end()) {
+        slot = std::find(g_sony_handles.begin(), g_sony_handles.end(), -1);
+        if (slot == g_sony_handles.end()) return;
+        *slot = handle;
+    }
+    const core::PadSnapshot before = core::read_sony(*d);
+    XINPUT_GAMEPAD g = to_xinput(before);
+    process(XUSER_MAX_COUNT + (slot - g_sony_handles.begin()), g);
+    core::write_sony(*d, before, to_snapshot(g));
+}
+
+// scePadRead: up to `count` snapshots since the last call, oldest first; how many, or an error below 0. The game takes
+// buttons and sticks from the last, and asks scePadReadState when there's none.
+using SonyReadFn = int (*)(int handle, core::SonyPadData* data, int count);
+using SonyReadStateFn = int (*)(int handle, core::SonyPadData* data);
+SonyReadFn g_real_sony_read = nullptr;
+SonyReadStateFn g_real_sony_read_state = nullptr;
+
+int sony_read_detour(int handle, core::SonyPadData* data, int count) {
+    const int n = g_real_sony_read(handle, data, count);
+    if (n != 0) process_sony(handle, n > 0 && data ? data + n - 1 : nullptr);
+    return n;
+}
+
+int sony_read_state_detour(int handle, core::SonyPadData* data) {
+    const int r = g_real_sony_read_state(handle, data);
+    process_sony(handle, r == 0 ? data : nullptr);
+    return r;
+}
+
+bool hook_sony(uint32_t read, uint32_t read_state) {
+    if (!read || !read_state) {
+        log::warn("input: where this build reads PlayStation controllers isn't known; they need Steam Input");
+        return false;
+    }
+    auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+    // How the two functions start, so a wrong address in the table is never patched.
+    constexpr uint8_t kRead[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x80, 0x3D};
+    constexpr uint8_t kState[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x80, 0x3D};
+    if (std::memcmp(base + read, kRead, sizeof kRead) != 0 || std::memcmp(base + read_state, kState, sizeof kState) != 0) {
+        log::error("input: the PlayStation controller functions aren't where they should be");
+        return false;
+    }
+    if (MH_CreateHook(base + read, reinterpret_cast<void*>(&sony_read_detour), reinterpret_cast<void**>(&g_real_sony_read)) != MH_OK ||
+        MH_CreateHook(base + read_state, reinterpret_cast<void*>(&sony_read_state_detour), reinterpret_cast<void**>(&g_real_sony_read_state)) != MH_OK ||
+        MH_EnableHook(base + read) != MH_OK || MH_EnableHook(base + read_state) != MH_OK) {
+        log::error("input: could not hook the PlayStation controller functions");
+        return false;
+    }
+    return true;
 }
 
 bool hook_xinput() {
@@ -428,14 +531,15 @@ DWORD WINAPI keyboard_thread(LPVOID) {
 
 }  // namespace
 
-bool install(const core::Config& config) {
+bool install(const core::Config& config, uint32_t sony_read, uint32_t sony_read_state) {
     g_config = config;
     g_keys = config.keys;
     const bool pad = hook_xinput();
+    const bool sony = hook_sony(sony_read, sony_read_state);
     if (HANDLE t = CreateThread(nullptr, 0, keyboard_thread, nullptr, 0, nullptr)) CloseHandle(t);
     if (HANDLE t = CreateThread(nullptr, 0, keyboard_hook_thread, nullptr, 0, nullptr)) CloseHandle(t);
-    log::info("input: controller hook {}, mod button {} (hold {} ms), keyboard polling on",
-              pad ? "on" : "OFF", core::button_id(config.mod_button), config.hold_ms);
+    log::info("input: controller hook {}, PlayStation controller hook {}, mod button {} (hold {} ms), keyboard polling on",
+              pad ? "on" : "OFF", sony ? "on" : "OFF", core::button_id(config.mod_button), config.hold_ms);
     return pad;
 }
 

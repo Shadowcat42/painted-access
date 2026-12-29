@@ -394,6 +394,7 @@ void speak_ap();
 void speak_mechanic();
 void set_config(const core::Config& config);
 void on_manager_event(Obj self);  // a battle manager function ran: that manager is the live one
+void on_gradient_gauge();  // the gradient gauge's widget was told of a change
 void on_damage_popup(Obj widget);  // a widget was constructed: a damage number's "Weakness!", "Resistant"..., a heal number's "Absorbed"
 void on_action_banner_hidden(Obj banner);  // WBP_HUD_BattleActionTooltip_C.Disappear ran
 Obj manager();           // the live battle manager while a battle is on, else null

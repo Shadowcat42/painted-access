@@ -22,7 +22,7 @@
 |---|---|---|
 | `src/loader/` | everything | DLL entry, `version.dll` forwarding, version gate, startup order |
 | `src/ui/` | engine, input, core, speech, update (the menu's manual check) | readers: `ui.cpp` dispatch and mod commands, `widgets` helpers, `focus` (menus, dialogs), `screens` (text that appears by itself), `battle`, `nav` (world scanner, nav commands), `nav_route` (the mod's own map and routes, guided walking, auto-walk with traversal moves, ledge guard; see docs/navigation.md), `explore` (explore mode's wall hum and pings) |
-| `src/input/` | Win32, MinHook, core, speech | the mod's own input: XInputGetState hook (mod button and chords, hidden from the game), keyboard polling; commands queued for the game thread |
+| `src/input/` | Win32, MinHook, core, speech | the mod's own input: hooks on XInputGetState and on Sony's pad library in the exe (mod button and chords, hidden from the game), keyboard polling; commands queued for the game thread |
 | `src/engine/` | Win32, MinHook | **the only code that knows Unreal's memory layout** |
 | `src/update/` | Win32, WinHTTP, MinHook, core | the updater: checks GitHub releases before the game window opens, shows the changelog dialog, starts the installer (docs/releasing.md) |
 | `src/audio/` | Win32, XAudio2 | navigation cue sounds: files from `sounds/` in the mod's folder, or the same tones generated (`tones.cpp`; a new cue also needs a line in `installer/sounds-readme.txt`), pan and pitch |
@@ -151,6 +151,9 @@ the game belongs there and gets a doctest.
   the 50 cm and larger ones of the levels before it, a replay never stuck (`assetdump landgrid` lists a level's). Every query that moves sideways goes through `off_corners` (engine.cpp); a new one must too.
   How to recognise it (Gestral Village, 2026-12-25): the game stops responding, the log ends without a fault
   except for `foreground` lines, and the game thread's stack stays inside one trace.
+- **The game doesn't read every controller through XInput.** A PlayStation pad Windows shows as itself goes through Sony's
+  library inside the exe, so a hook on XInput alone never sees it, while the game works fine (a tester's DualSense,
+  2026-12-28). See docs/input-bindings.md, "PlayStation controllers read directly"; a new game build needs its two addresses.
 - **The exe's PE TimeDateStamp isn't a date.** It's a reproducible-build hash (0xC2CCDB0B decodes
   to the year 2073). It still changes with every build, so the version gate keys on it together
   with SizeOfImage.

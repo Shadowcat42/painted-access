@@ -32,6 +32,15 @@ screen order. Each list holds these lines:
 
 - Name, HP, shield.
 - AP (party only).
+- Gradient charges (party only, the same on every member: the gauge is the party's). Read from the
+  battle manager's GradientGaugeSystem: AvailableCharges, MaxCharges (3), CurrentProgress (0..1 to the
+  next charge). Each AP spent adds ProgressPerAPSpent (0.05), so 20 AP is a charge. Said only while the
+  screen's WBP_GradientChargeGauge shows: it is collapsed until someone has a gradient attack
+  (IsGradientChargeUnlocked). The AP key says it after the AP, once. A gradient attack's card shows its
+  cost in the AP icon with SkillCostType 2 (GradientAttack): that is charges, not AP. The skills page
+  lists only SkillType 1; the skill tree has three gradient attacks per character, secret until unlocked, their cost
+  told apart by the page's SelectedSkillAsset.SkillType. A gained charge is said when the
+  gauge's widget is told (WBP_GradientChargeGauge_C.OnGradientGaugeChanged); spending one isn't.
 - Character resource (party only).
 - Break bar (enemies).
 - One line per status, with the number its icon shows ("Burn 3"). Only Burn, Blight and

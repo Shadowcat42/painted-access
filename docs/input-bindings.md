@@ -82,7 +82,7 @@ there later); the log has "[input] nothing to do here for ...".
 | next / previous fighter, in battle (review lists); next / previous section on the victory screen and the menu pages (character, skills, skill tree, pictos) | right stick right / left | `]` / `[` |
 | next / previous detail of that fighter, or line of that section | right stick down / up | Page Down / Page Up |
 | HP, in battle: the current character's; on an enemy's turn, each party member's | X | `\` |
-| AP, in battle: the same way | Square | Home |
+| AP, in battle: the same way, then the party's gradient charges | Square | Home |
 | character gauge, in battle: the same way (Overcharge, Stains, Stance, Charges, Rank, Mask) | Triangle | End |
 | what you have to spend, on the menu pages with buffers: see below | X | `\` |
 | describe the focused weapon, outfit or haircut: what it looks like (`src/ui/looks.cpp`) | Square | Home |
@@ -144,3 +144,24 @@ Home, End, Page Up, Page Down, Insert, Delete.
 - Debug bindings ship behind a modifier chord: DebugTeleport on the numpad, DebugRequestAutoSave (C),
   DebugForceLoadLastSave (V). Whether the chord is ever active in the retail game is unknown.
 - CommonInput thrashing protection: more than 30 input-method switches in 3 s triggers a 1 s cooldown.
+
+## PlayStation controllers read directly
+
+From the exe's code (Steam build 23765773, 2026-12-28; not tried with a controller yet). Unreal's WinDualShock module is in
+the exe with Sony's pad library (scePad) linked in, and knows the DualSense (USB id 054C:0CE6), DualSense Edge (0DF2) and
+DualShock 4 (05C4, 09CC, 0BA0). A pad that Windows shows as itself is read this way and never reaches XInput. The mod hooks
+the two functions the game polls and runs their snapshots through the same code as XInput's (`core/sony_pad.h`).
+
+- **Create has no key in the game there.** Sony's library reports it (bit 0), but the module gives it no Unreal key. The
+  click of the touchpad (bit 20) is `Gamepad_Special_Left`, which is pause. The mod takes both as Select, and passes a tap
+  on as the click.
+- `scePadRead(handle, data, count)` returns how many snapshots, oldest first, and the game uses the last;
+  `scePadReadState(handle, data)` is asked when there's none. The game asks for four handles, connected or not
+  (`connected`, offset 0x4C).
+- With Steam Input the pad is an XInput one. If it ever comes both ways, `core/pad_arbiter.h` lets one count at a time.
+  The log's `[pad]` lines say which kinds are there.
+- **For a new build:** the two addresses go in `core/game_versions.h`. `scePadRead` is the only function that starts
+  `48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 80 3D ?? ?? ?? ?? 00 41 8B F8 48 8B DA 8B F1`. `scePadReadState` was right
+  after it, at +0xD0. Its start is shared by others: check that it returns 0 at the end and that the same function
+  calls both. Without them (0) the mod says so in the log and those pads need Steam Input. The 2025-12-01 build has none,
+  as its exe is no longer here.

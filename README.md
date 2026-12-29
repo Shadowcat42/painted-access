@@ -42,9 +42,10 @@ what the game hides.
   off until an update is out. The builds it knows are in
   [game_versions.h](src/core/game_versions.h).
 - A screen reader. It's tested with NVDA. Speech goes through
-  [Prism](https://github.com/ethindp/prism), which supports others too, such as JAWS.
-- A controller is recommended. Keyboard works for most things, but the ledge guard can only hold
-  back a controller's stick.
+  [Prism](https://github.com/ethindp/prism), which supports others too, such as JAWS. What the mod says is
+  shown in braille as well, if your screen reader does braille through Prism (NVDA and JAWS do).
+- A controller is recommended: an Xbox one, or a DualSense or DualShock 4, with or without Steam Input.
+  Keyboard works for most things, but the ledge guard can only hold back a controller's stick.
 
 The game's text is read in the language you play in. What the mod says itself is in English only.
 
@@ -70,7 +71,8 @@ When you start the game, you should hear "Painted Access" with its version numbe
 ## Controls
 
 On a controller, hold Select (Create or Share on newer PlayStation controllers, View on Xbox) and
-press another button. A quick tap of Select still does what it does in the game. On the keyboard,
+press another button. A quick tap of Select still does what it does in the game. On a DualSense or
+DualShock 4 without Steam Input, clicking the touchpad works as Select too. On the keyboard,
 the mod's keys work by themselves.
 
 The mod uses PlayStation button names. To hear Xbox names, open the mod's settings, Speech.
@@ -118,7 +120,7 @@ marks. With explore sounds on, a fork plays a sound towards each way on that's i
 | In menus: how much you have to spend (Chroma, points, materials) | X | `\` |
 | In menus, on a weapon, outfit or haircut: what it looks like | Square | Home |
 | In battle: the current character's HP | X | `\` |
-| In battle: their AP | Square | Home |
+| In battle: their AP, and the party's gradient charges | Square | Home |
 | In battle: their own gauge | Triangle | End |
 
 In free aim in battle, next and previous fighter pick the enemy, and next and previous line the

@@ -474,9 +474,54 @@ const std::vector<std::string>& quest_tags(Obj pawn) {
     return tags;
 }
 
-bool entrance_objective(Obj a, Obj pawn) {
+// Marked as the objective on the game's map.
+bool entrance_marked(Obj a, Obj pawn) {
     const auto& tags = quest_tags(pawn);
     return std::find(tags.begin(), tags.end(), entrance_tag(a)) != tags.end();
+}
+
+std::string destination(Obj entrance) {
+    return engine::name_field(engine::struct_prop(entrance, "LevelDestination"), "RowName").value_or("None");
+}
+
+std::string arrives_at(Obj entrance) {
+    return engine::name_field(engine::struct_prop(entrance, "DestinationSpawnPointTag"), "TagName").value_or("None");
+}
+
+bool been_at(Obj entrance, Obj pawn);
+
+// The entrances to the objective (core::objective_ends). Worked out at most once a second.
+const std::vector<engine::Ref>& objective_entrances(Obj pawn) {
+    static std::vector<engine::Ref> refs;
+    static Clock::time_point at{};
+    if (at != Clock::time_point{} && Clock::now() - at < std::chrono::seconds(1)) return refs;
+    at = Clock::now();
+    refs.clear();
+    if (quest_tags(pawn).empty()) return refs;
+    std::vector<engine::Ref> found;
+    std::vector<core::EntranceEnd> ends;
+    for (Obj a : engine::actors_of_class(pawn, "BP_jRPG_MapTeleportPoint_Interactible_C")) {
+        core::EntranceEnd e{destination(a), arrives_at(a), entrance_marked(a, pawn)};
+        e.been = e.marked && core::far_end(e.spawn) && been_at(a, pawn);
+        found.push_back(engine::ref(a));
+        ends.push_back(std::move(e));
+    }
+    std::string line;
+    for (size_t i : core::objective_ends(ends)) {
+        refs.push_back(found[i]);
+        line += " " + ends[i].spawn;
+    }
+    static std::string logged;
+    if (line != logged) {
+        logged = line;
+        log::write("nav", "objective's entrances:" + (line.empty() ? std::string(" none") : line));
+    }
+    return refs;
+}
+
+bool entrance_objective(Obj a, Obj pawn) {
+    const auto& refs = objective_entrances(pawn);
+    return std::find(refs.begin(), refs.end(), engine::ref(a)) != refs.end();
 }
 
 // Is the player in the box? (The game's own overlap, which its name display goes by.)
@@ -510,7 +555,7 @@ bool entrance_named(Obj a, Obj pawn) {
     for (const char* t : {"OldLumiereExit", "MonocoStation2", "MonocoStation3", "ForgottenBattlefieldExit"}) {
         if (tag == std::string("UI.MinimapPOI.") + t) return false;
     }
-    if (entrance_objective(a, pawn)) return true;
+    if (entrance_marked(a, pawn) || entrance_objective(a, pawn)) return true;
     engine::Call c(engine::obj_prop(current_world(), "OwningGameInstance"), "HasVisitedLevel");
     if (!c) return false;
     c.name_arg("LevelName", engine::struct_prop(a, "LevelDestination"), "RowName");
@@ -525,7 +570,8 @@ int entrance_difficulty(Obj a) {
 
 std::string entrance_label(Obj a, Obj pawn) {
     const std::string level = entrance_named(a, pawn) ? entrance_level(a) : std::string();
-    return level.empty() ? std::string(strings::entrance_unknown) : strings::entrance_to(level);
+    if (level.empty()) return std::string(strings::entrance_unknown);
+    return core::far_end(arrives_at(a)) ? strings::exit_of(level) : strings::entrance_to(level);
 }
 
 // What a sighted player sees of it besides the name: the map's objective mark and, near enough to
@@ -778,8 +824,9 @@ constexpr size_t kMaxItems = 50;
 // when the map closes. The prompts come last, as an item of their own. Directions are the compass's
 // while it's open: the map has north at the top whichever way the camera looks.
 
-std::string place_label(const world_map::Place& m) {
-    return m.title.empty() ? std::string(strings::entrance_unknown) : strings::entrance_to(m.title);
+std::string place_label(const world_map::Place& m, Obj a) {
+    if (m.title.empty()) return std::string(strings::entrance_unknown);
+    return core::far_end(arrives_at(a)) ? strings::exit_of(m.title) : strings::entrance_to(m.title);
 }
 
 Obj place_actor(const Player& p, const world_map::Place& m) {
@@ -794,12 +841,19 @@ Obj place_actor(const Player& p, const world_map::Place& m) {
 
 std::optional<Item> place_item(const Player& p, const world_map::Place& m) {
     Obj a = place_actor(p, m);
+    // The objective's icon stands for the way in, where that has none of its own.
+    if (a && m.objective && !entrance_objective(a, p.pawn)) {
+        for (const auto& r : objective_entrances(p.pawn)) {
+            Obj in = engine::resolve(r);
+            if (in && destination(in) == m.level) a = in;
+        }
+    }
     const auto tp = a ? find_target_point(a, p.pos) : std::nullopt;
     if (!tp) {
         log::write("nav", std::format("map place {} ({}) has no entrance", m.tag, m.level));
         return std::nullopt;
     }
-    return Item{engine::ref(a), kExits, place_label(m), flat_distance(p.pos, tp->pos), -1,
+    return Item{engine::ref(a), kExits, place_label(m, a), flat_distance(p.pos, tp->pos), -1,
                 m.objective ? std::string(strings::entrance_objective) : std::string()};
 }
 
@@ -1269,6 +1323,11 @@ std::optional<ArrivalPoint> arrival_of(Obj entrance, Obj pawn) {
     return s && s->d < 15000 ? s : std::nullopt;
 }
 
+bool been_at(Obj entrance, Obj pawn) {
+    const auto to = arrival_of(entrance, pawn);
+    return to && g_seen.has(to->tag);
+}
+
 void seen_at(const std::string& tag) {
     if (!g_seen.add(tag)) return;
     log::write("travel", "been at " + tag);
@@ -1276,10 +1335,6 @@ void seen_at(const std::string& tag) {
     out << g_seen.text();
     out.close();
     if (!out) log::error("travel: could not write {}", g_seen_path.string());
-}
-
-std::string destination(Obj entrance) {
-    return engine::name_field(engine::struct_prop(entrance, "LevelDestination"), "RowName").value_or("None");
 }
 
 // In a part of the map the player has discovered (what the map screen shows), by the game's own test.

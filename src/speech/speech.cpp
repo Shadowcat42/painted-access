@@ -25,12 +25,15 @@ using prism_shutdown_fn = void (*)(PrismContext*);
 using prism_registry_create_best_fn = PrismBackend* (*)(PrismContext*);
 using prism_backend_initialize_fn = int (*)(PrismBackend*);
 using prism_backend_speak_fn = int (*)(PrismBackend*, const char*, bool);
+using prism_backend_braille_fn = int (*)(PrismBackend*, const char*);
+using prism_backend_get_features_fn = uint64_t (*)(PrismBackend*);
 using prism_backend_stop_fn = int (*)(PrismBackend*);
 using prism_backend_free_fn = void (*)(PrismBackend*);
 using prism_backend_name_fn = const char* (*)(PrismBackend*);
 using prism_error_string_fn = const char* (*)(int);
 
 constexpr int kPrismOk = 0;
+constexpr uint64_t kPrismSupportsBraille = 1ull << 4;  // PRISM_BACKEND_SUPPORTS_BRAILLE
 
 // Logging: PrismLogLevel is TRACE=0 .. ERROR=4, NONE=5. The handler is a two-pointer struct
 // passed and returned by value.
@@ -55,6 +58,8 @@ struct Api {
     prism_registry_create_best_fn create_best = nullptr;
     prism_backend_initialize_fn initialize = nullptr;
     prism_backend_speak_fn speak = nullptr;
+    prism_backend_braille_fn braille = nullptr;
+    prism_backend_get_features_fn features = nullptr;
     prism_backend_stop_fn stop = nullptr;
     prism_backend_free_fn free = nullptr;
     prism_backend_name_fn name = nullptr;
@@ -66,6 +71,8 @@ HMODULE g_dll = nullptr;
 Api g_api;
 PrismContext* g_ctx = nullptr;
 PrismBackend* g_backend = nullptr;
+bool g_braille = false;         // the backend has braille
+bool g_braille_failed = false;  // logged already
 
 template <class Fn>
 bool resolve(Fn& out, const char* name) {
@@ -96,7 +103,8 @@ bool open_backend() {
     // versions, so accept OK and log anything else without failing.
     if (err != kPrismOk) log::warn("prism_backend_initialize returned {}", describe(err));
     const char* name = g_api.name ? g_api.name(g_backend) : nullptr;
-    log::info("speech backend: {}", name ? name : "(unnamed)");
+    g_braille = g_api.braille && g_api.features && (g_api.features(g_backend) & kPrismSupportsBraille);
+    log::info("speech backend: {}, braille {}", name ? name : "(unnamed)", g_braille ? "on" : "not available");
     return true;
 }
 
@@ -118,18 +126,28 @@ std::condition_variable g_queue_cv;
 std::deque<Item> g_queue;
 bool g_worker_started = false;
 
+// Caller holds g_mutex. Apart from speech (not prism_backend_output, which does both under one result), so that braille
+// failing never has the line spoken again.
+void braille_now(const Item& item) {
+    if (!g_braille) return;
+    const int err = g_api.braille(g_backend, item.text.c_str());
+    if (err != kPrismOk && !g_braille_failed) log::warn("prism braille failed: {} (logged once)", describe(err));
+    g_braille_failed = err != kPrismOk;
+}
+
 void speak_now(const Item& item) {
     std::lock_guard lock(g_mutex);
     if (!g_backend) return;
     int err = g_api.speak(g_backend, item.text.c_str(), item.interrupt);
-    if (err == kPrismOk) return;
+    if (err == kPrismOk) return braille_now(item);
     // Seen in game: NVDA's backend fails once early in startup and then works from a fresh backend.
     // Reopen it and try once more before giving up on this line.
     log::warn("prism speak failed: {}; reopening backend", describe(err));
     close_backend();
     if (!open_backend()) return;
     err = g_api.speak(g_backend, item.text.c_str(), item.interrupt);
-    if (err != kPrismOk) log::warn("prism speak failed again: {}", describe(err));
+    if (err != kPrismOk) return log::warn("prism speak failed again: {}", describe(err));
+    braille_now(item);
 }
 
 void worker() {
@@ -168,6 +186,9 @@ bool init(const std::filesystem::path& mod_dir) {
                     resolve(g_api.initialize, "prism_backend_initialize") &&
                     resolve(g_api.speak, "prism_backend_speak") && resolve(g_api.stop, "prism_backend_stop") &&
                     resolve(g_api.free, "prism_backend_free");
+    // Optional: without them there's speech but no braille.
+    g_api.braille = reinterpret_cast<prism_backend_braille_fn>(GetProcAddress(g_dll, "prism_backend_braille"));
+    g_api.features = reinterpret_cast<prism_backend_get_features_fn>(GetProcAddress(g_dll, "prism_backend_get_features"));
     // Optional, only used for nicer log lines.
     g_api.name = reinterpret_cast<prism_backend_name_fn>(GetProcAddress(g_dll, "prism_backend_name"));
     g_api.error_string = reinterpret_cast<prism_error_string_fn>(GetProcAddress(g_dll, "prism_error_string"));

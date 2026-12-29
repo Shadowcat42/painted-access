@@ -41,6 +41,7 @@ add_library(e33core STATIC
     src/core/announce_gate.cpp
     src/core/config.cpp
     src/core/pad_filter.cpp
+    src/core/sony_pad.cpp
     src/core/nav_math.cpp
     src/core/level_north.cpp
     src/core/traversal.cpp
@@ -82,6 +83,7 @@ add_executable(e33core_tests
     tests/test_play_state.cpp
     tests/test_announce_gate.cpp
     tests/test_input.cpp
+    tests/test_sony_pad.cpp
     tests/test_nav.cpp
     tests/test_ascent.cpp
     tests/test_class_index.cpp

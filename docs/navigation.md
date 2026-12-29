@@ -417,6 +417,10 @@ counted as reached from 75 cm, so it was crossed at 61 cm (the game walks up 45)
   time, with a standable step ahead, auto-walk jumps; then it looks for another way, then stops.
 - Guide says "jump up the step" when held up at one over the step height.
 
+- Buried ground (`core::buried`): a walkable surface up to a step + 5 cm below one the body stands on is no
+  floor. The body check begins a step up and passed over the upper one, so a route below Stone Wave Cliffs ran
+  over landscape at 1464 under a rock whose top is at 1508 (2026-12-28).
+
 Not known: why the player slid back about 48 cm instead of stopping at the edge. The low part is
 about as wide as the body, so the jump may still be needed. Untested in game.
 
@@ -976,7 +980,10 @@ From the scripts and level data; **untested in game**.
 - **Arriving**: the box's begin-overlap delegate is watched (`kEntrance`); logged as
   `[nav] entrance: ...`. No such line on walking in means the event doesn't reach the hook.
 - **Objective**: `GetCurrentQuestLevelIdentifiers` gives map tags, matched to the entrances'
-  `MiniMapIdentifierTag`; logged as `objective's levels on the map: ...`. With none marked, the
+  `MiniMapIdentifierTag`; logged as `objective's levels on the map: ...`. A marked far end (arrival tag
+  `.Exit` or `.EndPath`) the player hasn't been at gives way to the level's other entrance
+  (`core::objective_ends`; `objective's entrances: ...`): Stone Wave Cliffs' marker is on its exit, over
+  water. Far ends are named "... exit". With none marked, the
   nearest story trigger as elsewhere.
 - **Bridges** (`BP_GPE_InteractibleBridge_C`): `IsBridgeEnabled` read once a second. One found
   newly on clears the remembered ground and restarts the route (`bridge ... is on`).

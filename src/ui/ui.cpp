@@ -44,6 +44,7 @@ enum Event : int {
     kLeaveSlots = 19,    // the Pictos page: a move sideways off an equipped slot
     kLampLit = 40,       // the Lampmaster's Lamp Trial: one of its lamps flashed
     kJumpFlare = 41,     // an attack that must be jumped: the game's flare appeared
+    kGradientGauge = 42, // the party's gradient gauge filled some, gained a charge or spent one
     kVolleyShot = 30,    // Gestral Beach volleyball: the enemy sent a ball
     kPreConstruct = 10,  // UserWidget::PreConstruct: chapter title cards, which no screen event announces
 };
@@ -149,6 +150,9 @@ void on_event(Obj self, int event_id) {
             break;
         case kJumpFlare:
             press_cue::on_jump_flare();
+            break;
+        case kGradientGauge:
+            battle::on_gradient_gauge();
             break;
         case kLeaveSlots:
             tile_lists::on_leave_slots(self);
@@ -611,6 +615,7 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     engine::watch_function("Idle2LampEvent", kLampLit);
     engine::watch_function("FXLampPuzzle_EventKey", kLampLit);
     engine::watch_function("BP_FX_JumpFlare_C.ReceiveBeginPlay", kJumpFlare);
+    engine::watch_function("WBP_GradientChargeGauge_C.OnGradientGaugeChanged", kGradientGauge);
     // Not BP_OnHovered: it fires for whatever the mouse pointer rests on, which doubled every line.
     engine::set_event_handler(on_event);
     engine::set_tick_handler(on_tick, 5);  // ~every frame (the hook fires many times per frame); see on_tick

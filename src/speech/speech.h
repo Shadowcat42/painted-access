@@ -31,7 +31,7 @@ enum class Kind {
     Urgent,
 };
 
-// UTF-8 text. Every call is logged as [speak] or [speak!] (interrupting), whether or not a
+// UTF-8 text, spoken and shown in braille where the screen reader has it. Every call is logged as [speak] or [speak!] (interrupting), whether or not a
 // backend is available.
 void speak(std::string_view utf8, Kind kind);
 
