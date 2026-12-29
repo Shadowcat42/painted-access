@@ -45,6 +45,7 @@ enum Event : int {
     kLampLit = 40,       // the Lampmaster's Lamp Trial: one of its lamps flashed
     kJumpFlare = 41,     // an attack that must be jumped: the game's flare appeared
     kGradientGauge = 42, // the party's gradient gauge filled some, gained a charge or spent one
+    kPartyToggle = 43,   // the game menu's first page: the button that adds or removes a party member
     kVolleyShot = 30,    // Gestral Beach volleyball: the enemy sent a ball
     kPreConstruct = 10,  // UserWidget::PreConstruct: chapter title cards, which no screen event announces
 };
@@ -153,6 +154,9 @@ void on_event(Obj self, int event_id) {
             break;
         case kGradientGauge:
             battle::on_gradient_gauge();
+            break;
+        case kPartyToggle:
+            party::on_toggle_pressed();
             break;
         case kLeaveSlots:
             tile_lists::on_leave_slots(self);
@@ -611,6 +615,8 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     engine::watch_function("BndEvt__BP_jRPG_MapTeleportPoint_TeleportBox_K2Node_ComponentBoundEvent_0_ComponentBeginOverlapSignature__DelegateSignature", kEntrance);
     // The Pictos page's own navigation, run when a move leaves an equipped slot sideways.
     engine::watch_function("DoCustomNavigationPictoSlots", kLeaveSlots);
+    // Named after another button, but bound to the party's (its script adds or removes; seen in the log).
+    engine::watch_function("WBP_GM_TeamOverview3D_Page_C.BndEvt__WBP_GM_TeamOverview_Page_WBP_GM_PromptGeneric_BackToExploration_1_K2Node_ComponentBoundEvent_0_OnPressed__DelegateSignature", kPartyToggle);
     // The Lamp Trial: the ritual's sequence calls these once per flash (the Alpha has its own).
     engine::watch_function("Idle2LampEvent", kLampLit);
     engine::watch_function("FXLampPuzzle_EventKey", kLampLit);

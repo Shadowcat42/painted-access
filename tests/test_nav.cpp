@@ -1662,6 +1662,76 @@ TEST_CASE("a gap at the limit of a sprint jump is caught by the arms, at any ang
     CHECK((route(70).first == PlanStatus::Partial));  // too far
 }
 
+TEST_CASE("a pillar's top near by is jumped to with a short run-up, onto its middle, not sprinted over") {
+    // Stone Wave Cliffs: tops 1.2 m across, the first 2.8 m from the ledge and 60 cm lower. A full sprint, counting on
+    // the arms, passed 1.7 m above it and fell 14 m.
+    auto route = [](double size) {
+        TestWorld w;
+        w.floors_at = [=](double x, double y) -> std::vector<double> {
+            if (x < 0) return {0};
+            return x > 280 && x < 280 + size && std::fabs(y - 25) < size / 2 ? std::vector<double>{-60} : std::vector<double>{};
+        };
+        auto s = this_game();
+        s.limits.air_mantle_reach = 70;
+        NavGrid g(s);
+        Planner p;
+        const auto st = plan(w, g, p, {-500, 25, 0}, {325, 25, -60});
+        return std::pair{st, p.route()};
+    };
+    const auto [st, r] = route(120);
+    REQUIRE((st == PlanStatus::Found));
+    const auto j = std::find_if(r.begin(), r.end(), [](const Waypoint& p) { return is_jump(p.move); });
+    REQUIRE(j != r.end());
+    CHECK_FALSE(j->climb);
+    CHECK(j->runup < 120);
+    const double lands = std::prev(j)->pos.x + j->middle;
+    CHECK(lands > 320);
+    CHECK(lands < 360);
+    CHECK((route(30).first != PlanStatus::Found));  // no room to stop on it
+}
+
+TEST_CASE("from a pillar's top the way on is a level hop, not a jump down and climbs") {
+    // The last pillar by Stone Wave Cliffs' chest: its rock is level with it 1.6 m off, with ledges 2.3 m down between.
+    TestWorld w;
+    w.floors_at = [](double x, double y) -> std::vector<double> {
+        if (std::fabs(y - 25) > 60) return {};
+        if (x > -60 && x < 60) return {0};
+        if (x > 140 && x < 220) return {-230};  // too far out to step down onto
+        return x >= 220 && x < 340 ? std::vector<double>{5} : std::vector<double>{};
+    };
+    auto s = this_game();
+    s.limits.air_mantle_reach = 70;
+    NavGrid g(s);
+    Planner p;
+    REQUIRE((plan(w, g, p, {-25, 25, 0}, {275, 25, 5}) == PlanStatus::Found));
+    const auto& r = p.route();
+    const auto j = std::find_if(r.begin(), r.end(), [](const Waypoint& q) { return is_jump(q.move); });
+    REQUIRE(j != r.end());
+    CHECK(j->middle > 0);
+    CHECK(j->pos.z == doctest::Approx(5));
+    CHECK_FALSE(has_move(r, Move::Mantle));
+}
+
+TEST_CASE("steering in the air brings a jump down on the middle of a small landing") {
+    const auto l = this_game().limits;
+    for (const double fps : {30.0, 60.0}) {
+        for (const double v0 : {380.0, 460.0, 560.0}) {
+            double x = 0, z = 0, v = v0, vz = 400, t = 0;
+            const double dt = 1 / fps;
+            while (vz > 0 || z > -60) {
+                const auto p = air_push(335 - x, 0, v, 0, fall_time(l, vz, vz > 380 ? 0.2 - t : 0, -60 - z));
+                v += p.x * kAirBrake * dt;
+                x += v * dt;
+                z += vz * dt;
+                t += dt;
+                if (t > 0.2) vz -= 2450 * dt;
+            }
+            CHECK(std::fabs(x - 335) < 30);
+        }
+    }
+    CHECK((air_push(100, 0, 200, 0, 0.5).x == 0));  // coming down there already
+}
+
 TEST_CASE("a platform that goes to and fro is a link of its own") {
     CHECK(is_link_move(Move::Platform));
     CHECK((move_id(Move::Platform) == "platform"));

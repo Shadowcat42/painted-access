@@ -127,8 +127,7 @@ the game belongs there and gets a doctest.
   `tools/deploy.ps1` copies the DLL, `prism.dll` and the sounds into the game folder.
 - Releases come from GitHub Actions when a `v*` tag is pushed: see docs/releasing.md. Never tag a
   version without the user's word.
-- Player-facing changes go in `CHANGES.md`. Until the first release, add them at the top of `## Before
-  the first release`, and leave `## Unreleased` as it is. After it, add them under `## Unreleased` with
+- Player-facing changes go in `CHANGES.md`. Add them under `## Unreleased` with
   the change itself: that section becomes the release notes and what the updater shows players.
 
 ## Evidence

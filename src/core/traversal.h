@@ -72,6 +72,17 @@ double stop_distance(const MoveLimits& m, double speed);
 // Seconds from take-off until a jump comes down to a floor `dz` above the take-off floor; nullopt
 // if it can't reach that height. Button held the whole hold time.
 std::optional<double> jump_time(const MoveLimits& m, double dz);
+// Seconds until a body in the air comes down to `dz` above its feet, moving up at `vz`, with `hold` seconds of the
+// jump's hold time left; 0 if it's past that height.
+double fall_time(const MoveLimits& m, double vz, double hold, double dz);
+// The push (each part -1 to 1, together at most 1) that brings a body in the air down on a spot `x`, `y` away
+// in `t` seconds, moving at `vx`, `vy`: forward or back as needed, none when it's coming down there already.
+struct AirPush {
+    double x = 0, y = 0;
+};
+AirPush air_push(double x, double y, double vx, double vy, double t);
+// Measured in play: 720 cm/s down by 51 every 0.1 s with the stick pulled back (Stone Wave Cliffs, 2026-12-28).
+inline constexpr double kAirBrake = 500;
 // Height above the take-off floor `t` seconds into a jump.
 double jump_height_at(const MoveLimits& m, double t);
 

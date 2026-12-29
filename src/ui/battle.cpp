@@ -186,9 +186,12 @@ std::string describe_target(const std::vector<Obj>& targets, const std::vector<O
 
 // Enemies as they stand on screen, from the left. The battle spots are numbered from the middle
 // (0 middle, 1 right of it, 2 left, 3 far right), and the game sorts targets with this function.
+// From Enemies, not AllEnemyCharactersBySpotIndex: the game fills that one only when the battle starts
+// (SpawnEnemies), so an enemy summoned later (SpawnEnemyOnSpot) is never in it (Orange Pétank's Luster,
+// 2026-12-28). Enemies drops the dead, which every caller leaves out anyway.
 std::vector<Obj> enemies_left_to_right(Obj manager) {
     std::vector<std::pair<double, Obj>> placed;
-    for (Obj c : engine::obj_array_prop(manager, "AllEnemyCharactersBySpotIndex")) {
+    for (Obj c : engine::obj_array_prop(manager, "Enemies")) {
         if (!c) continue;
         const auto place = engine::call_number(c, "GetBattleSpotIndexLeftToRight_(WhenFacingCharacters)", "ReturnValue");
         placed.emplace_back(place.value_or(0), c);

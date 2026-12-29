@@ -6,10 +6,9 @@ Releases are built by GitHub Actions from a version tag. Nothing is tagged witho
 
 1. In `CHANGES.md`, rename `## Unreleased` to the new version and date, for example
    `## 0.2.0 (2027-01-15)`, and put a fresh, empty `## Unreleased` above it.
-   For the first release, `## Unreleased` says only "Initial public release." (the user's call,
-   2026-12-28), and the changes made on the way are under `## Before the first release`, which stays
-   out of the release notes. After that release, every player-facing change goes under
-   `## Unreleased` as it's made: that section is the next release's notes, and what the updater shows.
+   Every player-facing change goes under `## Unreleased` as it's made: that section is the next
+   release's notes, and what the updater shows. What changed before 0.1.0 is under
+   `## Before the first release`, which stays out of the release notes.
 2. If a game patch came out, make sure its build is in `src/core/game_versions.h`.
 3. Commit, then tag and push the tag:
 

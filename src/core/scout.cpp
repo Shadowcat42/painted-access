@@ -3,13 +3,19 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <tuple>
+#include <utility>
 
 namespace e33::core {
 
 namespace {
 constexpr double kStretch = 2000;    // cm of a stretch
 constexpr double kLastBit = 1000;    // less than that past it: go all the way
-constexpr size_t kMaxPlaces = 5000;  // of a sweep; those that found a way took 47,000 checks at most (offline)
+// Stone Wave Cliffs: the way to a chest 90 m off goes 230 m out and round, 460 m in all. Kept to the whole search's
+// range (105 m there), the sweep said "none" within a second; to one further up it took 6,500 places (2026-12-28).
+constexpr double kReach = 40000;
+constexpr size_t kMaxPlaces = 16000;  // of a sweep
+constexpr double kCrawlEnd = 50;      // cm past a crouch box's side, where the body stands again
 constexpr int kMaxSweeps = 3;
 struct Try {
     bool walk_only;
@@ -25,6 +31,27 @@ NavSettings settings() {
     return s;
 }
 }  // namespace
+
+std::vector<Link> crawl_links(const std::vector<CrouchZone>& zones) {
+    std::vector<Link> out;
+    for (const auto& z : zones) {
+        const double a = z.yaw_deg * 3.14159265358979323846 / 180.0;
+        // Which way the passage goes through its box isn't known: both, and the small squares decide.
+        for (const auto& [x, y, half] : {std::tuple{std::cos(a), std::sin(a), z.extent.x}, std::tuple{-std::sin(a), std::cos(a), z.extent.y}}) {
+            const double d = half + kCrawlEnd;
+            Link l;
+            l.from = {z.centre.x - x * d, z.centre.y - y * d, z.centre.z};
+            l.to = {z.centre.x + x * d, z.centre.y + y * d, z.centre.z};
+            l.move = Move::Walk;
+            l.id = -1;
+            l.radius = 1.5 * Scout::kCell;
+            out.push_back(l);
+            std::swap(l.from, l.to);
+            out.push_back(l);
+        }
+    }
+    return out;
+}
 
 Scout::Scout() : map_(settings()) {}
 
@@ -46,6 +73,7 @@ void Scout::stop() {
 void Scout::start(const PlanRequest& r) {
     stop();
     req_ = r;
+    req_.max_range = std::max(r.max_range, kReach);
     swept_ = 0;
     begin();
 }

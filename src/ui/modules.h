@@ -80,6 +80,11 @@ void set_travel_path(const std::filesystem::path& path);  // the entrances the p
 void set_hidden_path(const std::filesystem::path& path);  // likewise, what the player hid
 void set_numbers_path(const std::filesystem::path& path);  // the numbers of people who share a name
 bool hidden_by_player(Obj actor);
+// A BP_GPE_Rope_C: hanging or still rolled up, and the ends it can be used from as it is.
+struct RopeState {
+    bool down = false, from_top = false, from_bottom = false;
+};
+RopeState rope_state(Obj rope);
 void frame();                          // every engine tick (~5 ms): routes, auto-moves, ledge guard
 void on_entrance(Obj entrance);        // something walked into a level entrance's box
 void on_cage_layer(Obj layer);         // a paint cage's layer is fading: one of its locks was broken
@@ -488,6 +493,15 @@ std::string skill_position(Obj element);  // "3 of 6" for a slot on the skills p
 void watch_tooltip(Obj element);          // reads the skills page's tooltip after its slots too
 void tick();                              // says when the focused slot is emptied
 }  // namespace loadout
+
+// The game menu's first page: who is in the party, and adding and removing them. (party.cpp)
+namespace party {
+std::string line(Obj card);                // "Gustave, in party, Level 32, 972 / 972"
+std::vector<std::string> lines(Obj page);  // every card's
+void on_focus(Obj owner);                  // on every focus move, whatever it's on
+void on_toggle_pressed();                  // the add/remove button, handled by the game already
+void tick();                               // says when the focused character is added or removed
+}  // namespace party
 
 // Moving in the Pictos and Lumina lists: up and down stop at the column's ends, and the Pictos list keeps the
 // player's place. (tile_lists.cpp)

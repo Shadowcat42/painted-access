@@ -10,6 +10,10 @@
 
 namespace e33::core {
 
+// The game's low passages as ways through for the map in big squares: a crawl half a metre wide falls between them. Only
+// for that map; the small squares then look at the passage itself.
+std::vector<Link> crawl_links(const std::vector<CrouchZone>& zones);
+
 class Scout {
 public:
     static constexpr double kCell = 150;

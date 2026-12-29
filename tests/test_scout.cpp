@@ -152,3 +152,37 @@ TEST_CASE("quick way: shut in small squares, it goes round") {
     const auto& w = s.route();
     for (size_t i = 1; i < w.size(); ++i) CHECK_FALSE(yard.hits(w[i - 1].pos, w[i].pos, 20));
 }
+
+// Stone Wave Cliffs (log, 2026-12-28): the chest across the chasm is 90 m off, the way to it over 200 m out and back.
+TEST_CASE("quick way: a long way round, past the range of the whole search") {
+    Yard yard;
+    yard.walls = {{2000, 2100, -1000, 20000}, {-600, -500, -1100, 21600}, {8000, 8100, -1100, 21600}, {-600, 8100, -1100, -1000}, {-600, 8100, 21500, 21600}};
+    Scout s;
+    s.start(to(6000, 0));  // range 90 m
+    while (s.sweep(yard) == Scout::Stage::Sweep) {}
+    CHECK(s.stage() == Scout::Stage::Line);
+    CHECK(s.length() > 40000);
+}
+
+// The same level: the top of a rolled-up rope lies past a crawl half a metre wide, slantwise through its crouch box.
+TEST_CASE("quick way: through a crouch box too narrow for the big squares") {
+    Yard yard;
+    yard.walls = {{2000, 2600, -40000, 230}, {2000, 2600, 320, 40000}};
+    NavGrid fine{NavSettings{}};
+    const auto look = [&](std::vector<Link> links) {
+        Scout s;
+        s.map().set_links(std::move(links));
+        s.start(to(6000, 0));
+        while (s.sweep(yard) == Scout::Stage::Sweep) {}
+        return s;
+    };
+    CHECK(look({}).stage() == Scout::Stage::None);
+    Scout s = look(crawl_links({{{2300, 275, 80}, 0, {350, 240, 90}}}));
+    REQUIRE(s.stage() == Scout::Stage::Line);
+    P3 at{25, 25, 0};
+    for (int i = 0; i < 10 && !s.to_goal(); ++i) {
+        REQUIRE(zoomed(s, fine, yard, at) == PlanStatus::Found);
+        at = s.route().back().pos;
+    }
+    CHECK(s.to_goal());
+}

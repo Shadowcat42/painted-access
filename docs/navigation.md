@@ -1283,6 +1283,25 @@ check was two thin lines between the cell centres, which stop short of the wall.
 sweeps the character's capsule (radius x0.9, lifted 15 cm) out to the end point, as jumps do.
 The ledge guard measured a 1 m drop at the same edge; what that 1 m ledge is wasn't checked.
 
+## Stone Wave Cliffs: chests a long way round, and a rolled-up rope (2026-12-28)
+
+From the shore (-5400 4083 -1850) the chest by the airship (-12536 8181 -1794) is about 80 m off. The way there: the grapple
+back at -444 5418, round the east side (x up to 10100), the lantern path west, the grapple at -9113 10645: 458 m. The rope
+by the chest (-12949 8586) goes on up to the flag, and to the chests at -15696 4516 (581 m from -10535 -413) and -10449 5759.
+
+- The quick look (`core/scout`) took the whole search's range, 105 m there, and said "none" within a second. The whole
+  search then looked 200 m off, but too slowly, and was cut off. The sweep now reaches `kReach` (400 m) and 16,000 places.
+- Big squares miss a crawl half a metre wide. `core::crawl_links` lays ways through the crouch boxes for that map only, along
+  both axes; the stretch in small squares then has to go through the passage itself.
+- The rope at -6305 4230 (`..._C87F5409F1ECC9C001_1326714861`) isn't activated and has only `CanBeActivatedFromTop`. The mod
+  listed "bottom", the end nearer the player's height; Square did nothing there (the log says "active none").
+  `nav::rope_state` gives the usable ends, for the links and for where the scanner and guide point. Its top is past the
+  crawl at -7009 5446.
+
+Offline (`assets/levels/seacliff`; heights are cm + 6000 in the copy): 502 of 519 floor heights from the log within 20 cm.
+`sim.exe scout x y z tx ty tz range` runs the quick look and its stretches. All three ways were found whole, 6 to 20 s of
+one core for new ground. Not played yet.
+
 ## Ropes and raised targets (2026-12-11)
 
 Ropes: `BP_GPE_Rope_C.IsInteractionAvailable` allows use from either end once the rope's
@@ -1644,3 +1663,28 @@ Jumps are logged like drops now: each new jump place gets a block with the colum
 from take-off to landing (`take-off`, `gap`, `lands`), to confirm whether a jumped gap is real.
 The false jumps in the 2026-12-12 log looked like curb holes (one rose 42 cm, under a step) but
 weren't confirmed.
+
+## Stone Wave Cliffs: the pillars, and grapples off screen (2026-12-28)
+
+- **The pillars** (log `logs/paintedaccess-seacliff-pillars-2026-12-28.log`, chest at -43681 5076 -3973, `seacliffwest` is the
+  offline copy): tops 1.2 m across, 3 m apart, 14 m up. Every jump onto the first went over it. `limit_jump` planned a full
+  sprint counting on the arms, but at that distance the feet are still 1.7 m above the ledge, and arms only catch what's above the feet.
+  Now an arms jump is refused if the feet would be above the ledge even at the fastest take-off, unless the landing is long enough to
+  run out on. Instead, `Waypoint::middle` marks a small landing: a run-up for the speed that reaches its middle, and `air_push` steers
+  in the air, forward or back (500 cm/s^2, measured), to come down there. `ground_behind` keeps run-ups on the ground, and
+  a slow take-off presses nearer the edge. Offline, 400 flights each at 30 and 60 frames with the start, line, speed and air
+  control varied: all four pillar jumps landed and stayed every time. The simulation has no walls, so the last hop, down to
+  the ledges under the chest, was only checked by where it goes.
+  Flying Waters' 26 test routes and Gestral Beach's are the same as before.
+- **Played** the same evening (`logs/paintedaccess-pillars2-2026-12-28.log`): every pillar jump landed, by autowalk and jump assist. The
+  last hop failed: planned 3.2 m down to a ledge and up two climbs, autowalk left at 520 cm/s instead of 350 (why the character
+  sped up past a run isn't known) and fell 10 m. The jump assist landed, once 40 cm under the ledge planned, and pressed six times for a
+  climb of 264 cm (250 is the most). Since then, not tried yet: `pillar_hops` tries level hops from a pillar's top, only
+  once the search is past where ordinary ways end or it starts on one. Straight onto the chest's rock, 400 of 400 offline. A run
+  jump lets go of the stick while over running speed, and a climb out of reach walks to its take-off first.
+- **Grapples need the camera**: `BP_GrapplePoint` drops a press unless `Grapple.WasRecentlyRendered(0.2)`. The character's
+  facing isn't asked. Eight presses with the camera 112 to 115 degrees off did nothing; with it 21 off, the next worked, the
+  character still 55 off. The first fix asked `WasRecentlyRendered` itself and got
+  yes with the camera 161 degrees off, for a reason not found, so it never turned the camera (`logs/paintedaccess-grapple-2026-12-28.log`).
+  Now it goes by the angle: in all logs no press with the camera 100 degrees or more off worked, and many up to 89 did. Autowalk
+  turns the camera when it's over 30 off, and waits half a second.

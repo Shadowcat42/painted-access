@@ -291,8 +291,19 @@ std::string read_attribute_points(Obj panel) {
 // The character menu's portraits (WBP_CharacterSelector): the selected character's name, said as
 // the menu opens and on each switch. The portraits are pictures only; the name stands in for them.
 // The game's own name (GetCharacterDisplayName), cached per character: polled every tick.
+// Their portrait has a badge if they're in the party; only its absence is said, to keep switching short.
 std::string read_selected_character(Obj selector) {
-    return character_name(engine::obj_prop(selector, "SelectedCharacter"));
+    Obj who = engine::obj_prop(selector, "SelectedCharacter");
+    core::MessageBuilder mb;
+    mb.add(character_name(who));
+    if (!who) return mb.build();
+    for (Obj e : panel_children(engine::obj_prop(selector, "HorizontalBox_PortraitSelector"))) {
+        if (!engine::is_a(e, "WBP_CharacterSelectorEntry_C") || engine::obj_prop(e, "CharacterData") != who) continue;
+        Obj badge = engine::obj_prop(e, "PartyIndicator");
+        mb.add_if(badge && hidden(badge), strings::not_in_party);
+        break;
+    }
+    return mb.build();
 }
 
 // The pictos list's card for the focused picto (WBP_PictoTooltip): name and level were said by

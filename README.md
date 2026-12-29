@@ -4,7 +4,7 @@ A mod that makes **Clair Obscur: Expedition 33** playable with a screen reader, 
 It reads the game's menus, conversations and battles through your screen reader, and helps you find
 your way through its world by speech and sound.
 
-**Status: in development, no release yet.** Most of the game's screens are read, and exploring and
+**Status: early release, still in development.** Most of the game's screens are read, and exploring and
 fighting work. So far it has only been played in the earlier parts of the game, so expect rough
 edges, more of them the further you get. See [What to expect](#what-to-expect).
 

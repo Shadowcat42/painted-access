@@ -116,6 +116,15 @@ inline std::string choose_for_slot(bool pictos, int slot) {
 inline std::string equipped_in_slot(int slot) { return std::format("equipped in slot {}", slot); }
 // The portrait on a picto in the list: who has it equipped.
 inline std::string equipped_by(std::string_view who) { return std::format("equipped by {}", who); }
+// The game menu's cards: the badge of those in the party, and what the add/remove button did. When
+// it does nothing the game only shakes the prompt; the badges and health bars show why.
+inline constexpr std::string_view in_party = "in party";
+inline constexpr std::string_view not_in_party = "not in party";
+inline std::string party_added(int n, int max) { return std::format("added to party, {} of {}", n, max); }
+inline std::string party_removed(int n, int max) { return std::format("removed from party, {} of {}", n, max); }
+inline constexpr std::string_view party_full = "Party full";
+inline constexpr std::string_view party_last = "Can't remove the only one in the party";
+inline constexpr std::string_view party_others_down = "Can't remove, the others are down";
 // The portrait on a new weapon's pop-up.
 inline std::string for_character(std::string_view who) { return std::format("for {}", who); }
 // A Lumina's state, as its entry draws it: the selected button (on), the owning picto's icon
@@ -611,6 +620,8 @@ inline constexpr std::string_view jump_spot = "jump spot, walk into it";
 inline constexpr std::string_view ladder = "ladder";
 inline constexpr std::string_view rope = "rope";
 inline constexpr std::string_view grapple_point = "grapple point";
+// Square pressed at a grapple point that isn't on screen: the game ignores it.
+inline constexpr std::string_view grapple_unseen = "Grapple point not in view. Turn the camera to it.";
 inline constexpr std::string_view climbing_wall = "climbing wall";
 inline constexpr std::string_view expedition_flag = "Expedition flag";
 inline constexpr std::string_view flag_unused = "not used yet";
@@ -707,6 +718,7 @@ inline constexpr std::array<Room, 9> manor_rooms = {{
 }};
 inline constexpr std::string_view something_moved = "Something moved";
 inline constexpr std::string_view switch_used = "used";
+inline constexpr std::string_view rope_rolled_up = "not let down yet";
 // Part of a switch's model name -> what it looks like. Every model the levels use (2026-12-20).
 inline constexpr std::array<std::pair<std::string_view, std::string_view>, 6> switch_meshes = {{
     {"Lever_final", "Lever"}, {"Bougeoir", "Candlestick"}, {"Buste_", "Broken bust"}, {"SM_Pan_", "Pan"},

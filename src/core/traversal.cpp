@@ -30,6 +30,25 @@ std::optional<double> jump_time(const MoveLimits& m, double dz) {
     return h + (v + std::sqrt(disc)) / g;
 }
 
+double fall_time(const MoveLimits& m, double vz, double hold, double dz) {
+    if (m.gravity <= 0) return 0;
+    if (m.gravity_while_jumping || vz <= 0) hold = 0;
+    hold = std::max(0.0, hold);
+    const double disc = vz * vz + 2 * m.gravity * (vz * hold - dz);
+    if (disc < 0) return 0;
+    return std::max(0.0, hold + (vz + std::sqrt(disc)) / m.gravity);
+}
+
+AirPush air_push(double x, double y, double vx, double vy, double t) {
+    if (t < 0.03) return {};
+    const double k = 2 / (t * t * kAirBrake);
+    AirPush p{(x - vx * t) * k, (y - vy * t) * k};
+    const double len = std::hypot(p.x, p.y);
+    if (len < 0.05) return {};
+    if (len > 1) p = {p.x / len, p.y / len};
+    return p;
+}
+
 double jump_height_at(const MoveLimits& m, double t) {
     const double v = m.jump_z_velocity, g = m.gravity, h = hold(m);
     if (t <= h) return v * t;

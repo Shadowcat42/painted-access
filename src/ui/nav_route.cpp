@@ -1083,15 +1083,8 @@ void collect_links(const Me& m) {
             log::write("nav", std::format("rope {}: ends not readable", engine::name(a)));
             continue;
         }
-        // The game's rope (IsInteractionAvailable): once activated, usable from either end; still
-        // rolled up, usable only from an end it can be activated from. CanBeActivatedFrom* isn't
-        // "usable from": Lumière's cliff rope has both off (it's let down by the story) and the
-        // mod left it out, so routes never went down it (2026-12-11).
-        Obj act = engine::obj_prop(a, "BP_GPE_InternalActivationComponent");
-        engine::Call c(act, "IsActivated");
-        const bool activated = c && c.invoke() && c.boolean().value_or(false);
-        const bool from_bottom = activated || engine::bool_prop(a, "CanBeActivatedFromBottom").value_or(false);
-        const bool from_top = activated || engine::bool_prop(a, "CanBeActivatedFromTop").value_or(false);
+        const auto rope = nav::rope_state(a);
+        const bool from_top = rope.from_top, from_bottom = rope.from_bottom;
         if (from_bottom) add_link(out, a, Move::Rope, *bottom, *top);
         if (from_top) add_link(out, a, Move::Rope, *top, *bottom);
         if (!from_bottom && !from_top) {
@@ -1277,7 +1270,10 @@ void keep_map(const Me& m) {
         std::vector<core::Link> links;
         if (!m.riding) {  // ladders, ropes and the like are for a person
             for (const auto& l : g_links) links.push_back(l.link);
-            g_scout.map().set_links(links);
+            auto big = links;
+            const auto crawls = core::crawl_links(g_crouch);
+            big.insert(big.end(), crawls.begin(), crawls.end());
+            g_scout.map().set_links(std::move(big));
         }
         g_grid.set_links(std::move(links));
     }
@@ -2111,6 +2107,9 @@ struct Route {
     int presses = 0;
     bool saw_air = false, saw_custom = false;
     bool lined = false;  // at a running jump's run-up start (Waypoint::runup)
+    uint64_t look_at = 0;      // when the camera was last turned to a grapple point
+    P3 backed_at{1e18, 0, 0};  // the take-off whose run-up was last checked for ground (ground_behind), and how long it may be
+    double backed_run = 0;
     uint64_t brake_until = 0;  // after a running jump's landing: stick let go until then, or slow
     uint64_t custom_ended = 0;
     int failures = 0;
@@ -3311,6 +3310,21 @@ double takeoff_lead(double speed) {
     return std::max(g_grid.settings().takeoff_early, speed * 2.5 * static_cast<double>(g_tick) / 1000.0);
 }
 
+// How far back from `at`, against the way (ux, uy), there's ground to stand on, up to `most`, 10 cm at a time.
+double ground_behind(const Me& m, const P3& at, double ux, double uy, double most) {
+    engine::Tracer t = tracer(m);
+    if (!t) return most;
+    const auto& l = g_grid.settings().limits;
+    double z = at.z;
+    for (double d = 10; d < most + 10; d += 10) {
+        const double x = at.x - ux * d, y = at.y - uy * d;
+        const auto h = t.line({x, y, z + l.step_height + 10}, {x, y, z - l.step_height});
+        if (!h || !h->blocking || h->start_penetrating || h->normal.z < l.walkable_floor_z) return d - 10;
+        z = h->impact.z;
+    }
+    return most;
+}
+
 struct JumpState {
     bool can = true, allowed = true;
     int state = -1, action = -1;
@@ -3442,9 +3456,9 @@ void set_sprint(const Me& m, bool want, uint64_t now) {
 }
 
 // Turns the camera to a yaw (degrees), pitch kept. False if the game refused.
-bool face_yaw(const Me& m, double yaw) {
+bool face_yaw(const Me& m, double yaw, std::optional<double> tilt = std::nullopt) {
     if (camera_fixed()) return false;  // the game would turn it straight back
-    const double pitch = engine::number_field(engine::struct_prop(m.controller, "ControlRotation"), "Pitch").value_or(0);
+    const double pitch = tilt ? *tilt : engine::number_field(engine::struct_prop(m.controller, "ControlRotation"), "Pitch").value_or(0);
     engine::Call c(m.controller, "SetControlRotation");
     if (!c || !c.rot_arg("NewRotation", pitch, yaw, 0).invoke()) {
         log::error("nav: SetControlRotation failed");
@@ -3457,6 +3471,18 @@ bool face_yaw(const Me& m, double yaw) {
 double camera_yaw(const Me& m) {
     return engine::number_field(engine::struct_prop(m.controller, "ControlRotation"), "Yaw").value_or(m.yaw);
 }
+
+// How far the camera points off an actor, 0 to 180 degrees. The game drops a press at a grapple point that wasn't drawn in
+// the last 0.2 s (BP_GrapplePoint OnInteractionRequested: Grapple.WasRecentlyRendered). Asked by the mod, that said
+// yes with the camera 161 degrees off, so this goes by the angle: over all logs up to 2026-12-28, no press with the camera
+// 100 degrees or more off ever worked (some 45), and many up to 89 did, whichever way the character faced.
+double camera_off(const Me& m, Obj a) {
+    const auto at = actor_location(a);
+    if (!at) return 0;
+    return std::fabs(core::relative_bearing(at->x - m.feet.x, at->y - m.feet.y, camera_yaw(m)));
+}
+constexpr double kGrappleTurn = 30;    // autowalk turns the camera from here on
+constexpr double kGrappleUnseen = 95;  // and here the game ignores the press
 
 // The yaw a hold faces: into the wall (the climber faces the hold's rotation, and is turned to it
 // on getting off: BP_Holds GetClimbingElementRotation, CheckCanExitToTop).
@@ -3828,6 +3854,18 @@ void walk_frame(const Me& m) {
         w[g_r.next].runup = to.move == Move::SprintJump ? core::runup_for(l, l.sprint_speed) : 55;
         log::write("nav", std::format("{}: from standing, a run-up of {:.0f} cm", core::move_id(to.move), to.runup));
     }
+    // Never back over an edge: the ground behind the take-off, 10 cm at a time. From a pillar 1 m across the usual
+    // 55 cm would have been a step off its far side (Stone Wave Cliffs, worked out offline, 2026-12-28).
+    if (auto_moves && to.runup > 0 && g_r.act == Act::None && (flat(g_r.backed_at, from.pos) > 1 || to.runup > g_r.backed_run)) {
+        g_r.backed_at = from.pos;
+        const double dx = to.pos.x - from.pos.x, dy = to.pos.y - from.pos.y, len = std::max(1.0, std::hypot(dx, dy));
+        const double have = ground_behind(m, from.pos, dx / len, dy / len, to.runup);
+        if (have < to.runup) {
+            log::write("nav", std::format("{}: ground for {:.0f} cm of run-up, not {:.0f}", core::move_id(to.move), have, to.runup));
+            w[g_r.next].runup = std::max(have, 1.0);
+        }
+        g_r.backed_run = w[g_r.next].runup;
+    }
     if (now < g_r.brake_until && !m.falling) {
         if (speed(m) > 150) {
             input::set_walk_stick(true, 0, 0);
@@ -3904,6 +3942,24 @@ void walk_frame(const Me& m) {
             // so aiming at the landing itself would brake as soon as it's passed, before the edge
             // is cleared; past it, the steering still brakes an overshoot.
             const P3 aim{to.pos.x + ux * 60, to.pos.y + uy * 60, to.pos.z};
+            // A small landing, a pillar's top: pushed forward or back all the way, to come down on its middle.
+            if (to.middle > 0 && g_r.act != Act::None && m.falling) {
+                const auto& l = g_grid.settings().limits;
+                const double hold = l.jump_hold_time - static_cast<double>(now - g_r.act_at) / 1000.0;
+                const double t = core::fall_time(l, m.velocity.z, m.velocity.z > l.jump_z_velocity * 0.95 ? hold : 0, to.pos.z - m.feet.z);
+                const auto p = core::air_push(from.pos.x + ux * to.middle - m.feet.x, from.pos.y + uy * to.middle - m.feet.y, m.velocity.x, m.velocity.y, t);
+                const double len2 = std::hypot(p.x, p.y);
+                if (len2 > 0) stick_towards(bearing_to(m, {m.feet.x + p.x * 300, m.feet.y + p.y * 300, m.feet.z}), len2);
+                else input::set_walk_stick(true, 0, 0);
+                g_r.saw_air = true;
+                static uint64_t logged = 0;
+                if (now - logged >= 100) {
+                    logged = now;
+                    log::write("nav", std::format("in the air: {:.0f} {:.0f} {:.0f}, moving {:.0f} {:.0f} {:.0f}, {:.0f} cm along, small landing's middle at {:.0f}, down in {:.2f} s, push {:.2f} {:.2f}",
+                                                  m.feet.x, m.feet.y, m.feet.z, m.velocity.x, m.velocity.y, m.velocity.z, past, to.middle, t, p.x, p.y));
+                }
+                return;
+            }
             // Straight along the jump's line: a run 5 degrees askew passed 70 cm beside Wipeout's fourth beam.
             auto run_at = [&](const P3& at) {
                 const double way = core::push_to(p3(m.feet), m.velocity.x, m.velocity.y, at);
@@ -3911,10 +3967,18 @@ void walk_frame(const Me& m) {
             };
             if (g_r.act == Act::None) {
                 // Jump at the edge: when the floor ends just ahead, or a little past the take-off cell's centre.
-                const double lead = to.standing ? g_grid.settings().takeoff_early : takeoff_lead(speed(m));
+                // From a pillar's top the run-up is short: while still slow, the press waits till nearer the edge, or
+                // the jump goes from all but standing still and falls short.
+                const double lead = to.standing                                          ? g_grid.settings().takeoff_early
+                                    : speed(m) < g_grid.settings().limits.run_speed * 0.85 ? speed(m) * 2.5 * static_cast<double>(g_tick) / 1000.0
+                                                                                         : takeoff_lead(speed(m));
                 const bool at_edge = m.falling || (past > -lead && (past > 35 || !floor_ahead(m, ux, uy, lead)));
+                // A run jump at a run. After sprint jumps the character still sped up past it, to 520 instead of 350 in half
+                // a metre, and flew by the landing (2026-12-28; why isn't known).
+                const bool too_fast = to.move == Move::Jump && !to.standing && speed(m) > g_grid.settings().limits.run_speed * 1.05;
                 if (!at_edge) {
-                    run_at(aim);
+                    if (too_fast) input::set_walk_stick(true, 0, 0);
+                    else run_at(aim);
                     if (now - g_r.act_at > 6000) fail_move(m, "never reached the take-off");
                     return;
                 }
@@ -3924,7 +3988,8 @@ void walk_frame(const Me& m) {
                     if (now - g_r.act_at > 8000) fail_move(m, "couldn't stop at the edge");
                     return;
                 }
-                stick_towards(bearing_to(m, aim));
+                if (too_fast) input::set_walk_stick(true, 0, 0);
+                else stick_towards(bearing_to(m, aim));
                 {
                     input::press_button(core::Button::Cross, jump_press_ms());
                     g_r.act = Act::Pressed;
@@ -3967,6 +4032,13 @@ void walk_frame(const Me& m) {
             return;
         }
         case Move::Mantle: {
+            // Beside the take-off on something lower, the ledge can be out of reach: over to it first. A hop came down on a
+            // ledge 40 cm under the one planned, and six jumps from there at 264 cm did nothing (2026-12-28).
+            if (!m.falling && !m.custom && to.pos.z - m.feet.z > g_grid.settings().limits.mantle_max - 5 && from.pos.z > m.feet.z + 5 &&
+                flat(m.feet, from.pos) > 15 && g_r.presses == 0 && now - g_r.act_at < 4000) {
+                stick_towards(bearing_to(m, from.pos), 0.5);
+                return;
+            }
             stick_towards(bearing_to(m, to.pos));
             if (past > -80 && now - g_r.act_at > 700 && g_r.presses < 3 && !m.falling) {
                 input::press_button(core::Button::Cross, jump_press_ms());
@@ -4044,6 +4116,27 @@ void walk_frame(const Me& m) {
             g_r.act_at = now;
             log::write("nav", std::format("climb: interact pressed at {:.0f} cm from its start", flat(m.feet, li->link.from)));
             return;
+        }
+        // A grapple point has to be on screen: the camera turns to it, and the press waits for it to be drawn.
+        if (to.move == Move::Grapple) {
+            const double off = camera_off(m, actor);
+            const uint64_t since = now - g_r.look_at;
+            if (off > kGrappleTurn && since > 2500) {
+                input::set_walk_stick(true, 0, 0);
+                g_r.look_at = now;
+                if (const auto at = actor_location(actor)) {
+                    const double dx = at->x - m.feet.x, dy = at->y - m.feet.y, up = at->z - (m.feet.z + 150);
+                    const double yaw = std::atan2(dy, dx) * 180.0 / std::numbers::pi, tilt = std::clamp(std::atan2(up, std::hypot(dx, dy)) * 180.0 / std::numbers::pi, -40.0, 40.0);
+                    const bool turned = face_yaw(m, yaw, tilt);
+                    log::write("nav", std::format("grapple: camera {:.0f} degrees off it, {} {:.0f}, tilt {:.0f}", off, turned ? "turned to" : "couldn't turn to", yaw, tilt));
+                }
+                return;
+            }
+            if (since < 500 || (off > kGrappleTurn && since < 1500)) {
+                input::set_walk_stick(true, 0, 0);
+                return;
+            }
+            log::write("nav", std::format("grapple: pressing with the camera {:.0f} degrees off it", off));
         }
         // Face the way the move goes, then interact.
         stick_towards(bearing_to(m, li->link.to), 0.3);
@@ -5296,7 +5389,13 @@ void interact_watch_frame(const Me& m) {
     }
     log::write("interact", std::format("Square pressed: active {}; can interact {}, interacting {}; character yaw {:.0f}, camera yaw {:.0f}",
                                        where, can ? (*can ? "yes" : "no") : "?", busy ? (*busy ? "yes" : "no") : "?", body, camera));
-    if (can.value_or(false) && !busy.value_or(false)) doors::on_interact(active, m.pawn);
+    if (can.value_or(false) && !busy.value_or(false)) {
+        doors::on_interact(active, m.pawn);
+        if (engine::is_a(active, "BP_GrapplePoint_C") && camera_off(m, active) > kGrappleUnseen) {
+            log::write("interact", "the camera is turned away from the grapple point: the game ignores the press");
+            if (!g_r.walking) speech::speak(strings::grapple_unseen, speech::Kind::Event);
+        }
+    }
 }
 
 void camera_watch_frame(const Me& m) {

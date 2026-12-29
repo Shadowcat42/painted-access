@@ -81,6 +81,20 @@ bool entry_hold(Obj a) {
     return engine::bool_prop(a, "IsTopHold").value_or(false) || engine::bool_prop(a, "IsBottomHold").value_or(false);
 }
 
+}  // namespace
+
+namespace nav {
+// The game's rope (IsInteractionAvailable): once activated, usable from either end; still rolled up, usable only from an
+// end it can be activated from. CanBeActivatedFrom* isn't "usable from": Lumière's cliff rope has both off (it's let down
+// by the story) and the mod left it out, so routes never went down it (2026-12-11).
+RopeState rope_state(Obj a) {
+    engine::Call c(engine::obj_prop(a, "BP_GPE_InternalActivationComponent"), "IsActivated");
+    const bool down = c && c.invoke() && c.boolean().value_or(false);
+    return {down, down || engine::bool_prop(a, "CanBeActivatedFromTop").value_or(false), down || engine::bool_prop(a, "CanBeActivatedFromBottom").value_or(false)};
+}
+}  // namespace nav
+
+namespace {
 std::optional<TargetPoint> find_target_point(Obj a, const Vec3& from) {
     // A climbing wall's entry hold: where the climber stands to get on (its EnterExitLocation).
     if (engine::is_a(a, "BP_Holds_C")) {
@@ -93,6 +107,12 @@ std::optional<TargetPoint> find_target_point(Obj a, const Vec3& from) {
     if (top && bottom) {
         const auto t = component_location(top), b = component_location(bottom);
         if (t && b) {
+            // Rolled up at the top, there's nothing at the bottom yet: guide led to the ground under it, and Square did
+            // nothing there (Stone Wave Cliffs, 2026-12-28).
+            if (engine::is_a(a, "BP_GPE_Rope_C")) {
+                const auto r = nav::rope_state(a);
+                if (r.from_top != r.from_bottom) return r.from_top ? TargetPoint{*t, 1} : TargetPoint{*b, 2};
+            }
             return std::fabs(t->z - from.z) <= std::fabs(b->z - from.z) ? TargetPoint{*t, 1} : TargetPoint{*b, 2};
         }
     }
@@ -999,6 +1019,7 @@ void scan(const Player& p) {
         else if (door) note = doors::state_word(a);
         else if (cat == kEnemies && petank::is(a)) note = petank::running(a) ? strings::petank_running : petank::on_base(a) ? strings::petank_on_base : std::string_view();
         else if (cat == kObjects && doors::is_switch(a) && doors::switch_used(a)) note = strings::switch_used;
+        else if (engine::is_a(a, "BP_GPE_Rope_C") && !nav::rope_state(a).down) note = strings::rope_rolled_up;
         else if (cat == kObjects) {
             for (const auto& s : shut_cages) {
                 if (flat_distance(s.centre, tp->pos) < s.radius && std::fabs(tp->pos.z - s.centre.z) < s.half_height) note = strings::in_paint_cage;

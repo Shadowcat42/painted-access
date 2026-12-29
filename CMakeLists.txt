@@ -143,6 +143,7 @@ add_library(paintedaccess SHARED
     src/ui/world_map.cpp
     src/ui/lumina.cpp
     src/ui/loadout.cpp
+    src/ui/party.cpp
     src/ui/tile_lists.cpp
     src/ui/combat_cues.cpp
     src/ui/nav.cpp

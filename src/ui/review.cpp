@@ -241,6 +241,10 @@ std::vector<Section> sections_of(Obj page) {
         for (auto& s : curator::upgrade_sections(page)) out.push_back(std::move(s));
     if (engine::is_a(page, "WBP_Panel_Blacksmith_Consumables_C"))
         for (auto& s : curator::resource_sections(page, engine::resolve(g_owner))) out.push_back(std::move(s));
+    // The first page's cards; the inventory, in the same menu, doesn't show them.
+    if (engine::is_a(page, "WBP_GM_MainMenuContainer_C"))
+        if (Obj team = engine::obj_prop(page, "WBP_GM_TeamOverview3D_Page"); prompts::live(engine::obj_prop(team, "CharacterStatusGrid")))
+            out.push_back({std::string(strings::results_party), party::lines(team)});
     if (engine::is_a(page, "WBP_GM_MainMenuContainer_C"))
         if (std::string n = merchant::chroma(engine::obj_prop(engine::obj_prop(page, "WBP_GM_TeamOverview3D_Page"), "WBP_GoldAmount")); !n.empty())
             out.push_back({"", {strings::chroma(n)}});

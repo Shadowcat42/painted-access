@@ -350,6 +350,11 @@ Description describe(Obj button) {
         d.text = pm.add(position_of(button)).build();
         return d;
     }
+    // A character on the game menu's first page.
+    if (owner && engine::is_a(owner, "WBP_TeamCard_CharacterStatus_C")) {
+        d.text = core::MessageBuilder().add(party::line(owner)).add(position_of(button)).build();
+        return d;
+    }
     // A weapon in the weapons list: name and level; its card (WeaponsList.NavigatedWeaponTooltip,
     // loaded on navigation) follows.
     if (owner && engine::is_a(owner, "WBP_Panel_WeaponElement_C")) {
@@ -637,6 +642,7 @@ void on_focus_received(Obj self) {
     prompts::on_focus(self);
     rest_point::before_focus();
     merchant::before_focus();
+    party::on_focus(owner);
     const std::string where = loadout::prefix(self, owner);  // before describe(), which asks what it said
     Description d = describe(self);
     if (!where.empty() && !d.text.empty()) d.text = core::MessageBuilder().add(where).add(d.text).build();
@@ -678,6 +684,7 @@ void on_focus_received(Obj self) {
 void tick() {
     if (Obj button = tile_lists::stuck()) on_focus_received(button);
     loadout::tick();
+    party::tick();
     if (g_held && std::chrono::steady_clock::now() - g_held->at > kHoldMax) release_held("page never activated");
     if (g_rescue_screen.p && std::chrono::steady_clock::now() >= g_rescue_at) rescue_focus();
     if (!g_selector.p) return;

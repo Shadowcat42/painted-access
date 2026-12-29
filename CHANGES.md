@@ -4,6 +4,8 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+## 0.1.0 (2026-12-28)
+
 Initial public release.
 
 ## Before the first release
@@ -11,6 +13,25 @@ Initial public release.
 What changed during development, newest first. **Spoilers:** it names characters, places and enemies.
 Some of it was changed again later, so older entries may no longer be true.
 
+- Autowalk and the jump assist no longer sprint right over a small landing nearby, such as the pillars to a chest in Stone
+  Wave Cliffs. They take a shorter run-up, steer in the air to come down on the middle, and never back up over an edge.
+  Guide says the shorter run-up too. The pillar jumps work in the game.
+- From the last of those pillars the way goes straight across to the chest's rock, instead of down to a ledge and up two
+  climbs. Running jumps no longer leave too fast, and before a climb that's too high from where you stand, autowalk and the
+  jump assist first go to where it can be reached. Not tried in the game yet.
+- Grapple points: the game ignores Square unless the point is on screen. Autowalk turns the camera to it first, and when
+  you press it yourself you hear "Grapple point not in view. Turn the camera to it." Not tried in the game yet.
+- Enemies summoned during a battle are in the review lists, and can be picked in free aim. Only those there from the start
+  were. Not tried in the game yet.
+- Guide and autowalk find very long ways round, such as the one to the chests by the airship in Stone Wave Cliffs: over
+  400 metres, for a chest 90 metres off. The quick look for a way stopped about 100 metres out. It also goes through low
+  crawls now. Not tried in the game yet.
+- A rope still rolled up at its top is listed by the end it can be let down from, as "Rope, top, not let down yet". Guide
+  led to the ground under it, where there's nothing to use. Not tried in the game yet.
+- The game menu's first page says who is in your party: "Gustave, in party, Level 32", or "not in party". Adding or
+  removing someone is said, with how many are in ("added to party, 3 of 3"), and so is why it won't let you, such as
+  "Party full". The review lists there have everyone in one place, under "Party". In the character menu, switching to
+  someone outside the party says so. Not tried in the game yet.
 - What the mod says is also shown in braille, with NVDA, JAWS and the other screen readers whose braille Prism supports.
   Not tried on a braille display yet.
 - DualSense and DualShock 4 controllers work with the mod without Steam Input too. The game reads them in a way of its own,
@@ -75,8 +96,8 @@ Some of it was changed again later, so older entries may no longer be true.
 - The scanner counts height for things it doesn't know the way to yet, so on a roof, people in the street below no longer
   come before what's up there with you.
 - The Lampmaster's Lamp Trial: each lamp is named as it flashes ("left lamp 2"), by the same name it has in the free aim
-  list, so you can shoot them in that order. The loose lamps in the first phase leave the list while they're off. Not
-  tried in the game yet.
+  list, so you can shoot them in that order. The loose lamps in the first phase leave the list while they're off. The
+  trial works in the game.
 - Free aim: separate targets, such as the Cruler's weak spots, are no longer listed twice. When the target you chose is
   used up, the aim goes back to the enemy itself and stays there. Not tried in the game yet.
 - Foretell on an enemy is read with how much of it there is ("Foretell 5"), as its icon shows, and Sciel's own gauge is

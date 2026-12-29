@@ -31,13 +31,15 @@ namespace {
 constexpr double kSqrt2 = 1.4142135623730951;
 constexpr uint8_t kEdgeWalk = 0, kEdgeMantle = 1, kEdgeDrop = 2, kEdgeJump = 3, kEdgeLine = 4,
                   kEdgeGap = 5,  // a jump within reach by its edges, not by the cells' centres
-                  kEdgeGrab = 6;  // 6 up: an arc that ends higher and higher up a ledge's face
+                  kEdgeGrab = 6,  // 6 up: an arc that ends higher and higher up a ledge's face
+                  kEdgeMiddle = 200;  // a jump onto a small landing's middle
 
 // Extra cost of each kind of move over its length, so the route prefers walking and takes a
 // jump or a drop only when it saves a real detour.
 // Jumping over something standing on the same ground (a row of flower pots read as a gap, Lumière
 // 2026-12-09) counts like a 15 m detour: walking round is much easier to follow without sight.
 constexpr double kCostHurdle = 1500;
+constexpr double kCostPillar = 200;  // a hop from a pillar's top, over other sprint jumps
 // Passing a cell where someone stands; their footprint is about 3 cells across, so walking through
 // someone costs about a 9 m detour: a way round wins, and a crowd with no way round is still passed.
 constexpr double kPersonCost = 300;
@@ -740,6 +742,7 @@ void Planner::push(uint64_t from, int ix, int iy, double z, Move m, double cost,
     n.standing = standing;
     n.climb = push_climb_;
     n.runup = push_runup_;
+    n.middle = push_middle_;
     n.shut = behind;
     n.trod = trod != nullptr;
     if (trod) {
@@ -1074,7 +1077,7 @@ bool Planner::limit_jump(WorldOracle& o, uint64_t key, const Node& n, const P3& 
         const auto& fl = grid_->column(o, grid_->cell_of(a.x - ux * (room + s.cell / 2)), grid_->cell_of(a.y - uy * (room + s.cell / 2)), n.z);
         if (std::none_of(fl.begin(), fl.end(), [&](double f) { return std::fabs(f - n.z) <= L.step_height; })) break;
     }
-    const double most = std::min(L.sprint_speed, speed_after(L, room)) * *t * kLimitMargin;
+    const double top = std::min(L.sprint_speed, speed_after(L, room)), most = top * *t * kLimitMargin;
     if (dist - 2 * s.cell + s.takeoff_early - L.air_mantle_reach > most) return false;
     auto floor_at = [&](double along, double z) {
         const auto fl = o.floors(a.x + ux * along, a.y + uy * along, z + L.step_height, z - L.step_height);
@@ -1085,6 +1088,19 @@ bool Planner::limit_jump(WorldOracle& o, uint64_t key, const Node& n, const P3& 
     for (double d = 10; d <= s.cell && floor_at(d, n.z); d += 10) from = d;
     while (to - 10 > from && floor_at(to - 10, land)) to -= 10;
     if (to - from + s.takeoff_early - L.air_mantle_reach > most) return false;
+    // The hands only catch a ledge the feet are below when the body gets there. Nearer than that a full sprint sails
+    // over it, and off a pillar's top: 3 m across onto one 1.2 m wide it passed 1.7 m above and fell 14 m, every time
+    // (Stone Wave Cliffs, 2026-12-28). There it takes a slower run, and steering in the air to come down on the middle.
+    const double off = from - s.takeoff_early / 2;  // where the feet leave the ground, about
+    const double fast = std::min(L.sprint_speed, speed_after(L, room + 60));  // at the most: play is faster than the curve
+    if (n.z + jump_height_at(L, std::max(0.0, to - off - L.air_mantle_reach) / fast) > land - L.air_mantle_min) {
+        const auto down = jump_time(L, land - n.z);
+        if (!down) return false;
+        double end = to;
+        const double run_on = off + fast * *down + stop_distance(L, fast) + 40;
+        while (end < run_on && floor_at(end + 10, land)) end += 10;
+        if (end < run_on) return hop(o, key, n, a, jx, jy, land, kCostHurdle);
+    }
     const P3 grip{a.x + ux * (to + 10), a.y + uy * (to + 10), land};
     if (!o.climbable({grip.x, grip.y, land + 60}, {grip.x, grip.y, land - 40})) return false;
     const double reach = to - L.capsule_radius;
@@ -1098,6 +1114,99 @@ bool Planner::limit_jump(WorldOracle& o, uint64_t key, const Node& n, const P3& 
     push_climb_ = false;
     push_runup_ = 0;
     return true;
+}
+
+// A jump over a gap that comes down on the landing's middle, or 80 cm in on a long one: the run-up its speed takes, and
+// steering in the air (Waypoint::middle).
+bool Planner::hop(WorldOracle& o, uint64_t key, const Node& n, const P3& a, int jx, int jy, double land, double extra) {
+    const auto& s = grid_->settings();
+    const auto& L = s.limits;
+    const P3 b{grid_->centre(jx), grid_->centre(jy), land};
+    const double dist = flat_distance(a, b), ux = (b.x - a.x) / dist, uy = (b.y - a.y) / dist;
+    const auto down = jump_time(L, land - n.z);
+    if (!down || dist - s.cell > L.sprint_speed * *down) return false;
+    auto floor_at = [&](double along, double z) {
+        const auto fl = o.floors(a.x + ux * along, a.y + uy * along, z + L.step_height, z - L.step_height);
+        return std::any_of(fl.begin(), fl.end(), [&](const Floor& f) { return std::fabs(f.z - z) <= L.step_height; });
+    };
+    double from = 0, to = dist;
+    for (double d = 10; d <= s.cell && floor_at(d, n.z); d += 10) from = d;
+    while (to - 10 > from && floor_at(to - 10, land)) to -= 10;
+    double end = std::max(to, dist);
+    while (end < to + 160 && floor_at(end + 10, land)) end += 10;
+    const double off = from - s.takeoff_early / 2;
+    const double middle = (to + end) / 2, v = std::max(150.0, (middle - off) / *down);
+    // Room to stop: half the landing, and what the body may stand out over its edge.
+    if ((end - to) / 2 + std::max(0.0, L.capsule_radius - L.perch_threshold) < stop_distance(L, v)) return false;
+    const double lead = std::max(s.takeoff_early, v * 0.08);  // it jumps this much before the edge (takeoff_lead)
+    const double back = runup_for(L, v) - from + lead;
+    // The run-up by the ground there really is: a pillar's top is little more than the run it takes.
+    double rear = 0;
+    while (rear < back && floor_at(-(rear + 10), n.z)) rear += 10;
+    if (v > L.sprint_speed || back > rear + 10) return false;
+    const P3 at{a.x + ux * middle, a.y + uy * middle, land};
+    // Not onto a corner: ground to either side of the middle too.
+    for (const double side : {-20.0, 20.0}) {
+        const auto fl = o.floors(at.x - uy * side, at.y + ux * side, land + L.step_height, land - L.step_height);
+        if (std::none_of(fl.begin(), fl.end(), [&](const Floor& f) { return std::fabs(f.z - land) <= L.step_height; })) return false;
+    }
+    if (!arc_ok(o, a, at, key, node_key(jx, jy, land), kEdgeMiddle)) return false;
+    push_runup_ = std::max(back, 20.0);
+    push_middle_ = middle;
+    push(key, jx, jy, land, v > L.run_speed * 0.95 ? Move::SprintJump : Move::Jump, dist + std::fabs(land - n.z) + kCostSprintJump + extra, 0, -1);
+    push_runup_ = push_middle_ = 0;
+    return true;
+}
+
+// From a pillar's top, level hops over to what's near. The other jumps want room to run on, so the way off the last pillar to
+// the chest's rock, level with it and 1.6 m off, was a jump 3 m down and two climbs; it went past the rock and fell 10 m
+// (Stone Wave Cliffs, 2026-12-28).
+void Planner::pillar_hops(WorldOracle& o, uint64_t key) {
+    const Node n = nodes_.at(key);  // a copy: push() may rehash
+    const auto& s = grid_->settings();
+    const auto& L = s.limits;
+    if (!L.can_jump || req_.ground_only || req_.strip || wide()) return;
+    auto level = [&](int ix, int iy) {
+        const auto& fl = grid_->column(o, ix, iy, n.z);
+        return std::any_of(fl.begin(), fl.end(), [&](double f) { return std::fabs(f - n.z) <= L.step_height; });
+    };
+    // A small top: at most 4 cells across both ways.
+    for (const auto& [dx, dy] : {std::pair{1, 0}, {0, 1}}) {
+        int across = 1;
+        for (const int way : {1, -1}) {
+            for (int k = 1; k <= 4 && level(n.ix + dx * k * way, n.iy + dy * k * way); ++k) ++across;
+        }
+        if (across > 4) return;
+    }
+    const P3 a = pos(n);
+    constexpr int kSpan = 7;
+    std::vector<std::pair<int, int>> near;
+    for (int x = -kSpan; x <= kSpan; ++x) {
+        for (int y = -kSpan; y <= kSpan; ++y) {
+            if (const int q = x * x + y * y; q > 4 && q <= kSpan * kSpan) near.push_back({x, y});
+        }
+    }
+    std::sort(near.begin(), near.end(), [](auto p, auto q) { return p.first * p.first + p.second * p.second < q.first * q.first + q.second * q.second; });
+    int tries = 0;
+    for (const auto& [x, y] : near) {
+        const int jx = n.ix + x, jy = n.iy + y;
+        for (const double f : std::vector<double>(grid_->column(o, jx, jy, n.z))) {
+            if (std::fabs(f - n.z) > 60) continue;
+            if (const auto it = nodes_.find(node_key(jx, jy, f)); it != nodes_.end() && it->second.closed) continue;
+            // Over a gap that's a fall, not a dip or a row of steps.
+            bool gap = false, step = false;
+            const int parts = std::max(std::abs(x), std::abs(y));
+            for (int k = 1; k < parts; ++k) {
+                const int cx = grid_->cell_of(a.x + x * s.cell * k / parts), cy = grid_->cell_of(a.y + y * s.cell * k / parts);
+                if (level(cx, cy)) continue;
+                gap = true;
+                for (const double z : grid_->column(o, cx, cy, n.z)) step = step || (z < n.z + L.step_height && z > n.z - 150);
+            }
+            if (!gap || step) continue;
+            hop(o, key, n, a, jx, jy, f, kCostPillar);
+            if (++tries >= 8) return;
+        }
+    }
 }
 
 double Planner::runup_room(WorldOracle& o, const Node& n, int dx, int dy) {
@@ -1438,7 +1547,7 @@ void Planner::finish(uint64_t last, PlanStatus s) {
         const Node& n = nodes_.at(k);
         P3 at = pos(n);
         if (n.trod) at = {n.x, n.y, n.z};
-        raw_.push_back({at, n.move, n.drop, n.link, n.over, n.standing, n.climb, n.runup});
+        raw_.push_back({at, n.move, n.drop, n.link, n.over, n.standing, n.climb, n.runup, n.middle});
         if (!n.has_parent) break;
         k = n.parent;
     }
@@ -1571,6 +1680,9 @@ PlanStatus Planner::run(WorldOracle& o) {
         }
         n.closed = true;
         resort_.push_back(top.key);
+        // Among pillars already: past where the ordinary ways end, or setting out from one's top. Tried everywhere, they led
+        // round by small rocks to a worse jump.
+        if (resorting_ || flat_distance(pos(n), req_.start) < 150) pillar_hops(o, top.key);
         frontier_ = n.g;
         const P3 p = pos(n);
         if (const double c = closeness(p); c < best_h_) {

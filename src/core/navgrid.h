@@ -246,6 +246,9 @@ struct Waypoint {
     // For running jumps with little room to speed up: start the run this far back from the take-off (all the
     // room there is, a column's far edge), not wherever the player happens to be. 0: room enough.
     double runup = 0;
+    // For running jumps onto a landing too short to run on over (a pillar's top): how far past take-off its middle
+    // is, along the jump. Steered in the air to come down there. 0: an ordinary landing.
+    double middle = 0;
 };
 
 // A corner that has to be walked as planned: a turn between walking legs, at least one of them short
@@ -460,6 +463,7 @@ private:
     bool start_guessed_ = false;
     bool push_climb_ = false;  // the next push() is a jump that climbs onto its ledge
     double push_runup_ = 0;    // the next push() is a running jump from this far back (Waypoint::runup)
+    double push_middle_ = 0;   // ... onto a small landing whose middle is this far on (Waypoint::middle)
     struct Node {
         int ix = 0, iy = 0;
         double z = 0;
@@ -474,6 +478,7 @@ private:
         bool standing = false;
         bool climb = false;  // a jump onto a ledge, climbed in the air
         double runup = 0;
+        double middle = 0;
         int shut = -1;       // the first shut door on the way here
         bool trod = false;   // reached over ground the player has walked: pass where they did
         double x = 0, y = 0;
@@ -518,6 +523,8 @@ private:
     // Jumps at the limit of the game's reach, tried once nothing else is left.
     bool last_resort() const;
     void limit_jumps(WorldOracle& o, uint64_t key);
+    bool hop(WorldOracle& o, uint64_t key, const Node& n, const P3& a, int jx, int jy, double land, double extra);
+    void pillar_hops(WorldOracle& o, uint64_t key);
     bool limit_jump(WorldOracle& o, uint64_t key, const Node& n, const P3& a, int jx, int jy, double land);
     void finish(uint64_t last, PlanStatus s);
     bool smooth_step(WorldOracle& o);
