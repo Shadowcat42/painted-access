@@ -125,6 +125,48 @@ uses in the same context moves to that command (they swap). Escape or Circle can
 change takes effect at once and is saved to `paintedaccess.ini`, which is rewritten without any
 comments of your own.
 
+## Moving the character without a controller
+
+Autowalk's stick and buttons are put on the player's pad, inside the hooks. With no pad connected the game stops asking
+for one, so they reach nobody (`input::pad_live()` is false; log of 2026-12-29: no `[pad]` line, "auto-walk made no progress"). Then `src/ui/drive.cpp` does it:
+
+- walk, jump, run: `EnhancedInputLocalPlayerSubsystem.Start/Update/StopContinuousInputInjectionForAction` on
+  `RightMovementAction` / `ForwardMovementAction` (or `IA_CustomMovement_...` on a climbing wall), `JumpAction` and
+  `SprintAction`, each only while a context that's on has it. No dead zone: that's on the pad's keys, not on the action. Continuous, because
+  the mod's tick (about 16 ms) can miss game frames.
+- interact: a press of the player's own key (`SendInput`), since the prompt is a CommonUI button and listens for the key.
+
+A fresh press of a movement key counts as the player taking over, with or without a pad. `[drive] feeding ...` in the log
+says when an action starts being fed. The jump assist and the ledge guard take the keyboard's keys through the
+hook (docs/assists.md, docs/navigation.md). Which way a movement key pushes is read from its mapping: `InputModifierNegate` is
+back or left; `[bindings] movement keys: W forward S back ...` says what was read, `?` if it wasn't clear.
+
+## Keyboard combinations
+
+A key is stored with what's held (`core::kKeyCtrl`, `kKeyAlt`, `kKeyShift`), written `ctrl+up`. An exact combination wins;
+if none is bound the plain key's command runs, so holding Shift to run changes nothing (`core/key_presses.h`). Arrows need a
+modifier. Alt+F4, Ctrl+Alt+Delete and Shift with a numpad digit are refused. The keyboard hook keeps the key of a bound
+combination from the game everywhere, also where its command rests, but only when it goes down with the modifier held
+already: one the game has seen go down must be seen let go. The modifiers themselves reach the game (Left Ctrl is Toggle Walk by default).
+
+## The player's own bindings
+
+The game's rebinding (Controls page) is Enhanced Input's: `EnhancedInputLocalPlayerSubsystem.UserSettings`, its current profile in
+`SavedKeyProfiles`, and there `PlayerMappedKeys`, a row per name ("Jump") with each binding's `DefaultKey` and
+`CurrentKey`. The mapping contexts keep showing the defaults. `bindings.cpp` reads an action's keys from the live list
+(`EnhancedPlayerInput.EnhancedActionMappings`, remaps applied) and, for a context that's off, from the profile by default
+key (`core/key_rows.h`). Several actions can share a name (the skill columns), and one action can have several names
+(`JumpAction` is "Jump" on foot and "EsquieTakeOff" riding).
+
+**Never name or press a fixed button for something the player can move.** What the mod does in the world goes through
+`bindings::Deed` (Jump, Sprint, Interact): `pad_button` to press, `for_deed` to say. Ladders, ropes, grapples, climbing
+walls, doors and rides are all Interact. Menu confirm and back, dialogs and pause can't be moved.
+
+- Select and the right stick can't be bound (the boxes' EscapeKeys), so the default mod button is safe.
+- The log has `[bindings] controller: jump ..., sprint ..., interact ...` when they change, and `[input] input settings
+  found, jump's row has N keys` at the title.
+- The mod's own keyboard keys aren't hidden from the game: one bound to a game action too does both.
+
 ## Keyboard keys the game uses (outside debug and photo mode)
 
 A C D E F G M O P Q R S T W X Z, 1, Space, Tab, Escape, arrows, Left Shift/Ctrl/Alt, mouse.

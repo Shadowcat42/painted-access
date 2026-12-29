@@ -45,7 +45,7 @@ what the game hides.
   [Prism](https://github.com/ethindp/prism), which supports others too, such as JAWS. What the mod says is
   shown in braille as well, if your screen reader does braille through Prism (NVDA and JAWS do).
 - A controller is recommended: an Xbox one, or a DualSense or DualShock 4, with or without Steam Input.
-  Keyboard works for most things, but the ledge guard can only hold back a controller's stick.
+  Keyboard works too, but has had less testing.
 
 The game's text is read in the language you play in. What the mod says itself is in English only.
 
@@ -133,6 +133,8 @@ category or changes a setting, left and right change it too, and Circle or Escap
 take effect at once and are saved.
 
 - **Speech:** turn conversations or subtitles off, and choose PlayStation or Xbox button names.
+- **Verbosity:** whether your skills and items are read every time you open them in battle or once per battle, and whether
+  interaction prompts say what they're for.
 - **Controller:** which button is the mod button, and how long to hold it.
 - **Combat:** damage numbers hit by hit, added up, or each one the moment it appears.
 - **Navigation:** whether autowalk does jumps and climbs itself, the ledge guard, the guide's
@@ -145,10 +147,13 @@ take effect at once and are saved.
   - A ping from an enemy you could strike.
   - Enemies that don't wander.
   - Enemies that notice you less easily, or not at all.
-  - With guide on, a jump or climb done for you: stand still within 3 metres of one guide names, and hold X on the
-    controller. Tap it to jump yourself.
+  - With guide on, a jump or climb done for you: stand still within 3 metres of one guide names, and hold your jump
+    button or key. Tap it to jump yourself.
   - On the world map, travel straight to an entrance you've already been to. You arrive outside it.
-- **Controller commands** and **Keyboard commands:** change any command.
+  - Autoaim for shots, in battle and outside it: the camera turns to the target you've picked, or the nearest. You still shoot,
+    and moving the camera takes over.
+- **Controller commands** and **Keyboard commands:** change any command. On the keyboard, Control, Alt and
+  Shift can be part of it, and with them the arrows.
 - **Sound glossary:** plays each of the mod's sounds by name.
 - **Updates:** turn the check at the start off, or check now.
 - **Help:** says all the commands.

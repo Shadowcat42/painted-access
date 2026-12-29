@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "core/message.h"
+#include "core/text.h"
 #include "log.h"
 #include "speech/speech.h"
 #include "core/strings.h"
@@ -39,7 +40,11 @@ struct Spec {
     bool immediate = false;
 };
 
+bool g_prompt_targets = true;  // [verbosity] prompt_targets
+
 // World interaction prompts show as a bare point while far away; their text is ActionText.
+// The prompt itself doesn't say what it's for: a sighted player sees that. The interaction system on the controller
+// knows (ActiveInteraction, set just before the prompt is shown: BP_InteractionSystem.UpdateActiveInteraction).
 std::string read_exploration_prompt(Obj w) {
     if (engine::bool_prop(w, "IsFarAway").value_or(false)) return {};
     const std::string text = engine::text_prop(w, "ActionText").value_or("");
@@ -51,7 +56,19 @@ std::string read_exploration_prompt(Obj w) {
     const auto now = std::chrono::steady_clock::now();
     const bool again = now - last > std::chrono::milliseconds(1500);
     last = now;
-    if (text != shown || w != shown_in || again) {
+    // Named once per showing and thing: a name that changes, or a thing let go of as the prompt leaves, must not have
+    // the whole line said again.
+    static engine::Ref target;
+    static std::string target_name;
+    const bool fresh = text != shown || w != shown_in || again;
+    Obj active = engine::interface_prop(engine::obj_prop(engine::player_controller(), "BP_InteractionSystem"), "ActiveInteraction");
+    if (fresh) target = {};
+    if (fresh || (active && !(engine::ref(active) == target))) {
+        target = engine::ref(active);
+        target_name = nav::usable_name(active);
+        if (active) log::write("screen", std::format("prompt is for {} [{}]: \"{}\"", engine::name(active), engine::class_name(active), target_name));
+    }
+    if (fresh) {
         shown = text;
         shown_in = w;
         if (!text.empty()) route::log_where(std::format("prompt \"{}\"", text));
@@ -61,8 +78,12 @@ std::string read_exploration_prompt(Obj w) {
     const std::string action =
         engine::name(engine::obj_field(engine::struct_prop(binding, "InputBindingParameters"), "EnhancedInputAction"));
     const std::string button = action.empty() ? std::string() : bindings::for_action(action);
-    if (text.empty() || button.empty()) return text;
-    return strings::binding(button, text);
+    if (text.empty()) return text;
+    core::MessageBuilder mb;
+    mb.add(button.empty() ? text : strings::binding(button, text));
+    // "Grapple, Grapple Point" and "Climb, climbing wall" would only say it twice.
+    if (g_prompt_targets && !core::contains_ignoring_case(target_name, text)) mb.add(target_name);
+    return mb.build();
 }
 
 // Tutorial collection (pause menu > Expedition Basics): focus reads each entry's title; its body
@@ -327,6 +348,13 @@ std::string read_skill_tree(Obj p) {
     return mb.build();
 }
 
+// The main menu before the title's buttons come up: "Press Any Button". The key press hides it
+// (TransitionFromStart), and only then does the title screen activate and take focus.
+std::string read_press_any_button(Obj menu) {
+    Obj prompt = engine::obj_prop(engine::obj_prop(menu, "TitleScreen"), "PressAnyButtonText");
+    return !prompt || hidden(prompt) ? std::string{} : text_of(prompt);
+}
+
 // The line above a list on the expedition flag's menu: "Select fast travel point."
 std::string read_list_heading(Obj list) { return text_of(named_widget(list, "WBP_HeadingText_Title")); }
 
@@ -352,6 +380,7 @@ const std::vector<Spec>& specs() {
         {"WBP_jRPG_GameOverScreen_C", {"FailText"}, Mode::Context},
         // XP and loot counters tick up for a moment; read the final numbers once.
         {"WBP_HUD_GM_EndBattle_Panel_C", {}, Mode::Context, results::summary, 1200},
+        {"WBP_MM_MainMenu_C", {}, Mode::Queue, read_press_any_button},
         {"WBP_MM_LoadScreen_C", {"ScreenHeading"}, Mode::Context, nullptr, 0, true},
         // The expedition flag's Fast Travel and Challenges lists: the line above each.
         {"WBP_SpawnPointListWidget_C", {}, Mode::Context, read_list_heading, 0, true},
@@ -555,6 +584,7 @@ void on_deactivated(Obj screen) {
 void set_config(const core::Config& c) {
     g_read_dialogue = c.read_dialogue;
     g_read_subtitles = c.read_subtitles;
+    g_prompt_targets = c.prompt_targets;
 }
 
 void on_subtitle(Obj widget) {

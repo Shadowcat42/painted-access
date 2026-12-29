@@ -29,13 +29,14 @@ std::string command_label(Command c) {
 SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
     cats_.push_back({std::string(strings::cat_speech),
                      {{Id::Dialogue}, {Id::Subtitles}, {Id::AnnounceLayer}, {Id::ButtonNames}}});
+    cats_.push_back({std::string(strings::cat_verbosity), {{Id::RepeatSkills}, {Id::PromptTargets}}});
     cats_.push_back({std::string(strings::cat_controller), {{Id::ModButton}, {Id::HoldMs}}});
     cats_.push_back({std::string(strings::cat_combat), {{Id::Damage}}});
     cats_.push_back({std::string(strings::cat_navigation),
                      {{Id::AutoMoves}, {Id::LedgeGuard}, {Id::Beacon}, {Id::CueVolume}, {Id::Directions}, {Id::ClimbGuide},
                       {Id::Explore}, {Id::ExplorePings}, {Id::ExploreWalls}, {Id::ExploreThings}, {Id::ExplorePeople}, {Id::ExploreExits},
                       {Id::ExploreWays}, {Id::ExploreEnemies}, {Id::ExploreTraversal}, {Id::ExploreBreakables}}});
-    cats_.push_back({std::string(strings::cat_assists), {{Id::WiderWindows}, {Id::PressCue}, {Id::PressLead}, {Id::StrikeReach}, {Id::StrikePing}, {Id::EnemiesStay}, {Id::Awareness}, {Id::JumpHelp}, {Id::MapTravel}}});
+    cats_.push_back({std::string(strings::cat_assists), {{Id::WiderWindows}, {Id::PressCue}, {Id::PressLead}, {Id::StrikeReach}, {Id::StrikePing}, {Id::EnemiesStay}, {Id::Awareness}, {Id::JumpHelp}, {Id::MapTravel}, {Id::AutoAim}}});
     // Commands, in groups by where they're used.
     struct Group {
         std::string_view name;
@@ -72,6 +73,8 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::AnnounceLayer: return std::string(strings::set_announce_layer);
         case Id::Dialogue: return std::string(strings::set_dialogue);
         case Id::Subtitles: return std::string(strings::set_subtitles);
+        case Id::RepeatSkills: return std::string(strings::set_repeat_skills);
+        case Id::PromptTargets: return std::string(strings::set_prompt_targets);
         case Id::GlossaryCue: {
             std::string s(strings::cue_names[it.cue]);
             if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
@@ -104,8 +107,9 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::StrikePing: return std::string(strings::set_strike_ping);
         case Id::EnemiesStay: return std::string(strings::set_enemies_stay);
         case Id::Awareness: return std::string(strings::set_awareness);
-        case Id::JumpHelp: return strings::set_jump_help(cfg_.button_name(Button::Cross));
+        case Id::JumpHelp: return strings::set_jump_help(cfg_.jump_key.empty() ? cfg_.button_name(cfg_.jump_button) : std::string_view(cfg_.jump_key));
         case Id::MapTravel: return std::string(strings::set_map_travel);
+        case Id::AutoAim: return std::string(strings::set_auto_aim);
         case Id::UpdateCheck: return std::string(strings::set_update_check);
         case Id::CheckNow: return std::string(strings::set_check_now);
         case Id::PadCommand:
@@ -120,6 +124,8 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::AnnounceLayer: return onoff(cfg_.announce_mod_layer);
         case Id::Dialogue: return onoff(cfg_.read_dialogue);
         case Id::Subtitles: return onoff(cfg_.read_subtitles);
+        case Id::RepeatSkills: return onoff(cfg_.repeat_skills);
+        case Id::PromptTargets: return onoff(cfg_.prompt_targets);
         case Id::GlossaryCue: return {};
         case Id::ButtonNames:
             return std::string(cfg_.names == ButtonNames::Xbox ? strings::names_xbox : strings::names_playstation);
@@ -156,6 +162,7 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::EnemiesStay: return onoff(cfg_.assists.enemies_stay);
         case Id::JumpHelp: return onoff(cfg_.assists.jump_help);
         case Id::MapTravel: return onoff(cfg_.assists.map_travel);
+        case Id::AutoAim: return onoff(cfg_.assists.auto_aim);
         case Id::Awareness: return std::string(strings::awareness_values[static_cast<size_t>(cfg_.assists.awareness)]);
         case Id::UpdateCheck: return onoff(cfg_.update_check);
         case Id::CheckNow: return {};
@@ -300,6 +307,8 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
         case Id::AnnounceLayer: cfg_.announce_mod_layer = !cfg_.announce_mod_layer; break;
         case Id::Dialogue: cfg_.read_dialogue = !cfg_.read_dialogue; break;
         case Id::Subtitles: cfg_.read_subtitles = !cfg_.read_subtitles; break;
+        case Id::RepeatSkills: cfg_.repeat_skills = !cfg_.repeat_skills; break;
+        case Id::PromptTargets: cfg_.prompt_targets = !cfg_.prompt_targets; break;
         case Id::GlossaryCue:
         case Id::CheckNow: return {};
         case Id::ButtonNames:
@@ -337,6 +346,7 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
         case Id::StrikePing: cfg_.assists.strike_ping = !cfg_.assists.strike_ping; break;
         case Id::JumpHelp: cfg_.assists.jump_help = !cfg_.assists.jump_help; break;
         case Id::MapTravel: cfg_.assists.map_travel = !cfg_.assists.map_travel; break;
+        case Id::AutoAim: cfg_.assists.auto_aim = !cfg_.assists.auto_aim; break;
         case Id::EnemiesStay: cfg_.assists.enemies_stay = !cfg_.assists.enemies_stay; break;
         case Id::PressCue: cfg_.assists.press_cue = !cfg_.assists.press_cue; break;
         case Id::PressLead: {
@@ -412,7 +422,8 @@ MenuReply SettingsMenu::pad_button(Chord chord) {
     return bind_pad(it.cmd, chord);
 }
 
-MenuReply SettingsMenu::key(int vk) {
+MenuReply SettingsMenu::key(int key) {
+    const int vk = key_code(key);
     if (capture_ != Capture::Key) return {};
     const Item& it = current().items[item_];
     if (vk == kEscape) {
@@ -423,9 +434,10 @@ MenuReply SettingsMenu::key(int vk) {
         capture_ = Capture::None;
         return bind_key(it.cmd, 0);
     }
-    if (!bindable_key(vk)) return {std::string(strings::key_not_bindable)};
+    if (arrow_key(key) && !key_mods(key)) return {std::string(strings::arrow_needs_modifier)};
+    if (!bindable_key(key)) return {std::string(strings::key_not_bindable)};
     capture_ = Capture::None;
-    return bind_key(it.cmd, vk);
+    return bind_key(it.cmd, key);
 }
 
 MenuReply SettingsMenu::cancel() {

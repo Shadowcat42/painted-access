@@ -1,5 +1,6 @@
 #include "core/navgrid.h"
 
+#include <numbers>
 #include <algorithm>
 #include <cmath>
 #include <unordered_set>
@@ -39,6 +40,10 @@ constexpr uint8_t kEdgeWalk = 0, kEdgeMantle = 1, kEdgeDrop = 2, kEdgeJump = 3, 
 // Jumping over something standing on the same ground (a row of flower pots read as a gap, Lumière
 // 2026-12-09) counts like a 15 m detour: walking round is much easier to follow without sight.
 constexpr double kCostHurdle = 1500;
+// Fallen further than this below where the fall began, the game rolls the character on the way they face, stick or not:
+// off the platform onto Wipeout's last wheel it went on from 7 m to 9 m, into the hole in its middle (2026-12-29). Only
+// a cost, as nobody has measured how far it goes: another line or landing is taken where there is one.
+constexpr double kRollFall = 140, kRoll = 350, kCostRollOff = 600, kCostRollSide = 300;
 constexpr double kCostPillar = 200;  // a hop from a pillar's top, over other sprint jumps
 // Passing a cell where someone stands; their footprint is about 3 cells across, so walking through
 // someone costs about a 9 m detour: a way round wins, and a crowd with no way round is still passed.
@@ -314,10 +319,12 @@ bool walk_reached(const P3& feet, const std::vector<Waypoint>& w, size_t i, doub
     const P3& t = w[i].pos;
     if (std::fabs(feet.z - t.z) >= 150) return false;
     const double d = flat_distance(feet, t);
-    if (!tight_corner(w, i)) return d < 75 || (i + 1 < w.size() && on_next_leg(feet, t, w[i + 1].pos));
+    const bool strips = w[i].corner == Waypoint::Corner::Strips && i > 0;
+    if (strips) tight = std::max(tight, 20.0);
+    if (!strips && !tight_corner(w, i)) return d < 75 || (i + 1 < w.size() && on_next_leg(feet, t, w[i + 1].pos));
     if (d < tight) return true;
     const P3& a = w[i - 1].pos;
-    const double lx = t.x - a.x, ly = t.y - a.y, len = std::hypot(lx, ly);
+    const double lx = t.x - a.x, ly = t.y - a.y, len = std::max(1.0, std::hypot(lx, ly));
     const double past = ((feet.x - t.x) * lx + (feet.y - t.y) * ly) / len;
     const double side = std::fabs((feet.x - t.x) * ly - (feet.y - t.y) * lx) / len;
     return past >= 0 && d < 100 && side < tight;
@@ -326,6 +333,23 @@ bool walk_reached(const P3& feet, const std::vector<Waypoint>& w, size_t i, doub
 bool climbed(const P3& feet, const P3& from, const P3& to, double step) {
     const double up = to.z - from.z;
     return up <= step || feet.z > from.z + up / 2;
+}
+
+double approach_off(const P3& feet, const std::vector<Waypoint>& w, size_t next, size_t jump) {
+    if (next < 1 || jump <= next || jump >= w.size()) return 0;
+    const P3 &at = w[jump - 1].pos, &to = w[jump].pos;
+    P3 from = at;
+    double left = 200;
+    for (size_t k = jump - 1; left > 0; --k) {
+        const P3& back = k > next ? w[k - 1].pos : feet;
+        const double d = flat_distance(from, back), t = d > left ? left / d : 1;
+        from = {from.x + (back.x - from.x) * t, from.y + (back.y - from.y) * t, from.z};
+        left -= d;
+        if (k == next) break;
+    }
+    if (flat_distance(from, at) < 60) return 0;
+    const double in = std::atan2(at.y - from.y, at.x - from.x), out = std::atan2(to.y - at.y, to.x - at.x);
+    return std::fabs(std::remainder(out - in, 2 * std::numbers::pi)) * 180 / std::numbers::pi;
 }
 
 P3 walk_aim(const P3& feet, const std::vector<Waypoint>& w, size_t i) {
@@ -1306,7 +1330,7 @@ void Planner::try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int 
         // (measured 1.26-1.28 m in play against 1.31 m from the maths), where a running jump's
         // depends on the speed at take-off.
         const bool standing = stand && *stand >= dist;
-        double runup = 0, speed = 0;
+        double runup = 0, speed = 0, roll = 0;
         if (!standing) {
             const auto rj = running_jump(o, n, dx, dy, dist, dz);
             if (!rj) return To::TooFar;  // the nearest landing is out of reach; farther ones are too
@@ -1341,6 +1365,20 @@ void Planner::try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int 
                 }
                 break;
             }
+            if (!standing && -dz > kRollFall) {
+                auto floor = [&](int ix, int iy) {
+                    const auto& c = grid_->column(o, ix, iy, land);
+                    return std::any_of(c.begin(), c.end(), [&](double f) { return std::fabs(f - land) <= L.step_height; });
+                };
+                // Beside the way too, as wide as the body and the flight's drift.
+                const int sx = dx && dy ? dx : -dy, sy = dx && dy ? 0 : dx, tx = dx && dy ? 0 : dy, ty = dx && dy ? dy : -dx;
+                const int first = std::max(k, static_cast<int>(speed * *t / unit)), last = static_cast<int>(std::ceil((speed * *t + kRoll) / unit));
+                for (int kk = first; kk <= last && roll < kCostRollOff; ++kk) {
+                    const int ix = n.ix + dx * kk, iy = n.iy + dy * kk;
+                    if (!floor(ix, iy)) roll = kCostRollOff;
+                    else if (!floor(ix + sx, iy + sy) || !floor(ix + tx, iy + ty)) roll = kCostRollSide;
+                }
+            }
         }
         const P3 b{grid_->centre(jx), grid_->centre(jy), land};
         if (!arc_ok(o, a, b, key, node_key(jx, jy, land))) return To::Done;
@@ -1348,7 +1386,7 @@ void Planner::try_jump(WorldOracle& o, uint64_t key, const Node& n, int dx, int 
         auto up = [](const P3& p, double d) { return P3{p.x, p.y, p.z + d}; };
         const bool over = !o.clear(up(a, 30), up(b, 30)) || !o.clear(up(a, L.step_height + 10), up(b, L.step_height + 10));
         push_runup_ = runup;
-        push(key, jx, jy, land, m, std::hypot(dist, dz) + (m == Move::Jump ? kCostJump : kCostSprintJump) + (over ? kCostHurdle : 0), 0, -1, over,
+        push(key, jx, jy, land, m, std::hypot(dist, dz) + (m == Move::Jump ? kCostJump : kCostSprintJump) + (over ? kCostHurdle : 0) + roll, 0, -1, over,
              standing);
         push_runup_ = 0;
         return To::Done;

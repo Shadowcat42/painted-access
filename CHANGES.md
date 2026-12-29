@@ -4,6 +4,70 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+## 0.2.0 (2026-12-29)
+
+This release is mostly about playing on the keyboard. It also adds autoaim, reads the game's rebinding pages and setting
+descriptions, and makes narrow beams and spinning wheels easier. What hasn't been tried in the game yet is listed at the end.
+
+### Keyboard
+
+- Autowalk works on the keyboard with no controller connected. Before, it said it was walking and stood still. Pressing one of your
+  movement keys cancels it, as pushing the stick does.
+- The review lists work on the keyboard: right and left bracket between fighters or sections, Page Down and Page Up
+  through the details. The keys for HP, AP, the character gauge, what a page spends, and descriptions had the same fault: each is
+  shared with a command for exploring, and only that one got the press.
+- The mod's keyboard commands can use Control, Alt and Shift with a key, arrows included: Control Up Arrow, say. Set them in the
+  mod's settings, Keyboard commands. The game doesn't get the key of such a combination, but it does get Control, Alt or
+  Shift themselves, so check what you have on those.
+- The ledge guard holds back your movement keys at a drop, as it does the stick: keep holding for two seconds to go over, or press
+  another direction to walk along the edge.
+- If you have the jump assist on, holding your jump key does the jump or climb that guide names. A tap is still your own jump.
+
+### Buttons and settings
+
+- The game's rebinding pages (settings, Controls) are read. After Edit Bindings, each row says its action, its button and its
+  place in the list. Confirm on one says "Press a button", then what it was set to and which actions lost theirs: "R1. Strike is
+  now None". The review lists have every binding.
+- Guide, autowalk, the jump assist and spoken prompts follow the buttons or keys you've set for jump, run, interact and the rest.
+  They only knew the game's own. Autowalk says so if one is on something it can't press.
+- Settings rows are followed by the game's description of the setting, or why it's locked. Changing a value says only the
+  value. The review lists have the description line by line.
+- "Press Any Button" is read when the game starts.
+
+### Autoaim and what's spoken
+
+- New assist, off at first: Autoaim for shots. When you aim, the camera turns to the target and stays on it: the enemy, body
+  part or thing you've picked, else the nearest to where you're aiming. You still shoot yourself, and moving the camera takes over.
+  Outside battle you hear what it settled on, such as "Barrel, 12 metres".
+- Aiming outside battle, a big target stays in the list as long as any part of it can be hit.
+- New settings category, Verbosity. "Read skills and items every time you open them" reads the whole list each time in battle;
+  without it, that's once per battle and when something changes. Off at first.
+- Interaction prompts say what they're for: "Square, Interact, Expedition flag". You can turn that off in Verbosity.
+
+### Getting around
+
+- Spinning wheels with posts round the rim, as on Gestral Beach's Wipeout: autowalk goes out between the posts, and times and
+  steers its jumps to land between them. Wipeout can now be finished with autowalk, though it may take a few tries.
+- On a spinning wheel, guide's beacon stays on the next place to go, so it goes round you as you turn.
+- Guide's beacon is lower when it's behind you, like explore's pings. Before, behind sounded the same as ahead. Its pitch changes
+  less for height than it did. While flying it's as before.
+- On a narrow beam, the ledge guard keeps you from drifting off the side, and you go on along the beam. It warned only as you fell.
+- The ledge guard holds you back at a sprint jump guide names if you aren't sprinting: from a run it can't be made.
+- Autowalk and guide no longer cut the corner where two narrow beams meet.
+- Autowalk lines up with a running jump before it takes off, if the way there comes in at an angle.
+- After a long fall the character rolls on several metres. Routes now jump where there's floor to roll on, when they can.
+- Autowalk no longer drops to walking pace after a sprint, or changes its route in the middle of a jump or a run-up.
+
+### Not tried in the game yet
+
+These are built and pass the mod's own tests, but nobody has played with them. Please report anything odd.
+
+- Autoaim outside battle, and big targets staying in the list there.
+- On the keyboard: cancelling autowalk with a movement key, its running and jumping with no controller connected, and the
+  keys for HP, AP and the character gauge in battle.
+- The latest changes to the ledge guard, on beams and at sprint jumps.
+- Autowalk lining up before a running jump.
+
 ## 0.1.0 (2026-12-28)
 
 Initial public release.

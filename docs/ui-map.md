@@ -43,8 +43,10 @@ The raw dump is in `sdk\2025-12-01\ue4ss\CXXHeaderDump\` (gitignored).
 `WBP_Settings_OptionEntry_C` (a `UCommonUserWidget`), one per row:
 - `BaseButton` (`WBP_BaseButton_C`) is what receives focus.
 - `OptionName` (FText) is the label, e.g. "Subtitles".
-- `OptionDescription` / `OptionDescriptionLocked` (FText) is the help text. Worth speaking after a pause, or on a key.
-- `ForceLocked` (bool) marks a locked row.
+- `OptionDescription` / `OptionDescriptionLocked` (FText) is the tooltip. `GetOptionDescription` picks between them
+  (`GetIsLocked`), and the page puts it in its one `WBP_Settings_OptionTooltip` on focus. Said after the row
+  (focus.cpp), and a review section. A few lists set it again as things change (camera, frame generation), so it's asked for each time.
+- `ForceLocked` (bool) marks a locked row; `GetIsLocked` also covers rows locked by where the menu was opened (`LockedContext`).
 - `NamedSlot_WidgetSelector` holds the value widget, one of:
   - `WBP_NamedValueSelector_C` (a `UCommonButtonBase`): `AvailableNames` (TArray<FText>),
     `SelectedEntryIndex`, `GetSelectedName(FText&)`, `SelectNextValue`/`SelectPreviousValue`.
@@ -78,6 +80,9 @@ The raw dump is in `sdk\2025-12-01\ue4ss\CXXHeaderDump\` (gitignored).
 - Settings rows sit in per-category lists (`WBP_Settings_GeneralOptionsList_C`, ...Gameplay...,
   ...Graphics..., ...Input..., ...Accessibility..., ...Sound...). Input has an `EditBindingsButton`.
 - Without a save, Continue is hidden, so the title screen has 3 buttons.
+- The main menu (`WBP_MM_MainMenu_C`) opens on `PressAnyButtonText` alone. Any key runs the title screen's
+  `TransitionFromStart`, which hides it, shows `ButtonsBox` and activates the title screen. So no button
+  having focus before then is normal, not a focus fault (what the focus rescue was first written for).
 - After launch the game ignores keyboard and controller until the window is clicked; the launcher
   starts it in the background. The loader now brings the `UnrealWindow` to the front.
 
@@ -89,8 +94,10 @@ sibling field named after it (`ContinueButton` -> `ContinueText` / `ContinueText
 
 | Area | Classes | How it's read | Status |
 |---|---|---|---|
+| "Press Any Button" | `WBP_MM_MainMenu_C` | `screens.cpp`, as the main menu activates | read in play 2026-12-29 |
 | Title screen | `WBP_MM_TitleScreen_C` | generic focus + focus rescue at startup | works; rescue untested |
 | Settings | `WBP_Settings_*` | settings rows, value watch, tab name | works |
+| Rebinding | `WBP_Settings_InputOptions_C`, `WBP_Settings_GamepadInputOptions_C`, `WBP_Settings_MappingOptionEntry_C` | keybinds.cpp: rows by their `OnAddedToFocusPath` (the key box is no CommonUI button), waiting for a key, what it was set to, what lost its key; buffers with every binding | built from the scripts; rows read in play 2026-12-29, changing one untested |
 | Dialogs | `WBP_ModalPopup_C` | title, message, button labels on activation | untested |
 | Load game | `WBP_MM_LoadScreen_C`, `WBP_MM_SaveSlot_C` | heading on activation; slots via generic focus | untested |
 | Pause menu | `WBP_PauseMenu_C` | generic focus (labels are `...WrappingText` siblings, may need a reader) | untested |
@@ -106,7 +113,7 @@ sibling field named after it (`ContinueButton` -> `ContinueText` / `ContinueText
 | Dialogue | `WBP_DialogueContainer_C` | speaker + line, watched for changes; choices `WBP_Dialogue_ChoiceOption_C` via generic focus | untested |
 | Tutorials | `WBP_TutorialCard_C` (activated), `WBP_TutorialHint_C` (never activated: read from its `OnAppearAnimationFinished`, each time one shows) | title + description; the hint's text, watched | cards read in play; hints untested |
 | Notifications | `WBP_FullScreenNotification_Generic_C`, `WBP_HUD_LevelNameAnnounce_C` | header + description; area name (queued) | untested |
-| World prompts | `WBP_ExplorationPrompt_C` | prompt text, queued | untested |
+| World prompts | `WBP_ExplorationPrompt_C` | prompt text, queued, with what it's for from `BP_InteractionSystem.ActiveInteraction` ([verbosity] prompt_targets) | text read in play; the name too, 2026-12-29 |
 | Battle turns | `AC_jRPG_BattleManager_C` | polled: `CurrentCharacter`+`TurnCount`, name/HP/AP from `AC_jRPG_CharacterStats` | untested |
 | Battle targets | same | polled `CurrentHoveredCharacter`: name, HP, position | untested; may be mouse-only |
 | Battle HP | same | HP per character, spoken once steady for 0.5 s | untested |

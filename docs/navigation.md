@@ -100,8 +100,9 @@ In-world lines
 "[nav] sounds: quiet, <reason>" and "sounds: playing" when it changes.
 Looted chests are left out of the scanner: `GetObjectInteractionState` on the chest (the game's
 InteractedObjects record, set by the chest when looted).
-With `beacon = true` a tick plays every 1.2 s from the direction of the next route point, higher
-when the point is above you.
+With `beacon = true` a tick plays every 1.2 s from the direction of the next route point, pitched
+like explore's pings (`core::ping_pitch`): down to 0.7 straight behind, up to 0.1 either way for height (the user's
+choice, 2026-12-29). While flying the pitch is height only, up to 0.4 either way.
 
 ### Auto-walk
 
@@ -125,8 +126,10 @@ Exploration only; never in battle, menus, dialogue or auto-walk. Every 30 ms it 
 ahead in the stick's direction (or the direction you're moving). At an edge: the edge cue
 (an octave lower if the fall would send you back to a checkpoint), and the stick's push towards the edge is removed
 so you can still slide along it. Keep pushing for `ledge_guard_delay_ms` (default 2 s) and it lets
-you drop; letting go for more than 0.3 s starts the count again. Controller only (the keyboard
-isn't filtered).
+you drop; letting go for more than 0.3 s starts the count again. On the keyboard (2026-12-29, not
+played) the held movement keys give the direction, and those that push over the edge are let go of in the game, then pressed again
+(`hold_back_keys` in `input.cpp`): with two held, both can be, so press only the one along the edge to go along it. Autowalk
+holds them all back too. Going over an edge with the guard on logs `[nav] over an edge with the ledge guard on`.
 
 ### Commands
 
@@ -1070,7 +1073,15 @@ Logged on opening: `[screen] world map: N places`, then each.
 - Everything above is unverified in play.
 - Climbing walls that fork (Frozen Heart, Gestral Beach's challenges) aren't linked; routes stop short of them. The on-wall guidance covers climbing them.
 - The map is in memory only and rebuilt each visit to a level.
-- Ledge guard blocks the controller stick only.
+- Ledge guard late: on narrow ground, found 2026-12-29. A walk within 25 degrees of a beam was looked at as if along it, so drifting off its side
+  warned only 33-66 ms before the fall. Now `core::side_near` watches the side. Played the same day: it held, but two slow drifts got
+  through, both ending 54 cm off the middle on the beam's rounded side (normal z 0.63). The ring gave the beam's direction 3 degrees off on average, up to 8,
+  and from 40 cm off often didn't see it at all. Now `core::true_across` measures it from the strip's middle 50 cm on and back, and the beam is kept near its side. Played the same
+  day: held twice near the side for 0.3 s while the player went on 10 and 13 degrees aside. The small push taken out of the stick was within the
+  game's dead zone (0.2 on each axis), so nothing changed. The guard now works on the stick as the game makes it (`core::after_dead_zone`), turns in up to
+  6 degrees within 15 cm of the side (`core::lean_in`), and steadies the beam's direction over several looks (not played).
+- Ledge guard at a jump guide gives: it stands aside only from a sprint for a sprint jump (over run speed + 30). Two falls at 312 and 350 cm/s, no jump pressed (2026-12-29). Any other late warning is unexplained: look for
+  "over an edge with the ledge guard on". Not the distance: a sprint of 720 cm/s stops in about 55 cm and it looks 190 cm ahead.
 - Explore mode (below) is untested in play.
 - Placeholder tones until real sounds are sourced.
 
@@ -1592,6 +1603,11 @@ Built for Gestral Beach's Wipeout; the course itself and its data are in [miniga
   they went 65 to 86 cm across the beam and off, 5 autowalk or assist jumps out of 5. Where the route goes straight on for 3 m, it now
   keeps facing along the jump and lets go of the stick past the landing. ALS's source, from memory, only rolls with the
   stick pushed; not checked here. `in the air` lines in the log show such jumps and those at the limit.
+  Since 2026-12-29 the search counts it (`kRollFall`, `kRoll` 3.5 m, a guess on the safe side: Wipeout's last wheel only shows it's more
+  than 1.4 m): no floor in the roll's way costs 6 m of route, none beside it 3 m. Flying Waters' 37 routes and the tower's 28 are the same.
+- **Lining up** (`core::approach_off`, 2026-12-29, not played): where the last 2 m to a running jump's take-off come in more than 20
+  degrees off its line (35 for a run's jump), autowalk goes back for a run-up in line with it, if there's ground for one. Decided once, 1.5 to 6 m
+  before; not on wheels, platforms, in a race or for standing jumps. The log says `the way there is N degrees off its line`.
 - **Keeping to the line** (`core::push_to`): one jump at the limit ran in at 79 degrees instead of 84 and fell. It pushes
   past the line by as much as the movement is off it.
 - **The stick's dead zone** (2026-12-25, log `logs/paintedaccess-wipeout-3.log`; the fixes not tried yet).
@@ -1602,6 +1618,12 @@ Built for Gestral Beach's Wipeout; the course itself and its data are in [miniga
   `stick_towards`. The upper end is taken as 1, which isn't confirmed. The player's own stick is filtered the same way.
 - **Narrow ground** (2026-12-25): autowalk comes back to the strip's middle over 1.5 m (`core::along_middle`), and the
   walked trail is kept by the middle. Before, a walk along the edge taught routes the edge.
+- **Corners of beams** (2026-12-29, log `logs/paintedaccess-wipeout-4.log`; the fix not tried yet). With the dead zone
+  allowed for, autowalk made all three beam jumps in both its runs, then fell where the sixth beam meets the seventh at a
+  right angle: it turned 75 cm early, over the drop, and the route's corner, a map square's centre, led along the next
+  beam's edge. `core::strip_corner` measures both strips at 1 and 2.2 m from the corner and turns where their middles cross;
+  there autowalk slows down and turns within 20 cm of the spot. `narrow_corner_reached` (within 35 cm along the leg) also has to agree,
+  on any walking point of narrow ground; it covers corners `strip_corner` can't measure, and never holds up one it can (tested together). In the offline copy it finds all four of Wipeout's beam corners.
 - **Take-off from a round end** (2026-12-25): off the third beam, a press 10 cm before the take-off jumped, presses 13 and 17
   cm past it came after the feet had slid off. Floor too steep to stand on no longer counts as floor ahead, and
   `takeoff_lead` looks 2.5 frames' run ahead, not 2.

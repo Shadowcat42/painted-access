@@ -46,6 +46,7 @@ enum Event : int {
     kJumpFlare = 41,     // an attack that must be jumped: the game's flare appeared
     kGradientGauge = 42, // the party's gradient gauge filled some, gained a charge or spent one
     kPartyToggle = 43,   // the game menu's first page: the button that adds or removes a party member
+    kKeyRow = 44,        // the rebinding page: a row got focus (its key box isn't a CommonUI button)
     kVolleyShot = 30,    // Gestral Beach volleyball: the enemy sent a ball
     kPreConstruct = 10,  // UserWidget::PreConstruct: chapter title cards, which no screen event announces
 };
@@ -158,6 +159,9 @@ void on_event(Obj self, int event_id) {
         case kPartyToggle:
             party::on_toggle_pressed();
             break;
+        case kKeyRow:
+            keybinds::on_row_focus(self);
+            break;
         case kLeaveSlots:
             tile_lists::on_leave_slots(self);
             break;
@@ -214,6 +218,7 @@ void apply_settings(const core::Config& c) {
     bindings::set_config(c);
     screens::set_config(c);
     battle::set_config(c);
+    cues::set_config(c);
     route::set_config(c);
     explore::set_config(c);
     assists::set_config(c);
@@ -229,7 +234,9 @@ void apply_settings(const core::Config& c) {
 
 void open_menu() {
     if (route::walking()) route::stop();  // the game no longer sees the controller
-    input::release_all_buttons();
+    drive::release();
+    g_config.jump_button = bindings::pad_button(bindings::Deed::Jump).value_or(core::Button::Cross);
+    g_config.jump_key = bindings::keyboard() ? bindings::for_deed(bindings::Deed::Jump) : std::string();
     g_menu.set_config(g_config);
     g_menu_open = true;
     input::set_menu_mode(true);
@@ -261,7 +268,7 @@ core::MenuReply menu_event(const input::MenuEvent& e) {
             if (e.pad) return e.up ? g_menu.pad_up(e.button) : g_menu.pad_down(e.button, GetTickCount64());
             return e.vk == VK_ESCAPE ? g_menu.cancel() : core::MenuReply{};
         case core::Capture::Key:
-            if (!e.pad) return is_modifier(e.vk) ? core::MenuReply{} : g_menu.key(e.vk);
+            if (!e.pad) return is_modifier(e.vk) ? core::MenuReply{} : g_menu.key(e.vk | e.mods);
             return e.button == Button::Circle ? g_menu.cancel() : core::MenuReply{};
         case core::Capture::None: break;
     }
@@ -278,6 +285,8 @@ core::MenuReply menu_event(const input::MenuEvent& e) {
             default: return {};
         }
     }
+    const int settings_key = g_config.keys[static_cast<size_t>(core::Command::Settings)];
+    if (settings_key && (e.vk | e.mods) == settings_key) return {std::string(strings::settings_closed), false, true};
     switch (e.vk) {
         case VK_UP: return menu_key(MenuKey::Up);
         case VK_DOWN: return menu_key(MenuKey::Down);
@@ -289,7 +298,7 @@ core::MenuReply menu_event(const input::MenuEvent& e) {
         case VK_BACK: return menu_key(MenuKey::Clear);
         default: break;
     }
-    if (e.vk == g_config.keys[static_cast<size_t>(core::Command::Settings)]) {
+    if (e.vk == settings_key) {
         return {std::string(strings::settings_closed), false, true};
     }
     return {};
@@ -357,6 +366,7 @@ void menu_frame() {
         if (r.help) speak_help();
         else if (!r.speech.empty()) speech::speak(r.speech, speech::Kind::Answer);
     }
+    input::set_key_capture(g_menu_open && g_menu.capture() == core::Capture::Key);
 }
 
 core::CommandContext context_now() {
@@ -481,7 +491,7 @@ void release_everything() {
     g_prompt_open = false;
     g_prompt_done = nullptr;
     input::set_walk_stick(false);
-    input::release_all_buttons();
+    drive::stop_all();
     input::set_stick_block(false);
     audio::stop_loops();
 }
@@ -516,6 +526,7 @@ void on_tick() {
     timed("settings", strings::feature_settings, [] { menu_frame(); });
     timed("race", strings::feature_race, [] { race::frame(); });  // before the route it affects
     timed("nav frame", strings::feature_nav, [] { nav::frame(); });
+    timed("drive", strings::feature_nav, [] { drive::frame(); });  // after it: passes its stick on
     timed("explore", strings::feature_explore, [] { explore::frame(); });
     timed("places", strings::feature_places, [] { places::frame(); });
     timed("combat cues", strings::feature_combat_cues, [] { cues::frame(); });
@@ -529,7 +540,10 @@ void on_tick() {
     if (now - last < std::chrono::milliseconds(100)) return;
     last = now;
     timed("commands", strings::feature_commands, [] { tell_holdable(); });
-    timed("input type", strings::feature_input_type, [] { bindings::keyboard(); });  // logs each switch
+    timed("input type", strings::feature_input_type, [] {
+        bindings::keyboard();  // logs each switch
+        bindings::tick();
+    });
     timed("focus", strings::feature_focus, [] { focus::tick(); });
     timed("screens", strings::feature_screens, [] { screens::tick(); });
     timed("battle", strings::feature_battle, [] { battle::tick(); });
@@ -547,7 +561,7 @@ void open(std::string speech, std::string initial, std::function<void(std::optio
     if (g_menu_open) close_menu("");
     if (g_prompt_open) close_prompt(std::nullopt);
     if (route::walking()) route::stop();  // the game no longer sees the controller
-    input::release_all_buttons();
+    drive::release();
     g_entry = core::TextEntry(initial);
     g_prompt_done = std::move(done);
     g_prompt_open = true;
@@ -563,6 +577,7 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     bindings::set_config(config);
     screens::set_config(config);
     battle::set_config(config);
+    cues::set_config(config);
     route::set_config(config);
     explore::set_config(config);
     assists::set_config(config);
@@ -617,6 +632,7 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     engine::watch_function("DoCustomNavigationPictoSlots", kLeaveSlots);
     // Named after another button, but bound to the party's (its script adds or removes; seen in the log).
     engine::watch_function("WBP_GM_TeamOverview3D_Page_C.BndEvt__WBP_GM_TeamOverview_Page_WBP_GM_PromptGeneric_BackToExploration_1_K2Node_ComponentBoundEvent_0_OnPressed__DelegateSignature", kPartyToggle);
+    engine::watch_function("WBP_Settings_MappingOptionEntry_C.OnAddedToFocusPath", kKeyRow);
     // The Lamp Trial: the ritual's sequence calls these once per flash (the Alpha has its own).
     engine::watch_function("Idle2LampEvent", kLampLit);
     engine::watch_function("FXLampPuzzle_EventKey", kLampLit);

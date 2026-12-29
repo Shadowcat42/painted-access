@@ -197,7 +197,8 @@ held back from the game (`core::HoldOrTap`). Let go within 300 ms, the game gets
 autowalk's own code does that one move (`g_r.assist`), then control returns once the player stands. On the
 move nothing is held back, so running jumps aren't late. Tap or hold makes no difference to the game's jump
 (always 96-99 cm), so nothing is lost by it. A stick already pushed towards the jump doesn't cancel it;
-letting go and pushing again does. The route isn't replanned meanwhile. Controller only.
+letting go and pushing again does. The route isn't replanned meanwhile. The jump key does the
+same (2026-12-29, not played): the keyboard hook keeps the press from the game and, let go early, the mod presses the key itself for 80 ms.
 
 **In play (2026-12-24):** 8 holds on the Sanctuary's cage climb, 7 done; it got the player to the top. The miss was a
 sprint jump pressed as the feet left the edge (`takeoff_lead` in nav_route.cpp now allows for the frame rate; not
@@ -227,3 +228,24 @@ Select an entrance in the scanner, then hold D-pad right with Select (or B), twi
 
 To check in game: that the ground is there on arriving; that "At X" comes once you have control; what became of the
 enemies; that a beach not reached yet is refused.
+
+## Autoaim (`auto_aim`)
+
+The user's request (2026-12-29), in battle and in the world. Built from the scripts. **Battle works in play** (2026-12-29: on
+target in 0.1 to 0.35 s, up to 38 degrees off; every logged shot was on its target, chosen parts included). **World untried.** Code: `steer_battle`,
+`steer_world`, `enemy_spot` and `world_auto_aim` in `src/ui/combat_cues.cpp`. It only turns the aim camera; the player shoots.
+
+- **Battle**: while `BP_FreeAimShooterBattleComponent.IsAiming`, the character's tick sets its yaw to its starting direction plus
+  `LookX`, and the shoulder arm's pitch to `LookY` plus breathing (up to 1.5 degrees) and recoil. The stick only adds to those two, clamped
+  by `ClampAngleForLookLeftRight` and `ClampAngleForLookUpDown`; autoaim writes them through the same clamps.
+- **World**: `BP_FreeAim` turns `SpringArm_FreeAim` to the control rotation each tick and sends its ray from `ChildActorAimCamera`, so
+  autoaim sets the control rotation.
+- Each frame takes out 0.4 of the angle left, measured at the aim camera's component, not the rendered view (that blends for 0.5 s).
+- **Which target**: the one picked with the review or target commands, a body part included; else the nearest to the
+  crosshair, kept until it's dead, gone or (world) out of the shot's reach for 0.6 s. For an enemy with no part picked: where its damage
+  numbers appear if the game's shot ray would hit it there, else its middle, else a part that can be hit.
+- Moving the camera stops it until 0.5 s after; then it takes the nearest to where the player left it, unless one is picked. It says it each time, the same one too (the user wants that, 2026-12-29).
+- Log: `[aim] autoaim: ...`: the target taken, the spot, and "on X" once within half a degree.
+
+To check in the world: that "on X" comes and the on-target tick with it; how long it takes; that shots hit; that
+the camera doesn't swing about when something passes in front.

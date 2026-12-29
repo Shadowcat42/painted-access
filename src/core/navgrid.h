@@ -249,6 +249,9 @@ struct Waypoint {
     // For running jumps onto a landing too short to run on over (a pillar's top): how far past take-off its middle
     // is, along the jump. Steered in the air to come down there. 0: an ordinary landing.
     double middle = 0;
+    // A turn from one narrow strip onto another (core::strip_corner), once looked at on the way: cut short, it leads
+    // over the drop between them.
+    enum class Corner : uint8_t { Unlooked, Wide, Strips } corner = Corner::Unlooked;
 };
 
 // A corner that has to be walked as planned: a turn between walking legs, at least one of them short
@@ -339,6 +342,10 @@ private:
 // corner a point on the leg just ahead, so it gets back on the planned line instead of heading
 // for the end from wherever it is.
 P3 walk_aim(const P3& feet, const std::vector<Waypoint>& route, size_t i);
+
+// How far off the line of the jump at waypoint `jump` the way to its take-off comes in, degrees: over its last 2 m,
+// walked from the feet by way of waypoint `next`. 0 when they're all but there.
+double approach_off(const P3& feet, const std::vector<Waypoint>& route, size_t next, size_t jump);
 
 enum class PlanStatus : uint8_t { Idle, Searching, Found, Partial, Failed };
 std::string_view status_id(PlanStatus s);

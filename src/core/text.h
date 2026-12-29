@@ -59,6 +59,8 @@ std::vector<std::string> changed_lines(const std::vector<std::string>& before, c
 
 // ASCII case-insensitive equality; enough for de-duplicating label parts.
 bool iequals(std::string_view a, std::string_view b);
+// Whether `part` is somewhere in `whole`, ASCII case ignored; an empty part always is.
+bool contains_ignoring_case(std::string_view whole, std::string_view part);
 
 // A gauge as the HUD lays it out in separate text pieces, "3, /10", read as "3 of 10".
 // Anything else comes back unchanged.

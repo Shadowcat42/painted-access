@@ -85,6 +85,18 @@ TEST_CASE("repeat and reset") {
     CHECK(g.on_focus("a", "Options, button"));
 }
 
+TEST_CASE("a settings row's tooltip follows it, and a changed value doesn't bring it back") {
+    const std::vector<std::string> tip = {"The language of the text.", "Needs a restart."};
+    const std::string row = e33::strings::with_tooltip("Text Language, English, 1 of 6", tip);
+    CHECK(row == "Text Language, English, 1 of 6. The language of the text. Needs a restart.");
+    CHECK(e33::strings::with_tooltip("Subtitles, On", {}) == "Subtitles, On");
+    CHECK(e33::strings::with_tooltip("", tip) == "The language of the text. Needs a restart.");
+    AnnounceGate g;
+    CHECK(g.on_focus("row", row, "English, 1 of 6")->text == row);
+    CHECK(g.on_value("row", "French, 2 of 6")->text == "French, 2 of 6");
+    CHECK_FALSE(g.on_focus("row", e33::strings::with_tooltip("Text Language, French, 2 of 6", tip), "French, 2 of 6"));
+}
+
 TEST_CASE("strings helpers") {
     CHECK(e33::strings::position(1, 7) == "2 of 7");
     CHECK(e33::strings::percent(80) == "80 percent");

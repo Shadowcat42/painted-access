@@ -132,6 +132,17 @@ TEST_CASE("key names") {
     CHECK(parse_key("none") == 0);
     CHECK_FALSE(parse_key("hyperspace"));
     CHECK(key_spoken_name(0xDB) == "left bracket");
+    CHECK(parse_key("Ctrl+Up") == (0x26 | kKeyCtrl));
+    CHECK(parse_key("shift + control + page_down") == (0x22 | kKeyCtrl | kKeyShift));
+    CHECK(parse_key("alt+-") == (0xBD | kKeyAlt));
+    CHECK_FALSE(parse_key("up"));  // the game's menus
+    CHECK_FALSE(parse_key("alt+f4"));
+    CHECK_FALSE(parse_key("ctrl+none"));
+    CHECK_FALSE(parse_key("ctrl+"));
+    CHECK_FALSE(parse_key("win+k"));
+    CHECK_FALSE(parse_key("shift+numpad3"));
+    CHECK(key_spoken_name(0x26 | kKeyCtrl) == "Control Up Arrow");
+    for (const int key : {0x25 | kKeyAlt, 'K' | kKeyCtrl | kKeyAlt | kKeyShift, 0xBB | kKeyShift}) CHECK(parse_key(key_ini_name(key)) == key);
     CHECK(key_ini_name(0x22) == "page_down");
 }
 
@@ -394,6 +405,21 @@ TEST_CASE("combat damage setting") {
     const Config bad = parse_config("[combat]\ndamage = some\n");
     CHECK(bad.damage == DamageMode::Each);
     CHECK(bad.problems.size() == 1);
+}
+
+TEST_CASE("verbosity settings") {
+    const Config d = default_config();
+    CHECK_FALSE(d.repeat_skills);
+    CHECK(d.prompt_targets);
+    const Config c = parse_config("[verbosity]\nrepeat_skills = on\nprompt_targets = off\n");
+    CHECK(c.problems.empty());
+    CHECK(c.repeat_skills);
+    CHECK_FALSE(c.prompt_targets);
+    const Config r = parse_config(config_text(c));
+    CHECK(r.problems.empty());
+    CHECK(r.repeat_skills);
+    CHECK_FALSE(r.prompt_targets);
+    CHECK(parse_config("[verbosity]\nrepeat_skills = maybe\nchatty = yes\n").problems.size() == 2);
 }
 
 TEST_CASE("navigation settings") {

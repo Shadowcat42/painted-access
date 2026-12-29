@@ -967,6 +967,8 @@ constexpr size_t kMapNumBits = 0x28, kMapBitsSecondary = 0x20, kMapBitsInline = 
 // HashIndexOffset and Size. 0x78/0x80 was wrong: it read the layout's {8, 24} as a pointer and
 // faulted (2026-12-17). For TMap<int32, FDataTableRowHandle> the layout read {8, 24, 28, 32}.
 constexpr size_t kMapKeyProp = 0x70, kMapValueProp = 0x78, kMapValueOffset = 0x80, kMapElementSize = 0x8C;
+// FSetProperty: ElementProp, then its FScriptSetLayout: HashNextIdOffset, HashIndexOffset, Size.
+constexpr size_t kSetElementProp = 0x70, kSetElementSize = 0x80;
 constexpr size_t kDataTableRowStruct = 0x28, kDataTableRowMap = 0x30;  // UDataTable (Engine_classes.hpp)
 
 template <class Fn>
@@ -1145,6 +1147,31 @@ StructRef name_struct_map_find(Obj o, std::string_view prop, std::string_view ke
         return false;
     });
     return found;
+}
+
+std::vector<StructRef> struct_set_field(StructRef s, std::string_view field) {
+    std::vector<StructRef> out;
+    const Prop* p = struct_member(s, field, "SetProperty");
+    void* inner = p ? rd<void*>(p->field, kSetElementProp) : nullptr;
+    if (!inner) return out;
+    const Prop in = describe(inner);
+    if (in.type != "StructProperty" || in.element_size <= 0) return out;
+    // Checked against the element's size, as in struct_map_values.
+    const auto stride = static_cast<size_t>(rd<int32_t>(p->field, kSetElementSize));
+    if (stride < static_cast<size_t>(in.element_size) + 8 || stride > static_cast<size_t>(in.element_size) + 24 || stride % 4) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            log::warn("engine: {} set layout looks wrong (element {}, value {} bytes); not read", field, stride, in.element_size);
+        }
+        return out;
+    }
+    void* type = rd<void*>(inner, kStructPropStruct);
+    for_each_map_slot(static_cast<const char*>(s.data) + p->offset, stride, [&](const uint8_t* e) {
+        out.push_back({e, type});
+        return true;
+    });
+    return out;
 }
 
 std::vector<StructRef> struct_array_field(StructRef s, std::string_view field) {
@@ -1385,7 +1412,8 @@ bool supported_param(void* field) {
     }
     if (p.type == "StructProperty") {
         const std::string n = struct_name_of(field);
-        return n == "Vector" || n == "Vector2D" || n == "GameplayTag" || n == "Rotator" || n == "LinearColor" || n == "HitResult" || n == "QualifiedFrameTime";
+        return n == "Vector" || n == "Vector2D" || n == "GameplayTag" || n == "Rotator" || n == "LinearColor" || n == "HitResult" || n == "QualifiedFrameTime" ||
+               n == "InputActionValue";
     }
     return false;
 }
@@ -1394,6 +1422,17 @@ bool supported_param(void* field) {
 Call::Call(Obj target, std::string_view function_name) : target_(target) {
     if (target) fn_ = find_function(class_of_raw(target.p), function_name);
     prepare();
+}
+
+Call Call::on_interface(Obj target, std::string_view interface_name, std::string_view function_name) {
+    Call c;
+    Obj cls = target ? find_class(interface_name) : Obj{};
+    if (cls) {
+        c.target_ = target;
+        c.fn_ = find_function(cls.p, function_name);  // the engine turns the target into its interface as it calls (UFunction::Invoke)
+    }
+    c.prepare();
+    return c;
 }
 
 bool Call::takes_inputs() const { return fn_ && has_inputs(fn_); }

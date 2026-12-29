@@ -25,6 +25,7 @@ void speak_context(std::string_view text, speech::Kind kind);
 
 namespace focus {
 void on_focus_received(Obj button);
+void left_buttons();  // focus went to something that isn't a button
 void on_activated(Obj screen);
 void on_modal_input_changed(Obj modal);  // WBP_ModalPopup_C.OnInputMethodChanged ran
 std::string modal_prompts(Obj modal);    // its buttons: "X, Confirm. Circle, Cancel"
@@ -108,6 +109,8 @@ std::string offset_to(const engine::Vec3& at);  // "3 metres, north", from the p
 // A world free-aim target's spoken name: the game's name for enemies and talking characters, else
 // what it is ("barrel").
 std::string aim_target_name(Obj actor);
+// What an interaction prompt is for, named as the scanner names it, without the prompt's own words; empty if unknown.
+std::string usable_name(Obj actor);
 }  // namespace nav
 
 // Pétanks: names, bases and how to drive one onto its base. (petank.cpp)
@@ -503,6 +506,20 @@ void on_toggle_pressed();                  // the add/remove button, handled by 
 void tick();                               // says when the focused character is added or removed
 }  // namespace party
 
+namespace focus {
+std::optional<review::Section> setting(Obj row);  // a settings row: name, value, tooltip; none if it isn't one
+}  // namespace focus
+
+// The game's rebinding page, keyboard and controller. (keybinds.cpp)
+namespace keybinds {
+void on_row_focus(Obj row);                 // WBP_Settings_MappingOptionEntry got focus
+void on_button_focus(Obj button, Obj owner);  // focus went to a button, whatever it's on
+std::string tab(Obj list);                  // "Controls, Keybinds" for a list of bindings; empty for anything else
+void tick();                                // says a key being waited for, and what it was set to
+std::optional<review::Section> focused(Obj row);  // the row in focus; none if it isn't one
+std::vector<review::Section> sections(Obj page);  // every binding, by heading
+}  // namespace keybinds
+
 // Moving in the Pictos and Lumina lists: up and down stop at the column's ends, and the Pictos list keeps the
 // player's place. (tile_lists.cpp)
 namespace tile_lists {
@@ -535,6 +552,7 @@ void on_review(core::Command c);  // fighter: section (the headline first); line
 
 // Timing and feedback cues in battle, and free aim in battle and the world. (combat_cues.cpp)
 namespace cues {
+void set_config(const core::Config& config);  // the autoaim assist
 void on_construct(Obj widget);  // a widget's Construct ran: the parry and dodge popups
 void on_qte_window(Obj qte);    // WBP_HUD_QTE_C.OnAppearAnimationFinished: the QTE window opens
 void frame();                   // every engine tick: attack kinds, jump counter window, free aim
@@ -568,6 +586,30 @@ std::string for_prompt(std::string_view pad_key, std::string_view keyboard_key);
 bool keyboard();               // the game shows keyboard and mouse prompts (CommonUI input type)
 void find_input_subsystem();   // walks the object array once: call at the title screen only
 std::string resolve_icon(std::string_view tag);   // for core::set_icon_resolver
+
+// What the mod itself does in the world, on whatever the game has it on now.
+enum class Deed { Jump, Sprint, Interact };
+std::string_view deed_name(Deed d);
+std::optional<core::Button> pad_button(Deed d);  // none if it's on nothing, or on something that isn't a button
+std::string for_pad(Deed d);                     // the same, named: also "left stick up"; empty if on nothing
+std::string for_deed(Deed d);                    // for the device the game shows prompts for
+void tick();                                     // tells the input layer about them
+int interact_key();                              // the keyboard's virtual key for it; 0 if it's on none
+Obj input_subsystem();                           // EnhancedInputLocalPlayerSubsystem; none until the title screen has been up
+Obj live_action(std::string_view action);        // the input action, if a context that's on now has it
+std::string key_words(std::string_view engine_key);  // any key: "Square", "Space Bar"; empty for None
 }  // namespace bindings
+
+// What autowalk does to the character, with a controller or without. (drive.cpp)
+namespace drive {
+bool can_feed();                            // the game's input system takes movement without a controller
+bool ready();                               // there's a way to move the character
+bool can(bindings::Deed d);                 // it's on something the mod can press
+void press(bindings::Deed d, unsigned ms);
+void hold(bindings::Deed d, bool down);     // run
+void release();                             // whatever is pressed; the walk stick is input's
+void stop_all();                            // and what the game is being fed, at once
+void frame();                               // after the route's: passes its stick on
+}  // namespace drive
 
 }  // namespace e33::ui

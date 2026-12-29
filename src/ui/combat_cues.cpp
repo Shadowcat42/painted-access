@@ -29,6 +29,7 @@
 #include "core/aim.h"
 #include "core/message.h"
 #include "core/strings.h"
+#include "input/input.h"
 #include "log.h"
 #include "speech/speech.h"
 #include "ui/modules.h"
@@ -360,7 +361,82 @@ struct Aim {
     Clock::time_point shown_at{};
     bool covered = false;                  // as last said
     Clock::time_point cover_changed{};     // when it began to differ from that; unset while it doesn't
+    // Autoaim: what it holds on to when the player has picked nothing.
+    engine::Ref locked;
+    Clock::time_point lock_checked{}, lock_lost{};  // world: last seen whether the shot reaches it, and since when it doesn't
+    // Autoaim in battle: which spot of the enemy it aims at (enemy_spot), and for whom that was worked out.
+    engine::Ref spot_of;
+    size_t spot = 0;
+    Clock::time_point spot_at{};
+    engine::Ref arrived;  // the target the log last said it reached
 } g_aim;
+
+// ---- Autoaim ([assists] auto_aim) ----
+// Turns the aim camera to the target the way the stick does, so the shot, the crosshair and the game's
+// own hover all follow. From the scripts (2026-12-29):
+// - Battle: while IsAiming, the character's tick turns it to its starting direction plus LookX (yaw), and
+//   sets the shoulder camera's arm to LookY (pitch) plus breathing and recoil. The stick only adds to
+//   LookX and LookY, kept in range by ClampAngleForLookLeftRight and ...UpDown.
+// - World: BP_FreeAim's tick turns SpringArm_FreeAim to the control rotation; its ray leaves from
+//   ChildActorAimCamera along where that points.
+// Both cameras sit off the point they turn about, and breathing never stops, so each frame takes out part
+// of what's still missing, measured at the aim camera itself: the rendered view is still on its way there
+// for the first half second. Moving the camera takes over; it picks up again from where the player left it.
+bool g_auto_aim = false;
+constexpr double kAimGain = 0.4;            // of the remaining angle, each frame: there in about a sixth of a second
+constexpr uint64_t kPlayerAimsMs = 500;     // after the player last moved the camera
+constexpr auto kLockLost = std::chrono::milliseconds(600);
+
+bool auto_aiming() { return g_auto_aim && input::look_input_age_ms() >= kPlayerAimsMs; }
+
+std::optional<View> component_view(Obj camera) {
+    engine::Call at(camera, "K2_GetComponentLocation"), rot(camera, "K2_GetComponentRotation");
+    if (!at || !at.invoke() || !rot || !rot.invoke()) return std::nullopt;
+    const auto loc = at.vec();
+    const engine::StructRef r = rot.struct_out("ReturnValue");
+    if (!loc || !r) return std::nullopt;
+    View v;
+    v.loc = *loc;
+    v.yaw = engine::number_field(r, "Yaw").value_or(0);
+    v.pitch = engine::number_field(r, "Pitch").value_or(0);
+    return v;
+}
+
+void log_arrival(Obj target, const core::AimOffset& o) {
+    const engine::Ref r = engine::ref(target);
+    if (g_aim.arrived == r || std::hypot(o.yaw, o.pitch) > 0.5) return;
+    g_aim.arrived = r;
+    log::write("aim", std::format("autoaim: on {}, {:.2f} right {:.2f} up left to go", engine::name(target), o.yaw, o.pitch));
+}
+
+void steer_battle(Obj hero, Obj target, const Vec3& at) {
+    const auto view = component_view(engine::obj_prop(hero, "Camera_Shoulder"));
+    const auto x = engine::number_prop(hero, "LookX"), y = engine::number_prop(hero, "LookY");
+    if (!view || !x || !y) return;
+    const auto o = offset_to(*view, at);
+    const auto within = [&](const char* clamp, double v) {
+        engine::Call c(hero, clamp);
+        return c && c.number_arg("AngleDegrees", v).invoke() ? c.number().value_or(v) : v;
+    };
+    engine::set_number_prop(hero, "LookX", within("ClampAngleForLookLeftRight", *x + o.yaw * kAimGain));
+    engine::set_number_prop(hero, "LookY", within("ClampAngleForLookUpDown", *y + o.pitch * kAimGain));
+    log_arrival(target, o);
+}
+
+void steer_world(Obj pawn, Obj target, const Vec3& at) {
+    Obj pc = engine::player_controller();
+    const auto view = component_view(engine::obj_prop(pawn, "ChildActorAimCamera"));
+    const engine::StructRef rot = engine::struct_prop(pc, "ControlRotation");
+    if (!view || !rot) return;
+    const auto o = offset_to(*view, at);
+    double pitch = engine::number_field(rot, "Pitch").value_or(0);
+    if (pitch > 180) pitch -= 360;  // a control rotation may count down from 360
+    const double yaw = engine::number_field(rot, "Yaw").value_or(0);
+    engine::Call c(pc, "SetControlRotation");
+    if (!c || !c.rot_arg("NewRotation", std::clamp(pitch + o.pitch * kAimGain, -85.0, 85.0), yaw + o.yaw * kAimGain, 0).invoke()) return;
+    route::camera_turned_by_mod();
+    log_arrival(target, o);
+}
 
 // The ones a shot can still hit, as the review list shows them.
 std::vector<AimPoint> live_aim_points(Obj enemy) {
@@ -501,6 +577,43 @@ void follow_cover(ShotRays& rays, const View& view, const AimPoint& p, const Spo
     speech::speak(covered ? strings::aim_now_covered : strings::aim_now_open, speech::Kind::Event);
 }
 
+// Where to aim to hit an enemy with nothing on it picked: where its damage numbers appear, unless a shot there
+// would miss it (the numbers float beside some); then its middle, then whichever of its parts can be hit.
+std::optional<Vec3> enemy_spot(ShotRays& rays, const View& view, Obj enemy) {
+    std::vector<Vec3> spots;
+    if (const auto v = aim_point(enemy)) spots.push_back(*v);
+    if (const auto v = actor_location(enemy)) spots.push_back(*v);
+    for (const AimPoint& p : aim_points_of(enemy)) {
+        if (p.kind < 0 || p.kind == 4 || separate_owner(enemy, engine::resolve(p.obj))) continue;
+        if (const auto sp = spot_of(enemy, p)) spots.push_back(sp->at);
+    }
+    if (spots.empty()) return std::nullopt;
+    const auto now = Clock::now();
+    const engine::Ref r = engine::ref(enemy);
+    if (g_aim.spot_of == r && g_aim.spot < spots.size() && now - g_aim.spot_at < std::chrono::milliseconds(200)) return spots[g_aim.spot];
+    const auto hits = [&](const Vec3& at) {
+        const Vec3 d{at.x - view.loc.x, at.y - view.loc.y, at.z - view.loc.z};
+        const double len = std::hypot(d.x, d.y, d.z);
+        if (len < 1) return false;
+        const auto h = rays.along(view.loc, {d.x / len, d.y / len, d.z / len});
+        return h && h->blocking && h->actor == enemy;
+    };
+    const size_t before = g_aim.spot_of == r && g_aim.spot < spots.size() ? g_aim.spot : spots.size();
+    size_t best = 0;
+    if (before < spots.size() && hits(spots[before])) {
+        best = before;  // stays put while it works, so the aim doesn't jump about
+    } else {
+        while (best < spots.size() && !hits(spots[best])) ++best;
+        const bool none = best == spots.size();
+        if (none) best = 0;
+        if (best != before) log::write("aim", std::format("autoaim: {} at spot {} of {}{}", engine::name(enemy), best + 1, spots.size(), none ? ", none of which a shot would hit now" : ""));
+    }
+    g_aim.spot_of = r;
+    g_aim.spot = best;
+    g_aim.spot_at = now;
+    return spots[best];
+}
+
 void battle_aim(Obj manager) {
     Obj hero = engine::obj_prop(manager, "CurrentCharacter");
     Obj shooter = engine::obj_prop(hero, "BP_FreeAimShooterBattleComponent");
@@ -590,6 +703,7 @@ void battle_aim(Obj manager) {
                 g_aim.aimed = std::format("{} chosen, {}, {:.1f} right {:.1f} up of the crosshair, {}", engine::name(engine::resolve(points[line].obj)),
                                           on ? "on it" : "off it", o.yaw, o.pitch,
                                           g_aim.shown.tested ? std::format("{} test points showing", g_aim.shown.points) : "cover not tested");
+                if (auto_aiming()) steer_battle(hero, engine::resolve(points[line].obj), sp->at);
                 pulse_part(*view, *sp, on);
                 return;
             }
@@ -597,6 +711,33 @@ void battle_aim(Obj manager) {
     }
     g_aim.on_part = false;
     g_aim.shown_of = {};
+    if (auto_aiming()) {
+        // The picked enemy, else the nearest to the crosshair, kept until it dies or the player aims elsewhere.
+        Obj target = preferred ? preferred : engine::resolve(g_aim.locked);
+        const auto aim = component_view(engine::obj_prop(hero, "Camera_Shoulder"));
+        if (aim && std::find(enemies.begin(), enemies.end(), target) == enemies.end()) {
+            target = {};
+            double nearest = 0;
+            for (Obj e : enemies) {
+                const auto p = aim_point(e);
+                if (!p) continue;
+                const auto o = offset_to(*aim, *p);
+                const double off = std::hypot(o.yaw, o.pitch);
+                if (!target || off < nearest) {
+                    target = e;
+                    nearest = off;
+                }
+            }
+            if (target) log::write("aim", std::format("autoaim: {}, {:.0f} degrees off", name_of(target), nearest));
+        }
+        g_aim.locked = engine::ref(target);
+        if (aim && target) {
+            if (const auto at = enemy_spot(rays, *aim, target)) steer_battle(hero, target, *at);
+            preferred = target;  // the tone follows the same one
+        }
+    } else {
+        g_aim.locked = {};
+    }
     pulse(*view, hovered, enemies, preferred);
 }
 
@@ -634,7 +775,8 @@ std::optional<std::pair<Vec3, double>> component_bounds(Obj comp) {
     return std::pair{*origin, std::min({extent->x, extent->y, extent->z})};
 }
 
-std::optional<Spot> world_spot(const Aim::WorldTarget& t) {
+// `all`, if given, gets the middle and radius of every shape of it, largest first.
+std::optional<Spot> world_spot(const Aim::WorldTarget& t, std::vector<std::pair<Vec3, double>>* all = nullptr) {
     Obj a = engine::resolve(t.actor);
     if (!a) return std::nullopt;
     std::vector<std::pair<Vec3, double>> shapes;
@@ -654,14 +796,17 @@ std::optional<Spot> world_spot(const Aim::WorldTarget& t) {
         return std::nullopt;
     }
     // The nearest-to-centre shape would do as well; the largest is the easiest to hit.
-    const auto best = std::max_element(shapes.begin(), shapes.end(), [](const auto& x, const auto& y) { return x.second < y.second; });
-    return Spot{best->first, best->second};
+    std::stable_sort(shapes.begin(), shapes.end(), [](const auto& x, const auto& y) { return x.second > y.second; });
+    if (all) *all = shapes;
+    return Spot{shapes.front().first, shapes.front().second};
 }
 
 struct Candidate {
     Obj actor;
     core::AimOffset o;
     Vec3 at;
+    double radius = 0;
+    std::vector<std::pair<Vec3, double>> shapes;  // all it has, that one first (a whale: five)
 };
 
 // Whether the game's ray from the camera would hit this target first (nothing in front of it).
@@ -676,14 +821,53 @@ bool ray_reaches(engine::Tracer& tracer, const View& view, double reach, const C
     return h && h->blocking && h->actor == c.actor;
 }
 
+// Whether the shot reaches any part of it, and then the candidate is at the part it reaches: the middle of its largest
+// shape, else the spot that did last time, else the first of the other shapes' middles and of a disc of spots on each.
+// A manta ray's shape is some 10 m in radius, and with only its middle behind something it was out of the list for most
+// of a minute (2026-12-29).
+bool reaches_some(engine::Tracer& tracer, const View& view, double reach, Candidate& c) {
+    if (ray_reaches(tracer, view, reach, c)) return true;
+    const Vec3 mid = c.at;
+    if (c.shapes.empty()) c.shapes.push_back({mid, c.radius});
+    static engine::Ref last_of;
+    static std::pair<size_t, size_t> last;  // which shape, which spot of its disc
+    const engine::Ref me = engine::ref(c.actor);
+    const auto& points = core::disc_points();
+    auto tried = [&](size_t shape, size_t i) {
+        const auto& [at, radius] = c.shapes[shape];
+        const double dx = at.x - view.loc.x, dy = at.y - view.loc.y, dz = at.z - view.loc.z;
+        const double flat = std::hypot(dx, dy), len = std::hypot(flat, dz);
+        c.at = at;
+        if (i) {
+            if (flat < 1 || core::angular_radius(radius, len) < 1) return false;  // small: its middle stands for it
+            const double x = points[i].x * radius, y = points[i].y * radius;
+            const double rx = -dy / flat, ry = dx / flat;  // right, as the camera sees it
+            const double ux = -dz * ry / len, uy = dz * rx / len, uz = (dx * ry - dy * rx) / len;
+            c.at = {at.x + rx * x + ux * y, at.y + ry * x + uy * y, at.z + uz * y};
+        }
+        if (!ray_reaches(tracer, view, reach, c)) return false;
+        last_of = me;
+        last = {shape, i};
+        c.o = offset_to(view, c.at);
+        return true;
+    };
+    if (last_of == me && last.first < c.shapes.size() && last != std::pair<size_t, size_t>{} && tried(last.first, last.second)) return true;
+    for (size_t k = 0; k < points.size(); ++k)  // middles first, then outwards
+        for (size_t shape = 0; shape < c.shapes.size(); ++shape)
+            if ((k || shape) && tried(shape, k)) return true;
+    c.at = mid;
+    return false;
+}
+
 // The targets the shot can reach now, nearest to the crosshair first, or nearest to the camera
-// (by_distance); at most `limit` traces.
+// (by_distance); at most `limit` of them looked at.
 std::vector<Candidate> reachable(engine::Tracer& tracer, const View& view, double reach, bool by_distance, int limit) {
     std::vector<Candidate> cands;
     for (const auto& t : g_aim.world_targets) {
-        const auto sp = world_spot(t);
+        std::vector<std::pair<Vec3, double>> shapes;
+        const auto sp = world_spot(t, &shapes);
         Obj a = engine::resolve(t.actor);
-        if (sp && a) cands.push_back({a, offset_to(view, sp->at), sp->at});
+        if (sp && a) cands.push_back({a, offset_to(view, sp->at), sp->at, sp->radius, std::move(shapes)});
     }
     const auto dist = [&](const Candidate& c) { return std::hypot(c.at.x - view.loc.x, c.at.y - view.loc.y, c.at.z - view.loc.z); };
     std::sort(cands.begin(), cands.end(), [&](const Candidate& x, const Candidate& y) {
@@ -691,9 +875,9 @@ std::vector<Candidate> reachable(engine::Tracer& tracer, const View& view, doubl
     });
     std::vector<Candidate> out;
     int traced = 0;
-    for (const Candidate& c : cands) {
+    for (Candidate& c : cands) {
         if (++traced > limit) break;
-        if (ray_reaches(tracer, view, reach, c)) out.push_back(c);
+        if (reaches_some(tracer, view, reach, c)) out.push_back(c);
     }
     return out;
 }
@@ -705,6 +889,68 @@ Aim::WorldTarget world_target(Obj a) {
         if (sh && blocks_aim_ray(sh)) t.shapes.push_back(engine::ref(sh));
     }
     return t;
+}
+
+// "Lamp, 12 metres": how a world target is said.
+std::string world_target_line(Obj pawn, const Candidate& c) {
+    const auto me = actor_location(pawn);
+    const int m = me ? static_cast<int>(std::lround(std::hypot(c.at.x - me->x, c.at.y - me->y, c.at.z - me->z) / 100)) : 0;
+    std::string name = nav::aim_target_name(c.actor);
+    if (!name.empty()) name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+    return core::MessageBuilder().add(name).add(strings::metres(m)).build();
+}
+
+// The picked target, else the nearest to the crosshair that the shot reaches, kept until it's gone, stays out of
+// reach, or the player aims elsewhere. Says what it settles on by itself: a sighted player sees that. The one aimed at.
+Obj world_auto_aim(Obj pawn, double reach, Obj picked) {
+    if (!auto_aiming()) {
+        g_aim.locked = {};
+        return {};
+    }
+    const auto aim = component_view(engine::obj_prop(pawn, "ChildActorAimCamera"));
+    if (!aim) return {};
+    const auto now = Clock::now();
+    const auto candidate = [&](const engine::Ref& r) -> std::optional<Candidate> {
+        for (const auto& t : g_aim.world_targets) {
+            Obj a = t.actor == r ? engine::resolve(r) : Obj{};
+            if (!a) continue;
+            std::vector<std::pair<Vec3, double>> shapes;
+            if (const auto sp = world_spot(t, &shapes)) return Candidate{a, offset_to(*aim, sp->at), sp->at, sp->radius, std::move(shapes)};
+        }
+        return std::nullopt;
+    };
+    if (picked) {
+        g_aim.locked = {};
+        auto c = candidate(g_aim.picked);
+        engine::Tracer tracer(pawn);
+        if (c) reaches_some(tracer, *aim, reach, *c);  // the part that shows, if one does
+        if (c) steer_world(pawn, c->actor, c->at);
+        return picked;
+    }
+    auto c = candidate(g_aim.locked);
+    engine::Tracer tracer(pawn);
+    const bool open = c && reaches_some(tracer, *aim, reach, *c);
+    if (now - g_aim.lock_checked >= std::chrono::milliseconds(200)) {
+        g_aim.lock_checked = now;
+        if (open) g_aim.lock_lost = {};
+        else if (c && g_aim.lock_lost == Clock::time_point{}) g_aim.lock_lost = now;
+        if (!c || (g_aim.lock_lost != Clock::time_point{} && now - g_aim.lock_lost >= kLockLost)) {
+            const auto in_reach = reachable(tracer, *aim, reach, false, 8);
+            c = in_reach.empty() ? std::nullopt : std::optional<Candidate>(in_reach.front());
+            const engine::Ref r = engine::ref(c ? c->actor : Obj{});
+            g_aim.lock_lost = {};
+            if (c && !(r == g_aim.locked)) {
+                const std::string line = world_target_line(pawn, *c);
+                log::write("aim", std::format("autoaim: {} [{}], {:.0f} degrees off: {}", engine::name(c->actor), engine::class_name(c->actor),
+                                              std::hypot(c->o.yaw, c->o.pitch), line));
+                speech::speak(line, speech::Kind::Event);
+            }
+            g_aim.locked = r;
+        }
+    }
+    if (!c) return {};
+    steer_world(pawn, c->actor, c->at);
+    return c->actor;
 }
 
 void world_aim() {
@@ -751,12 +997,18 @@ void world_aim() {
         g_aim.next_pulse = {};
         if (hit) log::write("aim", std::format("crosshair on {} [{}]", engine::name(hit), engine::class_name(hit)));
     }
-    if (now < g_aim.next_pulse) return;
     Obj picked = engine::resolve(g_aim.picked);
     if (picked && std::none_of(g_aim.world_targets.begin(), g_aim.world_targets.end(), [&](const auto& t) { return t.actor == g_aim.picked; })) {
         picked = {};  // broken, switched off or out of reach: back to the nearest
         g_aim.picked = {};
     }
+    // What autoaim holds counts as picked for the tone.
+    engine::Ref wanted = g_aim.picked;
+    if (Obj held = world_auto_aim(pawn, reach, picked)) {
+        picked = held;
+        wanted = engine::ref(held);
+    }
+    if (now < g_aim.next_pulse) return;
     // On target; with one picked, only on that one (as in battle).
     if (hit && (!picked || hit == picked)) {
         audio::play(audio::Cue::AimOn);
@@ -769,8 +1021,13 @@ void world_aim() {
     if (picked) {
         // The picked one gets the tone even when something is in the way now: the player chose it.
         for (const auto& t : g_aim.world_targets) {
-            if (!(t.actor == g_aim.picked)) continue;
-            if (const auto sp = world_spot(t)) chosen = Candidate{picked, offset_to(*view, sp->at), sp->at};
+            if (!(t.actor == wanted)) continue;
+            std::vector<std::pair<Vec3, double>> shapes;
+            if (const auto sp = world_spot(t, &shapes)) {
+                chosen = Candidate{picked, offset_to(*view, sp->at), sp->at, sp->radius, std::move(shapes)};
+                engine::Tracer tracer(pawn);
+                reaches_some(tracer, *view, reach, *chosen);
+            }
         }
     } else {
         // Nearest to the crosshair first; the first one the game's ray would reach gets the tone.
@@ -874,6 +1131,8 @@ void check_qtes() {
 
 namespace cues {
 
+void set_config(const core::Config& config) { g_auto_aim = config.assists.auto_aim; }
+
 bool battle_aiming() { return g_aim.aiming && !g_aim.world; }
 bool world_aiming() { return g_aim.aiming && g_aim.world; }
 
@@ -882,12 +1141,14 @@ bool world_aiming() { return g_aim.aiming && g_aim.world; }
 bool shot_clear(Obj target) {
     Obj pawn = engine::player_pawn();
     auto from = actor_location(pawn);
-    const auto sp = world_spot(world_target(target));
+    std::vector<std::pair<Vec3, double>> shapes;
+    const auto sp = world_spot(world_target(target), &shapes);
     if (!from || !sp) return false;
     from->z += 60;
     const double reach = engine::number_prop(engine::obj_prop(pawn, "BP_FreeAimControlComponent"), "AimReach").value_or(5000);
     engine::Tracer tracer(pawn);
-    return ray_reaches(tracer, View{.loc = *from}, reach, Candidate{target, {}, sp->at});
+    Candidate c{target, {}, sp->at, sp->radius, std::move(shapes)};
+    return reaches_some(tracer, View{.loc = *from}, reach, c);
 }
 
 // Mod + R1 / L1 while aiming in the world: the next or previous target the shot can reach from
@@ -913,11 +1174,7 @@ void select_world_target(int step) {
     const Candidate& c = list[static_cast<size_t>(i)];
     g_aim.picked = engine::ref(c.actor);
     g_aim.next_pulse = {};
-    const auto me = actor_location(pawn);
-    const int m = me ? static_cast<int>(std::lround(std::hypot(c.at.x - me->x, c.at.y - me->y, c.at.z - me->z) / 100)) : 0;
-    std::string name = nav::aim_target_name(c.actor);
-    if (!name.empty()) name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
-    const std::string line = core::MessageBuilder().add(name).add(strings::metres(m)).add(strings::of(std::to_string(i + 1), std::to_string(n))).build();
+    const std::string line = core::MessageBuilder().add(world_target_line(pawn, c)).add(strings::of(std::to_string(i + 1), std::to_string(n))).build();
     log::write("aim", std::format("picked {} [{}]: {}", engine::name(c.actor), engine::class_name(c.actor), line));
     speech::speak(line, speech::Kind::Answer);
 }

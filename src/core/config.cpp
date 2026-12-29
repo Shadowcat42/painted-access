@@ -95,8 +95,15 @@ constexpr KeyName kKeys[] = {
     {0xBA, ";", "semicolon"},         {0xBB, "=", "equals"},             {0xBC, ",", "comma"},
     {0xBD, "-", "minus"},             {0xBE, ".", "period"},             {0xBF, "/", "slash"},
     {0xC0, "`", "grave"},             {0xDB, "[", "left bracket"},       {0xDC, "\\", "backslash"},
-    {0xDD, "]", "right bracket"},     {0xDE, "'", "apostrophe"},
+    {0xDD, "]", "right bracket"},     {0xDE, "'", "apostrophe"},          {0x25, "left", "Left Arrow"},
+    {0x26, "up", "Up Arrow"},         {0x27, "right", "Right Arrow"},    {0x28, "down", "Down Arrow"},
 };
+
+struct Modifier {
+    int bit;
+    std::string_view ini, spoken;
+};
+constexpr Modifier kModifiers[] = {{kKeyCtrl, "ctrl", "Control"}, {kKeyAlt, "alt", "Alt"}, {kKeyShift, "shift", "Shift"}};
 
 // Lowercase, without spaces, underscores or hyphens (unless the name is just a hyphen).
 std::string normalise(std::string_view s) {
@@ -154,7 +161,13 @@ bool contexts_clash(Command a, Command b) {
     return overlap(context_of(a), context_of(b));
 }
 
-bool bindable_key(int vk) {
+bool bindable_key(int key) {
+    const int vk = key_code(key), mods = key_mods(key);
+    if (arrow_key(key) && !mods) return false;
+    // Windows' own: Alt+F4 and Ctrl+Alt+Delete. With Shift, the numpad's digits arrive as other keys.
+    if (vk == 0x73 && (mods & kKeyAlt)) return false;
+    if (vk == 0x2E && (mods & kKeyAlt) && (mods & kKeyCtrl)) return false;
+    if (vk >= 0x60 && vk <= 0x69 && (mods & kKeyShift)) return false;
     if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return true;
     if (vk >= 0x70 && vk <= 0x87) return true;
     if (vk >= 0x60 && vk <= 0x69) return true;
@@ -203,7 +216,27 @@ std::optional<Chord> parse_chord(std::string_view name) {
     return b ? std::optional<Chord>(Chord{*b, true}) : std::nullopt;
 }
 
+namespace {
+std::optional<int> parse_plain_key(std::string_view name);
+}
+
 std::optional<int> parse_key(std::string_view name) {
+    int mods = 0;
+    for (size_t plus; (plus = name.find('+')) != std::string_view::npos; name.remove_prefix(plus + 1)) {
+        const std::string m = normalise(trim(name.substr(0, plus)));
+        int bit = 0;
+        for (const auto& k : kModifiers)
+            if (m == k.ini || m == normalise(k.spoken)) bit = k.bit;
+        if (!bit) return std::nullopt;
+        mods |= bit;
+    }
+    const auto vk = parse_plain_key(name);
+    if (!vk || (!*vk && !mods)) return vk;
+    return *vk && bindable_key(*vk | mods) ? std::optional<int>(*vk | mods) : std::nullopt;
+}
+
+namespace {
+std::optional<int> parse_plain_key(std::string_view name) {
     name = trim(name);
     if (name.empty()) return std::nullopt;
     const std::string n = normalise(name);
@@ -226,6 +259,7 @@ std::optional<int> parse_key(std::string_view name) {
     if (n == "del") return 0x2E;
     return std::nullopt;
 }
+}  // namespace
 
 std::optional<Button> button_from_engine_key(std::string_view key) {
     struct E {
@@ -249,7 +283,14 @@ std::optional<Button> button_from_engine_key(std::string_view key) {
     return std::nullopt;
 }
 
-std::string key_ini_name(int vk) {
+std::string key_ini_name(int key) {
+    const int vk = key_code(key);
+    if (vk && key_mods(key)) {
+        std::string out;
+        for (const auto& m : kModifiers)
+            if (key & m.bit) out += std::string(m.ini) + "+";
+        return out + key_ini_name(vk);
+    }
     if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return std::string(1, static_cast<char>(std::tolower(vk)));
     if (vk >= 0x70 && vk <= 0x87) return std::format("f{}", vk - 0x70 + 1);
     if (vk >= 0x60 && vk <= 0x69) return std::format("numpad{}", vk - 0x60);
@@ -259,7 +300,14 @@ std::string key_ini_name(int vk) {
     return vk ? std::format("0x{:02X}", vk) : std::string("none");
 }
 
-std::string key_spoken_name(int vk) {
+std::string key_spoken_name(int key) {
+    const int vk = key_code(key);
+    if (vk && key_mods(key)) {
+        std::string out;
+        for (const auto& m : kModifiers)
+            if (key & m.bit) out += std::string(m.spoken) + " ";
+        return out + key_spoken_name(vk);
+    }
     if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return std::string(1, static_cast<char>(vk));
     if (vk >= 0x70 && vk <= 0x87) return std::format("F{}", vk - 0x70 + 1);
     if (vk >= 0x60 && vk <= 0x69) return std::format("numpad {}", vk - 0x60);
@@ -378,6 +426,13 @@ Config parse_config(std::string_view text) {
             } else {
                 bad(l, "unknown setting");
             }
+        } else if (l.section == "verbosity") {
+            if (key == "repeatskills" || key == "prompttargets") {
+                if (auto v = parse_bool(l.value)) (key == "repeatskills" ? c.repeat_skills : c.prompt_targets) = *v;
+                else bad(l, "use true or false");
+            } else {
+                bad(l, "unknown setting");
+            }
         } else if (l.section == "combat") {
             if (key == "damage") {
                 std::string v = l.value;
@@ -467,6 +522,7 @@ Config parse_config(std::string_view text) {
             else if (key == "strikeping") set_flag(a.strike_ping);
             else if (key == "jumphelp") set_flag(a.jump_help);
             else if (key == "maptravel") set_flag(a.map_travel);
+            else if (key == "autoaim") set_flag(a.auto_aim);
             else if (key == "enemyawareness") {
                 const std::string v = normalise(l.value);
                 if (v == "normal") a.awareness = Awareness::Normal;
@@ -562,6 +618,13 @@ std::string config_text(const Config& d) {
         "# Read subtitles: lines spoken without a conversation box, in battle and cutscenes.\n"
         "subtitles = " + flag(d.read_subtitles) + "\n"
         "\n"
+        "[verbosity]\n"
+        "# In battle, read your skills, items and gradient attacks every time you open them. false: once per\n"
+        "# battle, and again only when something in them has changed.\n"
+        "repeat_skills = " + flag(d.repeat_skills) + "\n"
+        "# Interaction prompts also say what they're for: \"Square, Interact, Expedition flag\".\n"
+        "prompt_targets = " + flag(d.prompt_targets) + "\n"
+        "\n"
         "[combat]\n"
         "# Damage numbers. each: when the target's health settles, every hit together, as the game\n"
         "# showed them (2, 2, 1). total: the same, added up (5). instant: each number the moment it\n"
@@ -633,12 +696,15 @@ std::string config_text(const Config& d) {
         "# and take twice as long to notice you. none: they never notice you; walking into one, or\n"
         "# striking it, still starts the battle.\n"
         "enemy_awareness = " + std::string(awareness_id(d.assists.awareness)) + "\n"
-        "# With guide on, stand still at a jump or climb it names and hold X (Cross): that one move is\n"
+        "# With guide on, stand still at a jump or climb it names and hold X (Cross), or your jump key: that one move is\n"
         "# done for you, then you have control again. A tap is your own jump, as always.\n"
         "jump_help = " + flag(d.assists.jump_help) + "\n"
         "# On the world map, on foot: select an entrance you've been to and press travel twice to go straight\n"
         "# there. You arrive outside it.\n"
         "map_travel = " + flag(d.assists.map_travel) + "\n"
+        "# When you aim to shoot, in battle or outside it, the camera turns to the target and stays on it: the one\n"
+        "# you've picked, else the nearest to where you're aiming. You still shoot. Move the camera to aim elsewhere.\n"
+        "auto_aim = " + flag(d.assists.auto_aim) + "\n"
         "\n"
         "[updates]\n"
         "# When the game starts, ask GitHub whether a newer Painted Access is out, and if so show its\n"
@@ -667,7 +733,9 @@ std::string config_text(const Config& d) {
     s += "\n"
          "[keyboard_commands]\n"
          "# Letters, digits, f1 to f24, numpad0 to numpad9, home end page_up page_down insert delete,\n"
-         "# or one of [ ] ; ' \\ , . / - = `. none = unbound. Keys the game itself uses will do both.\n";
+         "# or one of [ ] ; ' \\ , . / - = `. none = unbound. Keys the game itself uses will do both.\n"
+         "# With ctrl+, alt+ or shift+ in front, also up down left right: ctrl+up, ctrl+shift+k. The game doesn't\n"
+         "# see the key then, but it does see ctrl, alt and shift.\n";
     for (size_t i = 0; i < kCommandCount; ++i) {
         s += std::format("{} = {}\n", kCommands[i].id, key_ini_name(d.keys[i]));
     }

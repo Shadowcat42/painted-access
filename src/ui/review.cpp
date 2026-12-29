@@ -14,7 +14,7 @@
 //   LuminasList.NavigatedLuminaTooltip's description (lumina.cpp).
 // Page details: the skill tree's points and Rest Point notice; the weapons page's equipped weapon
 // card (EquippedWeaponTooltip); the expedition flag's menu (rest_point.cpp); the shop
-// (merchant.cpp); the Curator (curator.cpp); the player's Chroma on the game menu's first page. Last on every page: the
+// (merchant.cpp); the Curator (curator.cpp); the settings pages, the rebinding ones by keybinds.cpp; the player's Chroma on the game menu's first page. Last on every page: the
 // buttons the game shows there (prompts.cpp). The character sheet
 // (WBP_GM_CharacterSheet, on every page here) is in sheet.cpp.
 #include <algorithm>
@@ -37,10 +37,14 @@ namespace e33::ui::review {
 
 namespace {
 
-constexpr std::array<std::string_view, 10> kPages = {"WBP_GM_CharacterOverview_C", "WBP_GM_SkillsPanel_C", "WBP_Panel_SkillTree_C",
+constexpr std::array<std::string_view, 18> kPages = {"WBP_GM_CharacterOverview_C", "WBP_GM_SkillsPanel_C", "WBP_Panel_SkillTree_C",
                                                     "WBP_Panel_Pictos_C",         "WBP_Panel_Weapon_C",   "WBP_Panel_Stats_C",
                                                     "WBP_GM_Luminas_Panel_C",     "WBP_SavePointMenu_C",
-                                                    "WBP_Merchant_Panel_C",       "WBP_Panel_Blacksmith_Consumables_C"};
+                                                    "WBP_Merchant_Panel_C",       "WBP_Panel_Blacksmith_Consumables_C",
+                                                    "WBP_Settings_InputOptions_C", "WBP_Settings_GamepadInputOptions_C",
+                                                    "WBP_Settings_GeneralOptions_C", "WBP_Settings_GameplayOptions_C",
+                                                    "WBP_Settings_GraphicsOptions_C", "WBP_Settings_SoundOptions_C",
+                                                    "WBP_Settings_AccessibilityOptions_C", "WBP_Settings_StartGameOptions_C"};
 
 engine::Ref g_page;
 engine::Ref g_owner, g_button;  // what has focus: its buffer comes first
@@ -77,6 +81,8 @@ std::optional<Section> focused_section(Obj page) {
     Obj owner = engine::resolve(g_owner);
     Obj button = engine::resolve(g_button);
     if (!owner && !button) return std::nullopt;
+    if (auto s = keybinds::focused(owner)) return s;
+    if (auto s = focus::setting(owner)) return s;
     if (owner && engine::is_a(owner, "WBP_SkillTreeElement_C") && engine::is_a(page, "WBP_Panel_SkillTree_C"))
         return skill_section(engine::obj_prop(page, "SkillTooltip"));
     if (owner && engine::is_a(owner, "WBP_GM_SkillElementShort_C") && engine::is_a(page, "WBP_GM_SkillsPanel_C"))
@@ -228,6 +234,7 @@ std::vector<Section> sections_of(Obj page) {
         if (std::string ro = shown(engine::obj_prop(page, "ReadOnlyText")); !ro.empty()) head.lines.push_back(ro);
         out.push_back(std::move(head));
     }
+    for (auto& s : keybinds::sections(page)) out.push_back(std::move(s));
     // The Lumina page's points left.
     if (engine::is_a(page, "WBP_GM_Luminas_Panel_C")) out.push_back({"", {lumina_points(page)}});
     // The expedition flag's menu: health, elixirs and tints, where you are (rest_point.cpp).

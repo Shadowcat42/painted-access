@@ -30,4 +30,14 @@ private:
 // so the player can still move along the edge or away from it. Values are -1..1.
 void remove_stick_component(float& x, float& y, float nx, float ny);
 
+// A key that moves the character, and the way it pushes, in stick space.
+struct MoveKey {
+    int vk = 0;
+    float x = 0, y = 0;
+    bool operator==(const MoveKey&) const = default;
+};
+
+// The same for a key, which pushes fully or not at all: whether it pushes along (nx, ny).
+inline bool pushes_along(const MoveKey& k, float nx, float ny) { return k.x * nx + k.y * ny > 0.1f; }
+
 }  // namespace e33::core

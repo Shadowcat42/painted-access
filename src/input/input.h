@@ -16,6 +16,9 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+#include "core/ledge_guard.h"
+#include <string_view>
 #include <string>
 #include <vector>
 
@@ -43,20 +46,26 @@ struct MenuEvent {
     int vk = 0;                       // key: the virtual key
     bool up = false;                  // pad: let go, not pressed
     std::string text;                 // key: the character it types with the current layout (UTF-8), if any
+    int mods = 0;                     // key: core::kKeyCtrl and the others held with it
 };
 void set_menu_mode(bool on);
+void set_key_capture(bool on);  // the menu waits for a key to bind: Alt with a key is one too
 std::vector<MenuEvent> take_menu_events();
 
 // Auto-walk: hold the left stick at (x, y), each -1..1, y up = forward, until switched off. If the
 // player moves the stick themselves it switches off, and take_stick_override() reports it once.
 void set_walk_stick(bool on, float x = 0, float y = 0);
-bool take_stick_override();
+bool take_stick_override();  // a movement key pressed since the last call counts too
 // The same, but a stick already pushed counts only once it has been let go (the jump assist starts with
 // the player leaning towards the jump).
 void set_walk_stick_from_push();
 
-// The jump assist. While armed, a press of X that starts is held back until it's a tap (the game then
-// gets it) or a hold, which take_jump_hold() reports once and the game never sees.
+// The buttons the game's jump and interact are on now (its own rebinding); none if they're on something
+// that isn't a button here. X and Square until told.
+void set_game_buttons(std::optional<core::Button> jump, std::optional<core::Button> interact);
+
+// The jump assist. While armed, a press of the jump button that starts is held back until it's a tap (the game then
+// gets it) or a hold, which take_jump_hold() reports once and the game never sees. The same goes for the jump key.
 void arm_jump_hold(bool on);
 bool take_jump_hold();
 
@@ -67,25 +76,36 @@ bool game_in_front();
 // the player's controller, as the game sees it, or any mouse movement); UINT64_MAX if never.
 uint64_t look_input_age_ms();
 
-// How many times Square has gone down on the player's controller as the game sees it (the player's or the
+// How many times the interact button has gone down on the player's controller as the game sees it (the player's or the
 // mod's press), for the log.
-uint32_t square_presses();
+uint32_t interact_presses();
+// The keyboard's: the game's interact key (its presses are counted too), and those that move the character.
+void set_game_keys(int interact, int jump, std::vector<core::MoveKey> movement);
+int key_from_engine(std::string_view name);  // "Tilde" -> its virtual key on this keyboard layout; 0 if it isn't a key
 
 // Auto-moves: buttons pressed on the player's controller, after the mod's own filtering, so the
 // game sees an ordinary press. press_button holds the button for `ms`; hold_button keeps it down
 // until released. L2/R2 are pressed fully.
 void press_button(core::Button b, unsigned ms);
 void hold_button(core::Button b, bool down);
+// Without a controller these and the walk stick reach nobody (ui/drive.cpp has another way): true if the game read one
+// within the last second.
+bool pad_live();
+void tap_key(int vk, unsigned ms);  // presses a key of the keyboard, if the game's window is in front
 void release_all_buttons();
 
 // Ledge guard. The player's own left stick as last read from their controller (-1..1, y up), before any
 // change of ours, and how long ago that was; and a block that takes the stick's push along (nx, ny)
-// (stick space, a unit vector) out of what the game sees, until switched off.
+// (stick space, a unit vector) out of what the game sees, until switched off. Movement keys that push that way are let
+// go of in the game, and pressed again after if they're still held. They are too while the walk stick is on.
 struct Stick {
     float x = 0, y = 0;
     uint64_t age_ms = UINT64_MAX;  // since the last controller read
 };
 Stick player_stick();
+void set_stick_dead(double dead);  // the game's dead zone on each axis: the block works on what the game makes of the stick
+Stick player_keys();  // the way the movement keys held now push: 0 or a unit vector
+std::optional<Stick> walk_stick();  // where set_walk_stick holds it; none if it's off
 void set_stick_block(bool on, float nx = 0, float ny = 0);
 
 }  // namespace e33::input

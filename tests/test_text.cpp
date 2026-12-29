@@ -207,3 +207,11 @@ TEST_CASE("what an upgrade needs") {
     CHECK(e33::strings::needs("2", "Chroma Catalyst", "44") == "needs 2 Chroma Catalyst, 44 owned");
     CHECK(e33::strings::left("4", "Colour of Lumina") == "4 Colour of Lumina left");
 }
+
+TEST_CASE("a prompt's word inside the name of what it's for") {
+    CHECK(contains_ignoring_case("Grapple Point", "Grapple"));
+    CHECK(contains_ignoring_case("climbing wall", "Climb"));
+    CHECK_FALSE(contains_ignoring_case("Expedition flag", "Interact"));
+    CHECK_FALSE(contains_ignoring_case("", "Interact"));
+    CHECK(contains_ignoring_case("anything", ""));
+}

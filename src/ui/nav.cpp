@@ -619,7 +619,8 @@ std::string level_name();
 core::NameNumbers g_numbers;  // for people who share a name
 std::filesystem::path g_numbers_path;
 
-std::string label_for(Obj a, int cat) {
+// `prompt`: with the words of the game's own prompt for it, when it has some.
+std::string label_for(Obj a, int cat, bool prompt = true) {
     core::MessageBuilder mb;
     switch (cat) {
         case kExits: {
@@ -685,8 +686,7 @@ std::string label_for(Obj a, int cat) {
             // Every chest class is a "regular" one, some "worldmap": words for the designers.
             const bool chest = engine::class_name(a).starts_with("BP_Chest");
             mb.add(chest ? std::string(strings::chest) : engine::is_a(a, "BP_GPE_Manor_Gramophone_C") ? std::string(strings::gramophone) : actor_name(a));
-            const std::string prompt = engine::text_prop(a, "PromptText").value_or("");
-            mb.add(prompt);
+            if (prompt) mb.add(engine::text_prop(a, "PromptText").value_or(""));
             mb.add_if(!engine::bool_prop(a, "InteractionEnabled").value_or(true), strings::unavailable);
             break;
         }
@@ -1947,6 +1947,13 @@ std::string aim_target_name(Obj a) {
     if (cat == kEnemies || engine::is_a(a, "BP_FreeAimTarget_Button_C")) return label_for(a, cat);
     if (std::string shown = dialogue_name(a); !shown.empty()) return shown;
     return core::world_target_word(engine::class_name(a));
+}
+
+std::string usable_name(Obj a) {
+    if (!a) return {};
+    learn_usable(a);
+    const int cat = category_of(a);
+    return cat < 0 ? std::string() : label_for(a, cat, false);
 }
 
 }  // namespace nav

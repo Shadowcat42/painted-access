@@ -76,7 +76,8 @@ The lists are rebuilt from live data on every press, so they are never stale.
 
 ## 3. Skills
 
-- When the skill wheel opens, each skill is read with its button, AP cost, stock and availability.
+- When the skill wheel opens, each skill is read with its button, AP cost, stock and availability: once per battle and when
+  something changed, or every time with `[verbosity] repeat_skills` (2026-12-29).
   Fixed in this build: the reader was looking up the wrong widget name.
 - Descriptions: while a skill wheel is open, Share + the skill's button reads its description
   instead of using the skill. The mod hides the button from the game while Share is held. Logged
@@ -328,7 +329,8 @@ profiles or a component's own responses; the FreeAimTarget profile doesn't block
 - BP_GPE_AttackTrigger (50 cm sphere) and children: a line-trace variant, the door-maze trigger,
   the crow in the Visages bonus level.
 - Sirène's jellyfish platforms (BP_GPE_Jellyfish): a 150 cm sphere and a cylinder.
-- Visages' moving eye (86 cm sphere); a blue whale (five 4 m spheres) and a manta ray (20 cm).
+- Visages' moving eye (86 cm sphere); a blue whale (five 4 m spheres) and a manta ray (20 cm, but scaled up
+  to 8 to 10 m in the level: `[aim] world target` lines). For big ones any part of any of its shapes in the open counts, the middle of the largest first (`reaches_some`).
 - World enemies (BP_jRPG_Enemy_World_Base_Seamless, ~200 classes): FreeAimBoxCollision is sized to
   the enemy's bounds at run time (UpdateFreeAimCollisionBox); the export doesn't show it blocking
   WorldInteractive, so what the ray hits on an enemy is checked in play (the log's target lines).

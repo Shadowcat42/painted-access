@@ -87,6 +87,8 @@ add_executable(e33core_tests
     tests/test_nav.cpp
     tests/test_ascent.cpp
     tests/test_class_index.cpp
+    tests/test_key_rows.cpp
+    tests/test_key_presses.cpp
     tests/test_climb.cpp
     tests/test_boulders.cpp
     tests/test_herd.cpp
@@ -144,6 +146,8 @@ add_library(paintedaccess SHARED
     src/ui/lumina.cpp
     src/ui/loadout.cpp
     src/ui/party.cpp
+    src/ui/keybinds.cpp
+    src/ui/drive.cpp
     src/ui/tile_lists.cpp
     src/ui/combat_cues.cpp
     src/ui/nav.cpp

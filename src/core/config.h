@@ -120,22 +120,28 @@ struct AssistConfig {
     Awareness awareness = Awareness::Normal;
     bool jump_help = false;      // guide: holding X at a jump or climb does that one move for the player
     bool map_travel = false;     // on the world map: straight to an entrance the player has been to
+    bool auto_aim = false;       // free aim, in battle and in the world: the camera turns to the target by itself
 };
 
 struct Config {
     Button mod_button = Button::Share;
+    Button jump_button = Button::Cross;  // what the game has jump on; for the menu's words, not a setting
+    std::string jump_key;                // the same on the keyboard, in words, while that's what the player uses
     ButtonNames names = ButtonNames::PlayStation;  // the preset button_names was set from
     int hold_ms = 100;
     bool announce_mod_layer = false;
     DamageMode damage = DamageMode::Each;  // [combat] damage = each | total | instant
     bool read_dialogue = true;   // [speech] dialogue: conversation boxes are read as they appear
     bool read_subtitles = true;  // [speech] subtitles: lines spoken with no box (in battle, cutscenes)
+    // [verbosity]: how much is said where either way is reasonable.
+    bool repeat_skills = false;  // the skill, item and gradient wheels are read in full each time they open
+    bool prompt_targets = true;  // an interaction prompt also says what it's for ("Square, Interact, Expedition flag")
     NavConfig nav;
     AssistConfig assists;
     bool update_check = true;    // [updates] check: look for a new version when the game starts
     std::array<std::string, kButtonCount> button_names;      // what speech calls each button
     std::array<std::optional<Chord>, kCommandCount> pad{};   // pressed or held while the mod button is held
-    std::array<int, kCommandCount> keys{};                   // virtual-key code, 0 = none
+    std::array<int, kCommandCount> keys{};                   // a key (see below), 0 = none
     std::vector<std::string> problems;                       // lines that could not be used, for the log
 
     std::string_view button_name(Button b) const { return button_names[static_cast<size_t>(b)]; }
@@ -144,6 +150,11 @@ struct Config {
     std::string chord_name(Chord c) const;  // "X", "hold X"
     std::vector<Command> commands_for_key(int vk) const;
 };
+
+// A key as bound: its virtual-key code, plus these for what's held with it.
+inline constexpr int kKeyCtrl = 0x100, kKeyAlt = 0x200, kKeyShift = 0x400;
+constexpr int key_code(int key) { return key & 0xFF; }
+constexpr int key_mods(int key) { return key & (kKeyCtrl | kKeyAlt | kKeyShift); }
 
 Config default_config();
 
@@ -159,8 +170,10 @@ std::string default_config_text();
 void apply_button_names(Config& c, ButtonNames preset);
 // True if commands a and b can't share an input: some context has both.
 bool contexts_clash(Command a, Command b);
-// True if the key can be bound: letters, digits, F1-F24, numpad digits, and the named keys.
-bool bindable_key(int vk);
+// True if the key can be bound: letters, digits, F1-F24, numpad digits, and the named keys, alone or
+// with Ctrl, Alt or Shift. Arrows need one of those: alone they move through the game's menus.
+bool bindable_key(int key);
+constexpr bool arrow_key(int key) { return key_code(key) >= 0x25 && key_code(key) <= 0x28; }
 
 // Names as written in the ini.
 std::string_view command_id(Command c);
@@ -170,10 +183,10 @@ std::string_view awareness_id(Awareness a);     // its ini value
 std::optional<Button> parse_button(std::string_view name);  // PlayStation or Xbox names
 std::string chord_id(Chord c);                              // "cross", "hold cross"
 std::optional<Chord> parse_chord(std::string_view name);
-std::optional<int> parse_key(std::string_view name);        // 0 for "none"
-std::string key_ini_name(int vk);
+std::optional<int> parse_key(std::string_view name);        // "]", "ctrl+up"; 0 for "none"
+std::string key_ini_name(int key);
 // Unreal's key names: "Gamepad_FaceButton_Bottom" -> Cross. Triggers' axis names count too.
 std::optional<Button> button_from_engine_key(std::string_view key);
-std::string key_spoken_name(int vk);
+std::string key_spoken_name(int key);  // "right bracket", "Control Up Arrow"
 
 }  // namespace e33::core

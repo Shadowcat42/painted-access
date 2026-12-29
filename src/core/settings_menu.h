@@ -60,9 +60,9 @@ private:
     enum class Id : uint8_t {
         AnnounceLayer, ButtonNames, ModButton, HoldMs, Damage,
         AutoMoves, LedgeGuard, Beacon, CueVolume, Directions, ClimbGuide, PadCommand, KeyCommand,
-        Dialogue, Subtitles, GlossaryCue,
+        Dialogue, Subtitles, RepeatSkills, PromptTargets, GlossaryCue,
         Explore, ExplorePings, ExploreWalls, ExploreThings, ExplorePeople, ExploreExits, ExploreTraversal, ExploreEnemies, ExploreBreakables, ExploreWays,
-        WiderWindows, PressCue, PressLead, StrikeReach, StrikePing, EnemiesStay, Awareness, JumpHelp, MapTravel,
+        WiderWindows, PressCue, PressLead, StrikeReach, StrikePing, EnemiesStay, Awareness, JumpHelp, MapTravel, AutoAim,
         UpdateCheck, CheckNow
     };
     struct Item {

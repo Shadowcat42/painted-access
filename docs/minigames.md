@@ -15,7 +15,7 @@ Nothing has to be started first: the start Gestral's conversation only reads the
 (`BP_Dialogue_GestralBeach_WipeoutGestral1`). On an early visit, with no log, the user scanned from several places and
 found nobody; another entrance would explain that, but it isn't confirmed.
 
-## Wipeout (played as far as the fifth beam, by hand with the jump assist)
+## Wipeout (finished in play 2026-12-29, with autowalk)
 
 Rewards SkinGustave_Bikini and SkinLune_BikiniA. Objective `ReachTheFinalGestral`. Start (11003,-10399,1665), back to
 (11893,-11189,1544) after a fall, last Gestral (9285,3414,1775). Any answer to its question gives the reward (from a
@@ -27,20 +27,76 @@ no dialogue character, so it's named by class: "Gestral Baby Main" (the start on
 1. **Beams 1-5**, about 13 m each. They're solid as a capsule 51 cm in radius (`CTF_UseSimpleAsComplex`), so about 72 cm
    across the top holds the player. Gaps 3.1, 4.3 and 3.6 m, worked out; the 4.3 m one is a jump at the limit.
 2. **Beams 6-12**, joined, with sharp turns. One climbs 6 m.
-3. **Three wheels** at 50 degrees a second (7.2 s a turn): right, left, right. Rings from 82 to about 480 cm out, floors at
+3. **Three wheels** at 50 degrees a second (7.2 s a turn), all to the right (played 2026-12-29; the second lies upside down). Rings from 82 to about 480 cm out, floors at
    1872, 1876 and 1872, level with the last beam. 0.6 to 1.2 m between them. The first and third have 16 posts near the
    rim, 1.84 m high with about 107 cm between, turning with the wheel. Each has the game's own looping sound at its
    middle.
 4. **Two bridges**, 5.7 to 6 m apart, worked out: caught by the far edge (a jump at the limit).
 5. **Moving platform**, about 7 m square, tilted. 24.9 m in 5 s and back, easing in and out, never stopping. It's
    2 m off and 40 cm up from the bridge; at the far end the still wheel is 3.6 m off and 3.7 m down.
-6. **Still wheel**, then a 3.7 m jump to the finish planks.
+6. **Still wheel** (`SM_Wheel_E_01`, middle 10968 4171, 4.1 m in radius), then a 3.7 m jump to the finish planks. It's a spool: the top at 1740 has a
+   hole about 1.1 m across in its middle, and under it is a second disc at 1242. From there there's no way on: the planks are 4.4 m
+   higher and the top is 4 m overhead. Falling off is the only way out, back to the start.
 
 The fall zone (BP_DeadZone, its box scaled by 200) covers about y -32824 to 25168, up to z 1170: the whole course.
 
+**The wheels, played 2026-12-29** (`logs/paintedaccess-wipeout-5.log`): autowalk crossed the first, got onto the second, and
+fell off the jump to the third. A wheel turns the camera with whoever stands on it, and walking on it works as on still
+floor. A jump off one does *not* keep its speed. Both jumps onto a wheel with posts stopped dead 493 to 496 cm out: 429 to a
+post's middle, 29 its radius, 35 the body's. A model of that (`fly_onto`) follows both flights within 9 cm. As they
+were, the first gets on at 76% of the moments of a turn, the other at 34%: it was aimed against the turn. Now (not played):
+- `read_posts` finds the posts by lines down, and `disc_now` has them where they are at each look.
+- On a wheel, `between_posts` goes out through a gap.
+- For the next one, autowalk leaves where the two wheels are nearest and runs 20 degrees off its middle, the way it turns (`onto_aim`).
+- It jumps up to a metre before the edge if a gap comes just right (`good_moment`), and steers for one in the air (`post_push`).
+- Worked out over 30 moments of a turn: 29 or 30 land from wheel to wheel, 26 to 29 from the beam, by how old the look is (up to 33 ms).
+The log has `wheel: N posts` and `in the air to a wheel with posts`.
+
+**Played again 2026-12-29** (`logs/paintedaccess-wipeout-6.log`, before the fixes below): all three wheels crossed, then a fall
+between the two bridges. None of the fixes has been played.
+
+- Stuck on wheels 1 and 3: the character was at the game's walking pace (175 cm/s), left so by `SetGaitToRunningIfPossible` when
+  sprint is let go of. At that pace the gap aimed for kept changing. Now autowalk sets `DesiredGait` back to running
+  (`keep_running`, logged) and keeps the gap it chose.
+- Wheel 1 to 2 and 2 to 3 fell short from 350 and 175 cm/s: it leaves for any wheel where the two are nearest.
+- Landed on wheel 1 against a post, then came down through the floor. That the post pushed them through is a guess; such landings no longer count as good ones.
+- A run up to a wheel with posts is judged 1.2 m before the edge (`break_off`): under 0.8 sure, it stops for another run, eight times at most.
+- Bridge to bridge: backing up for the run-up counted as off the route, so it searched again seven times, and a new route
+  arrived in mid-air. Now the run-up's length is allowed for, and no route changes during autowalk's jump.
+- Guide, stood among wheel 3's posts for six turns: its beacon was aimed at the player's own feet. Now at the next step.
+- The game turns the camera with the wheel; the mod doesn't.
+
+**Played a third time 2026-12-29** (`logs/paintedaccess-wipeout-7.log`): autowalk did the whole course in one go, all wheels (five runs up
+broken off on the second, two jumps to get onto it), bridges and platform, up to the still wheel. The jump there lands 4 m down, so the game rolled
+the character on, in line with the hole, and they fell through to the lower disc. The search now counts the roll (`kRollFall`):
+offline the jump goes 1.1 m to one side of the hole's middle. By hand from the lower disc, the ledge guard stopped the run at the edge, so the jump went from
+standing; a full one wouldn't have reached either.
+
+**Fourth log, 2026-12-29** (`logs/paintedaccess-wipeout-8.log`, the same build): two jumps from wheel 1 to 2 went wrong. Waiting among the posts,
+autowalk ran in and out on the spot, and pressed with the run going the wrong way (327 and 341 cm/s): one stopped after 90 cm, back on the
+wheel, the other was swept off sideways and fell. Now `gap_jump` stands still in the middle of the gap, runs straight out as it comes round, and
+presses only with the run going outwards. Simulated from 48 starts, all land; not played.
+Guide's beacon gave the way to push, allowing for the turn. To somebody standing still that was on the right for half a turn and more, on the
+left for a ping or two, then jumped (replayed from the log). On a wheel it's now on the next wheel's middle, or the next step's landing.
+
+**Finished 2026-12-29** (`logs/paintedaccess-wipeout-9.log`): autowalk did the rest from wheel 1 in one go, 27 s to the last Gestral. The
+reward is an outfit for Gustave, then one for Lune after the question. The user answered 17 (choices 22, 8, 17, 13, 29), and the
+Gestral said it can't count anyway. Untidy but landed: the last jump was pressed at heading 170 instead of -135 and came down on the planks
+3.1 m from the planned landing ("landed short"). Its way to the take-off came in 56 degrees off the jump's line, and nothing checked that.
+Now it goes back for a run-up in line with it (`approach_off`, everywhere; not played).
+
+**After the wheels, simulated 2026-12-29** (the offline shapes, a hand port of autowalk's code, no replanning; not played):
+- **Stepping off the third wheel**: the rim carries at 3.9 m/s and they run 3.5, so on one of two routes 14 to 34 of 288 went
+  off the bridge's near corner. `step_off_aim` leans against the carry, 27 degrees at most: all 288 on both, at 30 frames a second.
+  Leaning fully pressed them against posts in a third of the runs.
+- **Between the bridges** (5.55 m edge to edge): always across at 640 cm/s or more, never at 600 (the logs' sprint jumps were
+  pressed at 612 to 720), and only if the far edge is caught: 65 to 70 cm above the feet, in the game's range of 50 to 150.
+- **Platform**: boarded and left from all 101 moments of its cycle tried, bar one that landed short.
+- **Last jump**: always.
+- All of these stand a press up to about 60 ms before the feet leave; the logs have about 33.
+
 **Only play can settle** (the log has it: `carried by a`, `off a moving floor`, `platform`, `left narrow ground`, `fell at`):
-- whether a wheel turns the character or the camera, and whether a jump off one keeps its speed
-- whether the posts knock the player off
+- the steering between the wheels' posts (above)
 - whether the two jumps at the limit are caught
 - how loud the game's own wheel and platform sounds are next to the mod's
 

@@ -355,6 +355,7 @@ inline constexpr std::string_view settings_title = "Settings";
 inline constexpr std::string_view settings_closed = "Settings closed";
 inline constexpr std::string_view settings_help = "Help";
 inline constexpr std::string_view cat_speech = "Speech";
+inline constexpr std::string_view cat_verbosity = "Verbosity";
 inline constexpr std::string_view cat_controller = "Controller";
 inline constexpr std::string_view cat_combat = "Combat";
 inline constexpr std::string_view cat_navigation = "Navigation";
@@ -370,6 +371,8 @@ inline constexpr std::string_view group_battle = "Battle and menu pages";
 inline constexpr std::string_view group_general = "General";
 inline constexpr std::string_view set_dialogue = "Read conversations";
 inline constexpr std::string_view set_subtitles = "Read subtitles";
+inline constexpr std::string_view set_repeat_skills = "Read skills and items every time you open them";
+inline constexpr std::string_view set_prompt_targets = "Interaction prompts say what they're for";
 inline constexpr std::string_view nothing_to_repeat = "Nothing to repeat";
 inline constexpr std::string_view set_announce_layer = "Say mod when the mod button is held";
 inline constexpr std::string_view set_button_names = "Button names";
@@ -403,6 +406,7 @@ inline constexpr std::string_view set_enemies_stay = "Enemies don't wander";
 inline constexpr std::string_view set_awareness = "Enemy awareness";
 inline std::string set_jump_help(std::string_view jump) { return std::format("Guide: hold {} to have a jump or climb done for you", jump); }
 inline constexpr std::string_view set_map_travel = "World map: travel to entrances you've been to";
+inline constexpr std::string_view set_auto_aim = "Autoaim for shots";
 inline constexpr std::string_view set_update_check = "Check for updates when the game starts";
 inline constexpr std::string_view set_check_now = "Check for updates now";
 // In Awareness's order.
@@ -428,6 +432,7 @@ inline std::string press_new_mod_button(std::string_view cancel) {
     return std::format("Press the new mod button. {} keeps it.", cancel);
 }
 inline constexpr std::string_view cancelled = "Cancelled";
+inline constexpr std::string_view arrow_needs_modifier = "Arrows need Control, Alt or Shift. Press another, or Escape.";
 inline constexpr std::string_view key_not_bindable = "That key can't be used. Press another, or Escape.";
 inline constexpr std::string_view not_a_mod_button = "A stick direction can't be the mod button. Press a button.";
 inline std::string swapped_with(std::string_view command, std::string_view input) {
@@ -442,6 +447,27 @@ inline std::string help_battle_and_menus(std::string_view bindings) { return std
 inline std::string help_menus(std::string_view bindings) { return std::format("In menus: {}.", bindings); }
 inline std::string binding(std::string_view input, std::string_view command) {
     return std::format("{}, {}", input, command);
+}
+// A settings row and its tooltip: "Text Language, English, 1 of 6. The language of ...".
+inline std::string with_tooltip(std::string line, const std::vector<std::string>& tooltip) {
+    bool first = !line.empty();
+    for (const std::string& t : tooltip) {
+        if (!line.empty()) line += first ? ". " : " ";
+        line += t;
+        first = false;
+    }
+    return line;
+}
+
+// The game's rebinding page.
+inline constexpr std::string_view press_a_button = "Press a button";
+inline constexpr std::string_view press_a_key = "Press a key";
+inline constexpr std::string_view no_key = "None";
+inline std::string now_no_key(std::string_view name) { return std::format("{} is now None", name); }
+inline constexpr std::string_view deed_jump = "Jump", deed_sprint = "Run", deed_interact = "Interact";
+// Autowalk, when one of those is on something it can't press (the left stick, which it walks with).
+inline std::string cant_press(std::string_view deed, std::string_view key) {
+    return key.empty() ? std::format("Autowalk can't use {}: it has no button", deed) : std::format("Autowalk can't use {} on {}", deed, key);
 }
 // A button that has to be held, as a dialog's prompt: "hold X".
 inline std::string hold(std::string_view input) { return std::format("hold {}", input); }
@@ -557,6 +583,7 @@ inline constexpr std::string_view new_route_riding = "Riding, new route";
 inline constexpr std::string_view new_route_walking = "On foot, new route";
 inline constexpr std::string_view new_route_flying = "Flying, straight to it";
 inline constexpr std::string_view new_route_landed = "Landed, new route";
+inline constexpr std::string_view autowalk_needs_pad = "Autowalk needs a controller connected";
 inline constexpr std::string_view no_autowalk_riding = "No autowalk while riding";
 // After route_no_further, when the target is overhead or underfoot: "it's 3 metres above".
 inline std::string target_height(int m, bool up) { return std::format("it's {} {}", metres(m), up ? above : below); }

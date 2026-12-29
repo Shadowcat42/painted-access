@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "audio/audio.h"
+#include "core/explore.h"
 #include "core/aim.h"
 #include "core/ascent.h"
 #include "core/climb.h"
@@ -104,7 +105,11 @@ std::optional<bool> call_bool(Obj o, std::string_view fn) {
     return c.boolean();
 }
 
-// The game's option: sprint while R2 is held (default), or a press starts it. Read at each route's
+using bindings::Deed;
+
+using drive::press;
+
+// The game's option: sprint while its button is held (default), or a press starts it. Read at each route's
 // start, since it can change in the options menu. Unreadable: the default.
 bool g_sprint_hold = true;
 // The game's option for how much of each stick axis counts as nothing (IMC_Locomotion_Default_ALS's
@@ -122,6 +127,7 @@ void read_sprint_mode() {
     if (!dead) log::write("nav", "stick dead zone not readable; assuming 0.2");
     else if (std::fabs(*dead - g_stick_dead) > 0.001) log::write("nav", std::format("stick dead zone: {:.2f}", *dead));
     g_stick_dead = dead.value_or(0.2);
+    input::set_stick_dead(g_stick_dead);
 }
 
 std::optional<Me> me() {
@@ -179,7 +185,7 @@ double word_bearing(const Me& m, const P3& p) {
 // off Wipeout's beams going the camera's way instead of its own (2026-12-25).
 void stick_towards(double bearing_deg, double scale = 1.0) {
     const double rad = bearing_deg * std::numbers::pi / 180.0;
-    const auto p = core::through_dead_zone(std::sin(rad) * scale, std::cos(rad) * scale, g_stick_dead);
+    const auto p = core::through_dead_zone(std::sin(rad) * scale, std::cos(rad) * scale, input::pad_live() ? g_stick_dead : 0);  // fed to the action itself, it meets no dead zone
     input::set_walk_stick(true, static_cast<float>(p.x), static_cast<float>(p.y));
 }
 
@@ -400,6 +406,7 @@ struct Wheel {
     core::Disc disc;  // rate: as measured from how it turns
     double yaw = 0;
     uint64_t yaw_at = 0;
+    double posts_at = 0;  // one of its posts, by its own forward direction
 };
 struct Raft {
     engine::Ref actor, comp;
@@ -912,6 +919,58 @@ std::optional<Vec3> comp_vec(Obj comp, std::string_view fn) {
     return c && c.invoke() ? c.vec() : std::nullopt;
 }
 
+std::optional<double> wheel_yaw(Obj comp) {
+    const auto f = comp_vec(comp, "GetForwardVector");
+    return f ? std::optional(std::atan2(f->y, f->x) * 180.0 / std::numbers::pi) : std::nullopt;
+}
+
+// The wheel with its posts where they are this moment.
+core::Disc disc_now(const Wheel& w) {
+    core::Disc d = w.disc;
+    if (d.posts.count > 0) {
+        if (const auto yaw = wheel_yaw(engine::resolve(w.comp))) d.posts.at = *yaw + w.posts_at;
+        else d.posts.count = 0;
+    }
+    return d;
+}
+
+// Posts standing on a wheel, by lines down at knee to head height: Wipeout's first and third have 16 round the rim.
+void read_posts(Obj comp, Wheel& w) {
+    engine::Call c(comp, "K2_LineTraceComponent");
+    const auto yaw = wheel_yaw(comp);
+    if (!c || !yaw) return;
+    auto& d = w.disc;
+    auto high = [&](double r, double deg) {
+        const double a = deg * std::numbers::pi / 180.0, x = d.centre.x + std::cos(a) * r, y = d.centre.y + std::sin(a) * r;
+        c.vec_arg("TraceStart", {x, y, d.centre.z + 400}).vec_arg("TraceEnd", {x, y, d.centre.z + 120}).bool_arg("bTraceComplex", true);
+        return c.invoke() && c.boolean().value_or(false);
+    };
+    double most = 0, met = 0;
+    for (double r = d.inner + 10; r <= d.outer; r += 10) {
+        int n = 0;
+        for (int i = 0; i < 72; ++i) n += high(r, i * 5);
+        if (n > met) {
+            met = n;
+            most = r;
+        }
+    }
+    if (met == 0) return;
+    std::vector<bool> round(360);
+    for (int i = 0; i < 360; ++i) round[static_cast<size_t>(i)] = high(most, i);
+    const auto ring = core::post_ring(round);
+    if (ring.count == 0) {
+        log::write("nav", std::format("wheel: something stands on it {:.0f} cm out, but not an even ring of posts", most));
+        return;
+    }
+    double in = most, out = most;
+    while (in - 2.5 > d.inner && high(in - 2.5, ring.at)) in -= 2.5;
+    while (out + 2.5 <= d.outer + 20 && high(out + 2.5, ring.at)) out += 2.5;
+    const double middle = (in + out) / 2;
+    d.posts = {middle, std::max((out - in) / 2, ring.half * std::numbers::pi / 180.0 * most), ring.count, ring.at};
+    w.posts_at = ring.at - *yaw;
+    log::write("nav", std::format("wheel: {} posts {:.0f} cm out, {:.0f} cm in radius", ring.count, middle, d.posts.radius));
+}
+
 // BP_RotatingMesh turns its mesh (RotatingMovement); only one that lies flat is a floor (the Ancient Sanctuary's
 // is a windmill, upright, and stays an ordinary obstacle).
 std::optional<Wheel> read_wheel(Obj a) {
@@ -934,6 +993,7 @@ std::optional<Wheel> read_wheel(Obj a) {
         Wheel w{engine::ref(a), engine::ref(c), *d, 0, 0};
         // Turning in its own frame: the other way round when it lies upside down. Measured as it goes (moving_frame).
         w.disc.rate = engine::number_field(rate, "Yaw").value_or(0) * (up->z < 0 ? -1 : 1);
+        read_posts(c, w);
         return w;
     }
     return std::nullopt;
@@ -2129,6 +2189,11 @@ struct Route {
     // guide last said to leave one, and the step it has named aboard; and how often the player fell and was sent back.
     size_t raft_go = SIZE_MAX;
     uint64_t raft_go_at = 0;
+    bool gap_run = false;  // running out through a gap to jump to the next wheel (core::gap_jump)
+    int gap = -1;  // between which of a wheel's posts it's going out (core::disc_walk)
+    bool gated = false;       // this run up to a wheel with posts has been judged
+    int turned_down = 0;      // runs broken off in a row, as no gap was coming
+    uint64_t inward_until = 0;  // after one, on a wheel: back from the edge
     uint64_t said_leave = 0;
     size_t said_aboard = SIZE_MAX;
     int falls = 0;
@@ -2140,7 +2205,7 @@ engine::Ref refused;
 std::optional<Vec3> refused_at;
 uint64_t refused_when = 0;
 
-std::string button(core::Button b) { return std::string(g_cfg.button_name(b)); }
+std::string button(Deed d) { return bindings::for_deed(d); }
 
 const LinkInfo* link_info(int id);
 
@@ -2155,25 +2220,25 @@ std::string move_words(size_t i, bool now = false) {
             const int run = static_cast<int>(std::lround(core::run_off(g_r.wps, i, g_grid.settings().limits, g_grid.settings().cell) / 100));
             return run > m + 1 ? strings::drop_ledge(m, run) : strings::drop_down(m);
         }
-        case Move::Mantle: return strings::climb_ledge(button(core::Button::Cross));
+        case Move::Mantle: return strings::climb_ledge(button(Deed::Jump));
         case Move::Jump:
-            if (w.climb) return strings::jump_climb(button(core::Button::Cross), w.standing);
-            return w.standing ? strings::stand_jump(button(core::Button::Cross), w.over) : strings::jump_gap(button(core::Button::Cross), w.over);
+            if (w.climb) return strings::jump_climb(button(Deed::Jump), w.standing);
+            return w.standing ? strings::stand_jump(button(Deed::Jump), w.over) : strings::jump_gap(button(Deed::Jump), w.over);
         case Move::SprintJump: {
             const std::string first = w.runup > 0 && !now ? strings::runup_back(std::max(1, static_cast<int>(std::lround(w.runup / 100)))) : "";
-            if (w.climb) return std::format("{}{}", first, strings::sprint_jump_climb(button(core::Button::R2), button(core::Button::Cross), g_sprint_hold));
-            return std::format("{}{}", first, strings::sprint_jump_gap(button(core::Button::R2), button(core::Button::Cross), g_sprint_hold, w.over));
+            if (w.climb) return std::format("{}{}", first, strings::sprint_jump_climb(button(Deed::Sprint), button(Deed::Jump), g_sprint_hold));
+            return std::format("{}{}", first, strings::sprint_jump_gap(button(Deed::Sprint), button(Deed::Jump), g_sprint_hold, w.over));
         }
         case Move::ShortJump: return std::string(strings::jump_spot);
-        case Move::Ladder: return strings::use_point(strings::ladder, dir, button(core::Button::Square));
-        case Move::Rope: return strings::use_point(strings::rope, dir, button(core::Button::Square));
-        case Move::Grapple: return strings::use_point(strings::grapple_point, "", button(core::Button::Square));
-        case Move::Climb: return strings::use_point(strings::climbing_wall, dir, button(core::Button::Square));
-        case Move::Door: return strings::open_door(button(core::Button::Square));
+        case Move::Ladder: return strings::use_point(strings::ladder, dir, button(Deed::Interact));
+        case Move::Rope: return strings::use_point(strings::rope, dir, button(Deed::Interact));
+        case Move::Grapple: return strings::use_point(strings::grapple_point, "", button(Deed::Interact));
+        case Move::Climb: return strings::use_point(strings::climbing_wall, dir, button(Deed::Interact));
+        case Move::Door: return strings::open_door(button(Deed::Interact));
         case Move::Platform: return std::string(strings::ride_across);
         case Move::Ride: {
             const LinkInfo* li = link_info(w.link);
-            return strings::use_point(ride_name(li ? engine::resolve(li->actor) : Obj{}), dir, button(core::Button::Square));
+            return strings::use_point(ride_name(li ? engine::resolve(li->actor) : Obj{}), dir, button(Deed::Interact));
         }
         default: return {};
     }
@@ -2187,16 +2252,16 @@ audio::Cue cue_for(Move m) {
 
 void release_controls() {
     input::set_walk_stick(false);
-    input::release_all_buttons();
+    drive::release();
 }
 
 void reset_act() {
     g_r.act = Act::None;
     g_r.act_index = SIZE_MAX;
     g_r.presses = 0;
-    g_r.saw_air = g_r.saw_custom = g_r.lined = false;
+    g_r.saw_air = g_r.saw_custom = g_r.lined = g_r.gated = false;
     g_r.custom_ended = 0;
-    input::release_all_buttons();
+    drive::release();
 }
 
 // The target's shape, if it's an actor that has one (a zone, a grapple's range).
@@ -3144,15 +3209,16 @@ P3 guide_aim(const Me& m) {
     const double kLookM = race::running() ? 800 : 500;  // sprinted: about as long ahead
     const auto& w = g_r.wps;
     size_t i = g_r.next;
+    auto kept = [&](size_t k) { return core::tight_corner(w, k) || w[k].corner == core::Waypoint::Corner::Strips; };
     // Walking points under the feet are passed over: a new route starts at the point the player
     // stands on, and advance() moves past it only once the player moves. Aimed at, it kept guide
     // under its 2 m quiet distance, words and beacon both, until the stick moved (2026-12-15). A
     // move's take-off point (the next step isn't a walk) is kept.
     // So is a tight corner, until it's reached: passed over, the aim led past the low part of a step.
-    while (i + 1 < w.size() && w[i + 1].move == Move::Walk && flat(m.feet, w[i].pos) < kNearCm && !core::tight_corner(w, i)) ++i;
+    while (i + 1 < w.size() && w[i + 1].move == Move::Walk && flat(m.feet, w[i].pos) < kNearCm && !kept(i)) ++i;
     double dx = w[i].pos.x - m.feet.x, dy = w[i].pos.y - m.feet.y;
     double dist = std::hypot(dx, dy);
-    while (dist < kLookM && i + 1 < w.size() && w[i + 1].move == Move::Walk && !core::tight_corner(w, i)) {
+    while (dist < kLookM && i + 1 < w.size() && w[i + 1].move == Move::Walk && !kept(i)) {
         const double lx = w[i + 1].pos.x - w[i].pos.x, ly = w[i + 1].pos.y - w[i].pos.y, len = std::hypot(lx, ly);
         if (len < 1) {
             ++i;
@@ -3241,6 +3307,8 @@ P3 clear_aim(const Me& m) {
 
 // A corner is behind the player once they can walk straight on from here to the next leg. By its middle alone a small
 // one had to be met within 40 cm, and guide sent the player round and round it (12 s at one rock, 2026-12-28).
+bool narrow_lately();
+
 bool past_corner(const Me& m) {
     static uint64_t looked = 0;
     const auto& w = g_r.wps;
@@ -3253,8 +3321,38 @@ bool past_corner(const Me& m) {
     return clear_way(m, {a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f});
 }
 
+// Corners from one narrow strip onto another within 5 m along the route, each looked at once: put where the strips'
+// middles cross. Autowalk fell off where Wipeout's sixth beam meets the seventh at a right angle: it turned 75 cm early,
+// and the route's own corner led along the next beam's edge (2026-12-29).
+void strip_corners(const Me& m) {
+    using Corner = core::Waypoint::Corner;
+    auto& w = g_r.wps;
+    if (g_r.straight || m.falling || m.custom || m.riding) return;
+    double left = g_r.next < w.size() ? flat(m.feet, w[g_r.next].pos) : 1e9;
+    for (size_t i = std::max<size_t>(g_r.next, 1); left < 500 && i + 1 < w.size() && w[i].move == Move::Walk; ++i) {
+        const double leg = flat(w[i].pos, w[i + 1].pos);
+        if (w[i].corner == Corner::Unlooked) {
+            engine::Tracer t = map_tracer(m);
+            if (!t) return;
+            const auto& l = g_grid.settings().limits;
+            const auto at = core::strip_corner(w, i, [&](double x, double y, double z) -> std::optional<double> {
+                const auto h = t.line({x, y, z + l.step_height + 10}, {x, y, z - l.step_height - 10});
+                if (!h || !h->blocking || h->start_penetrating || h->normal.z < l.walkable_floor_z) return std::nullopt;
+                return h->impact.z;
+            });
+            w[i].corner = at ? Corner::Strips : Corner::Wide;
+            if (at) {
+                log::write("nav", std::format("corner of narrow ground: {:.0f} {:.0f} {:.0f}, the route's {:.0f} {:.0f}", at->x, at->y, at->z, w[i].pos.x, w[i].pos.y));
+                w[i].pos = *at;
+            }
+        }
+        left += leg;
+    }
+}
+
 void advance(const Me& m) {
     auto& w = g_r.wps;
+    strip_corners(m);
     if (past_corner(m)) ++g_r.next;
     const bool pinned = g_r.pinned.update(now_ms(), p3(m.feet));
     while (g_r.next < w.size()) {
@@ -3264,6 +3362,8 @@ void advance(const Me& m) {
         if (t.move == Move::Walk || t.move == Move::Drop) {
             // By ear nobody walks to the centimetre, so guide is easier to please than auto-walk.
             reached = core::walk_reached(p3(m.feet), w, g_r.next, !g_r.walking ? 40 : pinned ? core::Pinned::kPinnedTight : 12);
+            if (reached && !pinned && t.move == Move::Walk && g_r.next > 0 && g_r.next + 1 < w.size() && w[g_r.next + 1].move == Move::Walk && narrow_lately())
+                reached = core::narrow_corner_reached(p3(m.feet), w[g_r.next - 1].pos, t.pos);
             if (t.move == Move::Drop) reached = reached && !m.falling;
         } else {
             reached = fd < 120 && dz < 120 && !m.falling && !m.custom;
@@ -3438,18 +3538,18 @@ const LinkInfo* link_info(int id) {
 // start one). Not yet tested in the game in either mode.
 void set_sprint(const Me& m, bool want, uint64_t now) {
     if (g_sprint_hold) {
-        input::hold_button(core::Button::R2, want);
+        drive::hold(Deed::Sprint, want);
         return;
     }
     if (want && !g_r.sprint_on) {
-        input::press_button(core::Button::R2, 100);
+        press(Deed::Sprint, 100);
         g_r.sprint_on = true;
         g_r.sprint_pressed = now;
         log::write("nav", "sprint: pressed to start (press-to-sprint option)");
     } else if (!want && g_r.sprint_on && !m.falling && now - g_r.sprint_pressed > 400) {
         const auto& l = g_grid.settings().limits;
         const bool sprinting = speed(m) > (l.run_speed + l.sprint_speed) / 2;
-        if (sprinting) input::press_button(core::Button::R2, 100);
+        if (sprinting) press(Deed::Sprint, 100);
         g_r.sprint_on = false;
         log::write("nav", sprinting ? "sprint: pressed to end" : "sprint: had already ended");
     }
@@ -3583,7 +3683,7 @@ void door_walk_frame(const Me& m, const LinkInfo& li, Obj door) {
         }
         ++g_r.presses;
         input::set_walk_stick(true, 0, 0);
-        input::press_button(core::Button::Square, 150);
+        press(Deed::Interact, 150);
         g_r.act = Act::Pressed;
         g_r.act_at = now;
         log::write("nav", std::format("door: interact pressed at {:.0f} cm", flat(m.feet, middle)));
@@ -3619,7 +3719,7 @@ void ride_walk_frame(const Me& m, const LinkInfo& li, Obj platform) {
         }
         ++g_r.presses;
         input::set_walk_stick(true, 0, 0);
-        input::press_button(core::Button::Square, 150);
+        press(Deed::Interact, 150);
         g_r.act = Act::Pressed;
         g_r.act_at = now;
         log::write("nav", std::format("ride: interact pressed at {:.0f} cm from its middle", flat(m.feet, li.link.from)));
@@ -3739,31 +3839,135 @@ std::optional<Boarding> boarding(const Me& m, size_t i) {
     return std::nullopt;
 }
 
+// The wheel a step of the route jumps onto, if the player isn't on it.
+const Wheel* wheel_to_meet(const Me& m, size_t index) {
+    if (index >= g_r.wps.size() || !core::is_jump(g_r.wps[index].move)) return nullptr;
+    for (const auto& w : g_wheels) {
+        if (on_wheel(w, g_r.wps[index].pos) && &w != wheel_under(m)) return &w;
+    }
+    return nullptr;
+}
+// The same, if it has posts.
+const Wheel* posts_to_meet(const Me& m, size_t index) {
+    const Wheel* w = wheel_to_meet(m, index);
+    return w && w->disc.posts.count > 0 ? w : nullptr;
+}
+
+// Where to leave a wheel for the route's next step: for another wheel, where the two are nearest. The route's own way
+// was a jump of 4 m, and from a run fell short (2026-12-29).
+P3 way_off(const Me& m, const Wheel& wheel, const Leaving& l) {
+    const Wheel* next = wheel_to_meet(m, l.index);
+    if (!next) return l.from;
+    const auto &a = wheel.disc.centre, &b = next->disc.centre;
+    const double dx = b.x - a.x, dy = b.y - a.y, d = std::max(1.0, std::hypot(dx, dy)), out = wheel.disc.outer - 25;
+    return {a.x + dx / d * out, a.y + dy / d * out, a.z};
+}
+
+core::AirRules air_rules(Move move) {
+    const auto& l = g_grid.settings().limits;
+    return {l.gravity, l.air_accel, move == Move::SprintJump ? l.sprint_speed : l.run_speed, l.capsule_radius};
+}
+
+constexpr double kPressWait = 0.033;  // from the press to off the ground: 13 cm up 66 ms after it, in every log
+constexpr double kGate = 120;         // this far before the edge a run is judged; a sprint stops in about 55
+
+// How sure a jump onto that wheel is at its best within the next `within` seconds of this run (0: pressed now).
+double sure_within(const Me& m, const Wheel& wheel, Move move, double within) {
+    const auto& l = g_grid.settings().limits;
+    P3 carry{};
+    if (const Wheel* under = wheel_under(m)) {
+        const P3 on = core::carried(under->disc, p3(m.feet), kPressWait);
+        carry = {(on.x - m.feet.x) / kPressWait, (on.y - m.feet.y) / kPressWait, 0};
+    }
+    const core::Flight f{p3(m.feet), m.velocity.x, m.velocity.y, l.jump_z_velocity, l.gravity_while_jumping ? 0 : l.jump_hold_time};
+    return core::coming_sure(disc_now(wheel), f, carry.x, carry.y, kPressWait, within, air_rules(move));
+}
+
+// Before the edge: whether to jump onto that wheel already, since a gap comes just right.
+bool good_moment(const Me& m, const Wheel& wheel, Move move, double ux, double uy) {
+    return speed(m) >= g_grid.settings().limits.run_speed * 0.9 && !floor_ahead(m, ux, uy, 100) && sure_within(m, wheel, move, 0) >= core::kSurePress;
+}
+
+// Judged once, a little before the edge: whether to break the run off, as no gap comes. After eight it goes anyway.
+bool break_off(const Me& m, const Wheel& wheel, Move move, double ux, double uy) {
+    if (g_r.gated || floor_ahead(m, ux, uy, kGate)) return false;
+    g_r.gated = true;
+    const double sure = sure_within(m, wheel, move, kGate / std::max(speed(m), 150.0));
+    const bool off = sure < core::kSurePress && g_r.turned_down < 8;
+    log::write("nav", std::format("a wheel with posts ahead: sure {:.2f} at best, speed {:.0f}, {}", sure, speed(m), off ? "stopping for another run" : "going"));
+    g_r.turned_down = off ? g_r.turned_down + 1 : 0;
+    return off;
+}
+
+// In the air onto a wheel with posts: steered every look for a gap between them.
+bool steer_between_posts(const Me& m) {
+    if (!m.falling || g_r.act != Act::Pressed) return false;
+    const Wheel* wheel = posts_to_meet(m, g_r.next);
+    if (!wheel || m.feet.z < wheel->disc.centre.z - 40) return false;
+    const uint64_t now = now_ms();
+    const auto& l = g_grid.settings().limits;
+    const double held = static_cast<double>(now - g_r.act_at) / 1000.0 - kPressWait;  // up at full speed without gravity
+    const core::Flight f{p3(m.feet), m.velocity.x, m.velocity.y, m.velocity.z,
+                         m.velocity.z > l.jump_z_velocity * 0.98 && !l.gravity_while_jumping ? std::max(0.0, l.jump_hold_time - held) : 0};
+    const core::AirRules r = air_rules(g_r.wps[g_r.next].move);
+    const core::Disc d = disc_now(*wheel);
+    const auto p = core::post_push(d, f, r);
+    if (p.x == 0 && p.y == 0) input::set_walk_stick(true, 0, 0);
+    else stick_towards(bearing_to(m, {m.feet.x + p.x * 300, m.feet.y + p.y * 300, m.feet.z}));
+    g_r.saw_air = true;
+    static uint64_t logged = 0;
+    if (now - logged >= 100) {
+        logged = now;
+        const double out = flat(m.feet, d.centre), at = std::atan2(m.feet.y - d.centre.y, m.feet.x - d.centre.x) * 180.0 / std::numbers::pi;
+        log::write("nav", std::format("in the air to a wheel with posts: {:.0f} {:.0f} {:.0f}, moving {:.0f} {:.0f} {:.0f}, {:.0f} cm out, nearest post {:+.0f} degrees on, push {:.1f} {:.1f}, sure {:.2f}",
+                                      m.feet.x, m.feet.y, m.feet.z, m.velocity.x, m.velocity.y, m.velocity.z, out,
+                                      std::remainder(d.posts.at - at, 360.0 / d.posts.count), p.x, p.y, p.sure));
+    }
+    return true;
+}
+
 // Off the moving floor's edge towards the step's landing: run, and jump where the floor ends.
 void leave_floor(const Me& m, size_t index) {
     const uint64_t now = now_ms();
     const auto& to = g_r.wps[index];
+    const Wheel* posts = posts_to_meet(m, index);
+    const Wheel* onto = wheel_to_meet(m, index);
+    const Wheel* under = wheel_under(m);
+    const P3 aim = onto                                      ? core::onto_aim(onto->disc, p3(m.feet))
+                   : under && !core::is_jump(to.move) ? core::step_off_aim(under->disc, p3(m.feet), to.pos, g_grid.settings().limits.run_speed)
+                                                             : to.pos;
     g_r.next = index;
     if (g_r.act_index != index) {
         reset_act();
         g_r.act_index = index;
         g_r.act_at = now;
+        g_r.gated = false;
     }
-    stick_towards(bearing_to(m, to.pos));
+    if (posts) {
+        const double far = std::max(1.0, flat(m.feet, aim));
+        if (break_off(m, *posts, to.move, (aim.x - m.feet.x) / far, (aim.y - m.feet.y) / far)) {
+            g_r.inward_until = now + 800;
+            input::set_walk_stick(true, 0, 0);
+            set_sprint(m, false, now);
+            return;
+        }
+    }
+    stick_towards(bearing_to(m, aim));
     set_sprint(m, to.move == Move::SprintJump, now);
     if (!core::is_jump(to.move)) return;  // a step or a drop: walk off
-    const double d = std::max(1.0, flat(m.feet, to.pos));
-    if (floor_ahead(m, (to.pos.x - m.feet.x) / d, (to.pos.y - m.feet.y) / d, takeoff_lead(std::max(speed(m), 350.0)))) return;
+    const double d = std::max(1.0, flat(m.feet, aim));
+    const double ux = (aim.x - m.feet.x) / d, uy = (aim.y - m.feet.y) / d;
+    if (floor_ahead(m, ux, uy, takeoff_lead(std::max(speed(m), 150.0))) && !(posts && good_moment(m, *posts, to.move, ux, uy))) return;
     const JumpState s = jump_state(m);
     if (!s.ok(0)) {
         input::set_walk_stick(true, 0, 0);  // carried on until it would take the jump
         return;
     }
-    input::press_button(core::Button::Cross, jump_press_ms());
+    press(Deed::Jump, jump_press_ms());
     g_r.act = Act::Pressed;
     g_r.act_at = now;
     log::write("nav", std::format("{} off a moving floor: pressed at {:.0f} {:.0f} {:.0f}, speed {:.0f}, {:.0f} cm from the landing; {}", core::move_id(to.move),
-                                  m.feet.x, m.feet.y, m.feet.z, speed(m), d, jump_state_words(s)));
+                                  m.feet.x, m.feet.y, m.feet.z, speed(m), flat(m.feet, to.pos), jump_state_words(s)));
 }
 
 // Auto-walk on a wheel or a platform. False if the route doesn't go on from it.
@@ -3775,14 +3979,49 @@ bool moving_walk_frame(const Me& m) {
         const auto l = leaving(g_r.wps, g_r.next, *wheel);
         if (!l) return false;
         g_r.last_progress = now;
-        if (flat(m.feet, l->from) < 120) {
+        const P3 off = way_off(m, *wheel, *l);
+        const core::Disc disc = disc_now(*wheel);
+        if (now < g_r.inward_until) {  // a run broken off: back from the edge
+            set_sprint(m, false, now);
+            g_r.gated = false;
+            const double out = std::max(1.0, flat(m.feet, disc.centre)), in = 250 / out;
+            if (out < 270) g_r.inward_until = 0;
+            stick_towards(bearing_to(m, {disc.centre.x + (m.feet.x - disc.centre.x) * in, disc.centre.y + (m.feet.y - disc.centre.y) * in, m.feet.z}));
+            return true;
+        }
+        if (const Wheel* onto = wheel_to_meet(m, l->index); onto && core::among_posts(disc, p3(m.feet))) {
+            if (g_r.act_index != l->index) {
+                reset_act();
+                g_r.act_index = l->index;
+                g_r.act_at = now;
+            }
+            const auto j = core::gap_jump(disc, p3(m.feet), m.velocity.x, m.velocity.y, onto->disc.centre, g_r.gap_run);
+            set_sprint(m, g_r.gap_run && g_r.wps[l->index].move == Move::SprintJump, now);
+            if (j.still) input::set_walk_stick(true, 0, 0);
+            else stick_towards(bearing_to(m, j.aim));
+            const JumpState s = j.press ? jump_state(m) : JumpState{};
+            if (!j.press || !s.ok(0)) return true;
+            g_r.next = l->index;
+            press(Deed::Jump, jump_press_ms());
+            g_r.act = Act::Pressed;
+            g_r.act_at = now;
+            g_r.gap_run = false;
+            log::write("nav", std::format("{} out between a wheel's posts: pressed at {:.0f} {:.0f} {:.0f}, {:.0f} cm out, moving {:.0f} {:.0f}; {}", core::move_id(g_r.wps[l->index].move),
+                                          m.feet.x, m.feet.y, m.feet.z, flat(m.feet, disc.centre), m.velocity.x, m.velocity.y, jump_state_words(s)));
+            return true;
+        }
+        g_r.gap_run = false;
+        // Past its own posts first: turning off for the next step among them ran into one.
+        const bool clear = disc.posts.count == 0 || flat(m.feet, disc.centre) > disc.posts.out;
+        if (flat(m.feet, off) < 120 && clear) {
             leave_floor(m, l->index);
             return true;
         }
         set_sprint(m, false, now);
-        stick_towards(bearing_to(m, core::disc_walk(wheel->disc, p3(m.feet), l->from, g_grid.settings().limits.run_speed).aim));
+        stick_towards(bearing_to(m, core::disc_walk(disc, p3(m.feet), off, g_grid.settings().limits.run_speed, &g_r.gap).aim));
         return true;
     }
+    g_r.gap = -1;
     const Raft* raft = raft_under(m);
     const auto l = raft ? leaving(g_r.wps, g_r.next, *raft) : std::nullopt;
     if (!l) return false;
@@ -3832,13 +4071,60 @@ bool straight_on(const P3& from, const P3& to, const P3& next) {
     return jl > 1 && nl >= 300 && jx * nx + jy * ny > 0.9 * jl * nl;
 }
 
+// The game drops to its walking pace, 175, and stays there when sprint is let go of while the character is slow and
+// wasn't fully sprinting: BP_jRPG_Character_World's SetGaitToRunningIfPossible then sets the pace wanted to the pace of
+// that moment. Autowalk does that landing on a wheel, and went on at half speed for the rest of the course (2026-12-29).
+void keep_running(const Me& m) {
+    if (m.falling || m.custom || m.riding) return;
+    const auto pace = engine::byte_prop(m.pawn, "DesiredGait");  // EALSGait: walking, running, sprinting
+    if (!pace || *pace != 0) return;
+    static uint64_t set = 0;
+    const uint64_t now = now_ms();
+    if (now - set < 1000) return;
+    set = now;
+    engine::Call c(m.pawn, "SetDesiredGait");
+    const bool done = c && c.number_arg("NewGait", 1).invoke();
+    log::write("nav", std::format("the game was at its walking pace, speed {:.0f}: {}", speed(m), done ? "set back to running" : "couldn't set it back"));
+}
+
 void walk_frame(const Me& m) {
+    keep_running(m);
     auto& w = g_r.wps;
+    // Onto a wheel with posts it takes a sprint: at a run there's no moment that's sure (worked out 2026-12-29).
+    for (size_t i = g_r.next; i < std::min(w.size(), g_r.next + 2); ++i) {
+        if (w[i].move == Move::Jump && !w[i].standing && !w[i].climb && posts_to_meet(m, i)) w[i].move = Move::SprintJump;
+    }
+    // A running jump the way comes in to at an angle: back for a run-up in line with it. Only the place and the speed
+    // counted: onto Wipeout's finish it jumped the way it was running, 55 degrees off (2026-12-29). In the air some 130 cm
+    // can be steered, 16 degrees of a sprint jump and 35 of a run's. Decided 1.5 m before, with room to stop.
+    if (const size_t j = g_r.next + 1; j < w.size() && w[g_r.next].move == Move::Walk && (w[j].move == Move::Jump || w[j].move == Move::SprintJump) &&
+                                       !w[j].standing && w[j].runup <= 0 && !race::running() && !wheel_under(m) && !raft_under(m)) {
+        const double d = flat(m.feet, w[g_r.next].pos);
+        if (d > 150 && d < 600) {
+            const bool sprints = w[j].move == Move::SprintJump;
+            if (const double off = core::approach_off(p3(m.feet), w, g_r.next, j); off > (sprints ? 20 : 35)) {
+                const auto& l = g_grid.settings().limits;
+                const double need = sprints ? core::runup_for(l, l.sprint_speed) : 55;
+                const P3 &at = w[g_r.next].pos, &land = w[j].pos;
+                const double len = std::max(1.0, flat(at, land)), have = ground_behind(m, at, (land.x - at.x) / len, (land.y - at.y) / len, need);
+                // Off a beam that bends there's none that way: a slow jump would be worse than an askew one.
+                const bool room = have >= need - 20;
+                if (room) w[j].runup = need;
+                static P3 told{1e18, 0, 0};
+                if (room || flat(told, at) > 50) {
+                    told = at;
+                    log::write("nav", std::format("{}: the way there is {:.0f} degrees off its line; ground for {:.0f} cm of run-up, {}", core::move_id(w[j].move), off, have,
+                                                  room ? "lining up" : "too little: going as it is"));
+                }
+            }
+        }
+    }
     const auto& to = w[g_r.next];
     const auto& from = w[g_r.next - 1];
     const bool auto_moves = g_cfg.nav.auto_moves || g_r.assist;
     const uint64_t now = now_ms();
 
+    if (auto_moves && steer_between_posts(m)) return;
     if (auto_moves && g_r.act == Act::None && !m.falling && !m.custom && moving_walk_frame(m)) return;
     if (auto_moves && !ready_for_jump(m, now)) {
         input::set_walk_stick(true, 0, 0);
@@ -3902,7 +4188,7 @@ void walk_frame(const Me& m) {
     // Sprint for a sprint jump's run-up, and through it.
     bool sprint = to.move == Move::SprintJump;
     if (to.move == Move::Walk && g_r.next + 1 < w.size() && w[g_r.next + 1].move == Move::SprintJump && flat(m.feet, to.pos) < 600) {
-        sprint = true;
+        sprint = w[g_r.next + 1].runup <= 0;  // it goes back for a run-up first otherwise
     }
     // Racing: wherever there's room to. At a run the course takes some 13 s longer, too long for any medal (worked out
     // on the offline copy, docs/minigames.md).
@@ -3910,7 +4196,11 @@ void walk_frame(const Me& m) {
     set_sprint(m, (sprint || g_r.race_sprint) && auto_moves, now);
 
     if (to.move == Move::Walk || to.move == Move::Drop) {
-        stick_towards(bearing_to(m, to.move == Move::Walk ? on_narrow(m, core::walk_aim(p3(m.feet), w, g_r.next)) : to.pos));
+        // Slowly round a corner of narrow ground: at a run it's carried past it.
+        const bool corner = (to.corner == core::Waypoint::Corner::Strips && flat(m.feet, to.pos) < 150) ||
+                            (from.corner == core::Waypoint::Corner::Strips && flat(m.feet, from.pos) < 60);
+        if (corner) set_sprint(m, false, now);
+        stick_towards(bearing_to(m, to.move == Move::Walk ? on_narrow(m, core::walk_aim(p3(m.feet), w, g_r.next)) : to.pos), corner ? 0.6 : 1.0);
         return;
     }
     if (!auto_moves) {
@@ -3972,7 +4262,19 @@ void walk_frame(const Me& m) {
                 const double lead = to.standing                                          ? g_grid.settings().takeoff_early
                                     : speed(m) < g_grid.settings().limits.run_speed * 0.85 ? speed(m) * 2.5 * static_cast<double>(g_tick) / 1000.0
                                                                                          : takeoff_lead(speed(m));
-                const bool at_edge = m.falling || (past > -lead && (past > 35 || !floor_ahead(m, ux, uy, lead)));
+                const Wheel* posts = to.standing ? nullptr : posts_to_meet(m, g_r.next);
+                if (posts && !m.falling && past > -300 && break_off(m, *posts, to.move, ux, uy)) {
+                    const auto& l = g_grid.settings().limits;
+                    w[g_r.next].runup = core::runup_for(l, l.sprint_speed);  // back for another run
+                    g_r.backed_at = {1e18, 0, 0};
+                    g_r.lined = g_r.gated = false;
+                    g_r.act_at = now;
+                    g_r.brake_until = now + 700;
+                    input::set_walk_stick(true, 0, 0);
+                    set_sprint(m, false, now);
+                    return;
+                }
+                const bool at_edge = m.falling || (past > -lead && (past > 35 || !floor_ahead(m, ux, uy, lead))) || (posts && past > -120 && good_moment(m, *posts, to.move, ux, uy));
                 // A run jump at a run. After sprint jumps the character still sped up past it, to 520 instead of 350 in half
                 // a metre, and flew by the landing (2026-12-28; why isn't known).
                 const bool too_fast = to.move == Move::Jump && !to.standing && speed(m) > g_grid.settings().limits.run_speed * 1.05;
@@ -3991,7 +4293,7 @@ void walk_frame(const Me& m) {
                 if (too_fast) input::set_walk_stick(true, 0, 0);
                 else stick_towards(bearing_to(m, aim));
                 {
-                    input::press_button(core::Button::Cross, jump_press_ms());
+                    press(Deed::Jump, jump_press_ms());
                     g_r.act = Act::Pressed;
                     g_r.act_at = now;
                     const double heading = std::atan2(m.velocity.y, m.velocity.x) * 180.0 / std::numbers::pi;
@@ -4041,7 +4343,7 @@ void walk_frame(const Me& m) {
             }
             stick_towards(bearing_to(m, to.pos));
             if (past > -80 && now - g_r.act_at > 700 && g_r.presses < 3 && !m.falling) {
-                input::press_button(core::Button::Cross, jump_press_ms());
+                press(Deed::Jump, jump_press_ms());
                 ++g_r.presses;
                 g_r.act_at = now;
                 log::write("nav", std::format("mantle: jump pressed ({}), {:.0f} cm up to go", g_r.presses, to.pos.z - m.feet.z));
@@ -4111,7 +4413,7 @@ void walk_frame(const Me& m) {
             if (const auto yaw = hold_yaw(actor); yaw && face_yaw(m, *yaw)) log::write("nav", std::format("climb: faced the wall, yaw {:.0f}", *yaw));
             g_r.climb_hold = -1;
             input::set_walk_stick(true, 0, 0);
-            input::press_button(core::Button::Square, 150);
+            press(Deed::Interact, 150);
             g_r.act = Act::Pressed;
             g_r.act_at = now;
             log::write("nav", std::format("climb: interact pressed at {:.0f} cm from its start", flat(m.feet, li->link.from)));
@@ -4140,7 +4442,7 @@ void walk_frame(const Me& m) {
         }
         // Face the way the move goes, then interact.
         stick_towards(bearing_to(m, li->link.to), 0.3);
-        input::press_button(core::Button::Square, 150);
+        press(Deed::Interact, 150);
         g_r.act = Act::Pressed;
         g_r.act_at = now;
         log::write("nav", std::format("{}: interact pressed at {:.0f} cm from its start", core::move_id(to.move), flat(m.feet, li->link.from)));
@@ -4231,9 +4533,12 @@ bool moving_guide_frame(const Me& m) {
     if (!l) return false;
     P3 aim;
     bool go;
+    const Wheel* onto = wheel ? wheel_to_meet(m, l->index) : nullptr;
     if (wheel) {
-        aim = core::disc_walk(wheel->disc, p3(m.feet), l->from, g_grid.settings().limits.run_speed).aim;
-        go = flat(m.feet, l->from) < 150;
+        // One place that stands still: where to go next. The way to push, allowing for the turn, is autowalk's: standing
+        // on the wheel it was on the right for half a turn and more, then jumped from the left back to it (played 2026-12-29).
+        aim = onto ? onto->disc.centre : g_r.wps[l->index].pos;
+        go = flat(m.feet, way_off(m, *wheel, *l)) < 150;
     } else {
         const OffRaft o = off_raft(*raft, *l);
         aim = o.edge;
@@ -4243,7 +4548,7 @@ bool moving_guide_frame(const Me& m) {
             if (const std::string words = move_words(l->index, true); !words.empty()) speech::speak(strings::ride_then(words), speech::Kind::Event);
         }
     }
-    const P3& to = g_r.wps[l->index].pos;
+    const P3 to = onto && onto->disc.posts.count > 0 ? core::onto_aim(onto->disc, p3(m.feet)) : onto ? onto->disc.centre : g_r.wps[l->index].pos;
     if (go) aim = to;
     if (go && now - g_r.said_leave > 3000) {
         g_r.said_leave = now;
@@ -4253,7 +4558,7 @@ bool moving_guide_frame(const Me& m) {
     }
     if (g_cfg.nav.beacon && now - g_r.last_beacon > 600) {
         g_r.last_beacon = now;
-        cue(audio::Cue::Beacon, pan_for(bearing_to(m, aim)));
+        cue(audio::Cue::Beacon, pan_for(bearing_to(m, aim)), core::ping_pitch(bearing_to(m, aim), aim.z - m.feet.z));
     }
     g_r.landed_at = now;  // the words begin afresh once off it
     return true;
@@ -4321,8 +4626,7 @@ void guide_frame(const Me& m, const Vec3& target) {
     // The beacon goes on under 2 m too: only the words wait (it was skipped with them).
     if (g_cfg.nav.beacon && now - g_r.last_beacon > (racing ? 700u : 1200u) && beacon_allowed(m)) {
         g_r.last_beacon = now;
-        const float pitch = 1.0f + static_cast<float>(std::clamp((aim.z - m.feet.z) / 600.0, -0.4, 0.4));
-        cue(audio::Cue::Beacon, pan_for(bearing), pitch);
+        cue(audio::Cue::Beacon, pan_for(bearing), core::ping_pitch(bearing, aim.z - m.feet.z));  // lower behind, like explore's
     }
     // At a tight corner the last 2 m are the ones that matter, so there the words go on to 60 cm.
     const bool tight = g_r.next < g_r.wps.size() && core::tight_corner(g_r.wps, g_r.next);
@@ -4486,7 +4790,7 @@ bool assist_start(const Me& m) {
     if (!input::take_jump_hold()) return false;
     if (!here) {  // the route changed under the hold: the press was the player's, so the game gets it
         log::write("nav", "jump assist: nothing to do here now; an ordinary jump");
-        input::press_button(core::Button::Cross, jump_press_ms());
+        press(Deed::Jump, jump_press_ms());
         return false;
     }
     read_sprint_mode();
@@ -4499,6 +4803,7 @@ bool assist_start(const Me& m) {
     g_r.brake_until = 0;
     g_r.progress_at = p3(m.feet);
     g_r.last_progress = now_ms();
+    input::take_stick_override();
     input::set_walk_stick_from_push();
     return true;
 }
@@ -4720,7 +5025,10 @@ void route_frame(const Me& m) {
         return;
     }
     if (g_r.assist && assist_landed_frame(m)) return;
-    if (g_planning && !g_r.assist) {  // a search under way waits for the assist's move to end
+    // A search under way waits for the assist's move to end, and for autowalk's jump: a new route in the middle of one
+    // turned it round in the air (between Wipeout's bridges, 2026-12-29).
+    const bool mid_jump = g_r.walking && !g_r.wps.empty() && (m.falling || g_r.act == Act::Pressed);
+    if (g_planning && !g_r.assist && !mid_jump) {
         plan_frame(m, *target);
         if (!g_r.active) return;  // it ended the route
         if (g_r.wps.empty()) {
@@ -4789,7 +5097,10 @@ void route_frame(const Me& m) {
             const double t = std::clamp(((m.feet.x - a.x) * lx + (m.feet.y - a.y) * ly) / l2, 0.0, 1.0);
             const double off = std::hypot(m.feet.x - (a.x + lx * t), m.feet.y - (a.y + ly * t));
             const double above = a.z + (b.z - a.z) * t - m.feet.z;
-            if (off > (m.riding ? 600 : 250) || std::fabs(above) > 300) replan = needed = true;
+            // Backing up for a run-up isn't leaving the route: from 2.7 m back it looked for a new one, which began the
+            // run-up again, seven times over (2026-12-29).
+            const double back = core::is_jump(g_r.wps[g_r.next].move) ? g_r.wps[g_r.next].runup : 0;
+            if (off > (m.riding ? 600 : 250 + back) || std::fabs(above) > 300) replan = needed = true;
             // Fallen off it: guide pointed at the route 16 m overhead while it looked for a new one (Esquie's Nest,
             // 2026-12-27). With no route it says it's looking, and the search gets the bigger share of each frame.
             if (above > 300 && !m.riding) g_r.wps.clear();
@@ -4851,7 +5162,7 @@ void route_frame(const Me& m) {
                 if (const auto up = step_ahead(m, to)) {
                     log::write("nav", std::format("held up at a step of {:.0f} cm: jump pressed", *up));
                     stick_towards(bearing_to(m, to));
-                    input::press_button(core::Button::Cross, jump_press_ms());
+                    press(Deed::Jump, jump_press_ms());
                     g_r.last_progress = now;
                     return;
                 }
@@ -4894,7 +5205,7 @@ void route_frame(const Me& m) {
             if (up && *up > g_grid.settings().limits.step_height) {
                 g_r.step_said = now;
                 log::write("nav", std::format("guide held up at a step of {:.0f} cm", *up));
-                speech::speak(strings::now(strings::jump_step(button(core::Button::Cross))), speech::Kind::Event);
+                speech::speak(strings::now(strings::jump_step(button(Deed::Jump))), speech::Kind::Event);
             }
         }
     }
@@ -4953,38 +5264,68 @@ std::optional<Narrow> narrow_ground(const Me& m) {
         const auto h = t.line({x, y, m.feet.z + knee}, {x, y, m.feet.z - min_drop});
         missing[i] = !(h && h->blocking);
     }
-    const auto across = core::across_narrow(missing);
+    auto across = core::across_narrow(missing);
+    // Near its side the ring finds ground on the other, over the beam's top: it's still the one they were on.
+    if (!across && now_ms() - g_narrow.at < 300) across = g_narrow.across;
     if (!across) return std::nullopt;
-    const double cx = std::cos(*across), cy = std::sin(*across);
+    double cx = std::cos(*across), cy = std::sin(*across);
     // A railing or a wall on either side keeps the player on.
     for (double side : {-80.0, 80.0}) {
         const auto h = t.line({m.feet.x, m.feet.y, m.feet.z + knee}, {m.feet.x + cx * side, m.feet.y + cy * side, m.feet.z + knee});
         if (h && h->blocking) return std::nullopt;
     }
-    auto holds = [&](double d) {
-        const double x = m.feet.x + cx * d, y = m.feet.y + cy * d;
-        const auto h = t.line({x, y, m.feet.z + knee}, {x, y, m.feet.z - knee});
-        return h && h->blocking && !h->start_penetrating && h->normal.z >= l.walkable_floor_z;
-    };
-    // The strip that holds, nearest the feet, 10 cm at a time; then its edges to 2.5 cm.
-    double in = 1e9;
-    for (int k = 0; k <= 8 && in > 1e8; ++k) {
-        if (holds(k * 10)) in = k * 10;
-        else if (holds(-k * 10)) in = -k * 10;
-    }
-    if (in > 1e8) return std::nullopt;
-    auto edge = [&](double step) {
-        double d = in;
-        while (std::fabs(d - in) <= kNarrow && holds(d + step)) d += step;
-        for (double s = step / 2; std::fabs(s) >= 2.5; s /= 2) {
-            if (holds(d + s)) d += s;
+    // The strip that holds, nearest the feet, 10 cm at a time, then its edges to about 1 cm; `on` cm along from the feet.
+    auto strip = [&](double on) -> std::optional<std::pair<double, double>> {
+        const double ox = m.feet.x - cy * on, oy = m.feet.y + cx * on;
+        auto holds = [&](double d) {
+            const double x = ox + cx * d, y = oy + cy * d;
+            const auto h = t.line({x, y, m.feet.z + knee}, {x, y, m.feet.z - knee});
+            return h && h->blocking && !h->start_penetrating && h->normal.z >= l.walkable_floor_z;
+        };
+        double in = 1e9;
+        for (int k = 0; k <= 8 && in > 1e8; ++k) {
+            if (holds(k * 10)) in = k * 10;
+            else if (holds(-k * 10)) in = -k * 10;
         }
-        return d;
+        if (in > 1e8) return std::nullopt;
+        auto edge = [&](double step) {
+            double d = in;
+            while (std::fabs(d - in) <= kNarrow && holds(d + step)) d += step;
+            for (double s = step / 2; std::fabs(s) >= 1; s /= 2) {
+                if (holds(d + s)) d += s;
+            }
+            return d;
+        };
+        const std::pair ends(edge(-10), edge(10));
+        if (ends.second - ends.first > kNarrow) return std::nullopt;
+        return ends;
     };
-    const double from = edge(-10), to = edge(10);
-    if (to - from > kNarrow) return std::nullopt;
-    return Narrow{*across, core::off_middle(from, to), to - from, now_ms()};
+    auto here = strip(0);
+    if (!here) return std::nullopt;
+    // Which way it really runs: by its middle 80 cm on and back, where it's as wide there.
+    const double wide = here->second - here->first;
+    auto middle = [&](double on) -> std::optional<double> {
+        const auto s = strip(on);
+        if (!s || std::fabs(s->second - s->first - wide) > 15) return std::nullopt;
+        return (s->first + s->second) / 2;
+    };
+    const auto fore = middle(80), back = middle(-80);
+    if (fore || back) {
+        const double mid = (here->first + here->second) / 2;
+        *across = core::true_across(*across, fore.value_or(mid) - back.value_or(mid), (fore ? 80 : 0) + (back ? 80 : 0));
+        // Steadied by the looks before: one alone was 6 degrees off at a beam's side (2026-12-29).
+        if (now_ms() - g_narrow.at < 300) {
+            const double turn = std::remainder(*across - g_narrow.across, std::numbers::pi);
+            if (std::fabs(turn) < std::numbers::pi / 12) *across = g_narrow.across + turn * 0.3;
+        }
+        cx = std::cos(*across);
+        cy = std::sin(*across);
+        if (const auto again = strip(0)) here = again;
+    }
+    return Narrow{*across, core::off_middle(here->first, here->second), here->second - here->first, now_ms()};
 }
+
+bool narrow_lately() { return now_ms() - g_narrow.at < 1000; }
 
 void balance_frame(const Me& m) {
     static uint64_t last = 0;
@@ -5016,13 +5357,40 @@ void guard_frame(const Me& m) {
     const uint64_t now = now_ms();
     if (now - g_guard_last < 30) return;
     g_guard_last = now;
+    // It has been late at times, why isn't known (the user, 2026-12-29): what it knew when they went over.
+    static uint64_t warned = 0;
+    static bool was_falling = false;
+    if (m.falling && !was_falling && g_guard_on && !g_r.walking && m.velocity.z <= 0) {
+        log::write("nav", std::format("over an edge with the ledge guard on, at {:.0f} {:.0f} {:.0f}: speed {:.0f}, {}, {}{}", m.feet.x, m.feet.y, m.feet.z, speed(m),
+                                      g_guard_blocking ? "holding back" : g_guard.released() ? "let through after the wait" : "not holding back",
+                                      warned ? std::format("last warning {} ms ago", now - warned) : "no warning yet",
+                                      g_narrow.at && now - g_narrow.at < 5000
+                                          ? std::format("; narrow ground {} ms ago, {:+.0f}% off its middle, running {:.0f} degrees, the walk {:.0f}", now - g_narrow.at, g_narrow.off * 100,
+                                                        g_narrow.across * 180.0 / std::numbers::pi + 90, std::atan2(m.velocity.y, m.velocity.x) * 180.0 / std::numbers::pi)
+                                          : std::string()));
+    }
+    was_falling = m.falling;
     if (!g_guard_on || g_r.walking || m.custom || m.falling || now < g_guard_cooldown_until || !beacon_allowed(m)) {
         g_guard.reset();
         unblock();
         return;
     }
-    // Which way is the player going: the stick if a controller is in use, else the character's velocity.
-    const auto st = input::player_stick();
+    // Which way is the player going: the stick or the movement keys, else the character's velocity.
+    static uint64_t dead_read = 0;
+    if (!dead_read || now - dead_read > 10000) {  // the player can change it
+        dead_read = now;
+        read_sprint_mode();
+    }
+    auto st = input::player_stick();
+    // The way the game goes by it: within some 11 degrees of an axis that's straight along the axis.
+    if (const auto as = core::after_dead_zone(st.x, st.y, g_stick_dead); std::hypot(st.x, st.y) > 0.35f && std::hypot(as.x, as.y) > 0.05) {
+        const double len = std::hypot(as.x, as.y);
+        st.x = static_cast<float>(as.x / len);
+        st.y = static_cast<float>(as.y / len);
+    }
+    // The keys held, and not what the game was left of them.
+    const bool by_keys = !(st.age_ms < 250 && std::hypot(st.x, st.y) > 0.35f);
+    if (by_keys) st = input::player_keys();
     double dir_deg;
     bool moving;
     double stick_bearing = 0;
@@ -5037,11 +5405,26 @@ void guard_frame(const Me& m) {
         stick_bearing = dir_deg - m.yaw;
     }
     // Along a beam, look along it: its edge is within reach of the slightest slant, and the balance tone tells of
-    // it. Pushing across it is still held back.
+    // it. Pushing across it is still held back, and so is a slant's push to a side that's near: looking only along, the
+    // guard let them drift off, warning 33 and 66 ms before the fall (2026-12-29, 20 degrees off a 70 cm beam).
+    std::optional<double> side;  // the way to it, from the camera's
     if (now - g_narrow.at < 150) {
         const double along = g_narrow.across * 180.0 / std::numbers::pi + 90;
         double off = std::remainder(dir_deg - along, 180.0);
-        if (std::fabs(off) < 25) dir_deg -= off;
+        if (std::fabs(off) < 25) {
+            const double walk = dir_deg * std::numbers::pi / 180.0, to = std::cos(walk - g_narrow.across);  // the part of the walk across it
+            const double near = g_narrow.off < 0 ? -1 : 1;  // the nearer side
+            // Close to it, the stick is left with a little less than straight along. A key can only be let go of, so not for those.
+            const double lean = by_keys ? 0 : core::lean_in(g_narrow.off, g_narrow.width);
+            const double slant = std::asin(std::clamp(to, -1.0, 1.0)) + near * lean;
+            if (stick_live && (speed(m) > 50 || g_guard_blocking) && core::side_near(g_narrow.off, g_narrow.width, slant, std::max(speed(m), 100.0))) {
+                const double s = slant < 0 ? -1 : 1, on = std::sin(walk - g_narrow.across) < 0 ? -1 : 1;  // along: a quarter turn on from across, or back
+                const double c = g_narrow.across, x = s * std::cos(c) * std::cos(lean) - on * std::sin(c) * std::sin(lean),
+                             y = s * std::sin(c) * std::cos(lean) + on * std::cos(c) * std::sin(lean);
+                side = std::atan2(y, x) * 180.0 / std::numbers::pi - m.yaw;
+            }
+            dir_deg -= off;
+        }
     }
     bool over_edge = false;
     core::Drop cls = core::Drop::None;
@@ -5082,14 +5465,35 @@ void guard_frame(const Me& m) {
     if (over_edge && g_r.active && g_r.next < g_r.wps.size() && g_r.next > 0) {
         const auto& to = g_r.wps[g_r.next];
         const auto& from = g_r.wps[g_r.next - 1];
-        if ((to.move == Move::Jump || to.move == Move::SprintJump) && flat(m.feet, from.pos) < 400) {
+        // A sprint jump from a run falls short anyway: there it holds, and walking off twice was no jump (2026-12-29).
+        const bool fast = to.move == Move::Jump || speed(m) > g_grid.settings().limits.run_speed + 30;
+        if ((to.move == Move::Jump || to.move == Move::SprintJump) && fast && flat(m.feet, from.pos) < 400) {
             const double want = std::atan2(to.pos.y - from.pos.y, to.pos.x - from.pos.x) * 180.0 / std::numbers::pi;
             double off = std::fmod(std::fabs(dir_deg - want), 360.0);
             if (off > 180) off = 360 - off;
             if (off < 50) over_edge = false;
         }
     }
+    // The stick loses only its push to the side and goes on along the beam, for as long as it leans: that isn't asking
+    // to go over. A key can't be split, so it's let go of as at any edge, and lets them over after the wait.
+    if (side && !over_edge) {
+        static uint64_t sided = 0;
+        if (now - sided > 1000)
+            log::write("nav", std::format("ledge guard: the side of narrow ground, {:.0f} cm wide, {:+.0f}% off its middle, speed {:.0f}", g_narrow.width, g_narrow.off * 100, speed(m)));
+        if (!by_keys) {
+            if (now - sided > 1000) cue(audio::Cue::Edge);
+            sided = warned = now;
+            const double rad = *side * std::numbers::pi / 180.0;
+            input::set_stick_block(true, static_cast<float>(std::sin(rad)), static_cast<float>(std::cos(rad)));
+            g_guard_blocking = true;
+            return;
+        }
+        sided = now;
+        over_edge = true;
+        stick_bearing = *side;
+    }
     const auto out = g_guard.update(now, over_edge, kLedgeGuardDelayMs);
+    if (out.warn) warned = now;
     if (out.warn) cue(audio::Cue::Edge, 0, cls == core::Drop::Reset ? kResetPitch : 1.0f);
     if (out.block) {
         const double rad = stick_bearing * std::numbers::pi / 180.0;
@@ -5356,14 +5760,14 @@ void climb_guide_frame(const Me& m) {
 }
 
 void interact_watch_frame(const Me& m) {
-    static uint32_t seen = input::square_presses();
-    const uint32_t presses = input::square_presses();
+    static uint32_t seen = input::interact_presses();
+    const uint32_t presses = input::interact_presses();
     if (presses == seen) return;
     seen = presses;
     if (battle::active()) return;
     Obj sys = engine::obj_prop(m.controller, "BP_InteractionSystem");
     if (!sys) {
-        log::write("interact", "Square pressed: no interaction system on the controller");
+        log::write("interact", "interact pressed: no interaction system on the controller");
         return;
     }
     Obj active = engine::interface_prop(sys, "ActiveInteraction");
@@ -5535,6 +5939,11 @@ void start_route(engine::Ref target, std::optional<Vec3> point, std::optional<do
         speech::speak(strings::no_autowalk_riding, speech::Kind::Answer);
         return;
     }
+    if (walk && !drive::ready()) {
+        log::warn("nav: no controller, and the game's input system wasn't found");
+        speech::speak(strings::autowalk_needs_pad, speech::Kind::Answer);
+        return;
+    }
     std::string doubt;
     // Known to be out of reach: say what's in the way instead of setting off. Asked again, it goes as
     // far as it can, since the map can be wrong.
@@ -5567,6 +5976,7 @@ void start_route(engine::Ref target, std::optional<Vec3> point, std::optional<do
     g_lead = g_scout_off = false;
     g_r = Route{};
     g_r.active = true;
+    input::take_stick_override();  // from before this
     g_r.walking = walk;
     g_r.target = target;
     g_r.point = point;
@@ -5577,6 +5987,9 @@ void start_route(engine::Ref target, std::optional<Vec3> point, std::optional<do
     petank::forget();
     log::write("nav", std::format("{} to {}", walk ? "auto-walk" : "guide", g_r.name));
     if (g_r.doubt.empty()) speech::speak(walk ? strings::walking_to(g_r.name) : strings::guiding_to(g_r.name), speech::Kind::Answer);
+    if (walk)
+        for (const Deed d : {Deed::Jump, Deed::Sprint, Deed::Interact})
+            if (!drive::can(d)) speech::speak(strings::cant_press(bindings::deed_name(d), input::pad_live() ? bindings::for_pad(d) : bindings::for_deed(d)), speech::Kind::Event);
     // A Pétank's route begins with the chase's first stage (chase_frame).
     if (Obj t = point ? Obj{} : engine::resolve(target); t && petank::is(t)) return;
     if (auto t = target_pos(*m)) {

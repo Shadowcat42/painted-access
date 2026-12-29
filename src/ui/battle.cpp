@@ -54,6 +54,7 @@ struct HpWatch {
     bool break_full = false;
 };
 core::DamageMode g_damage_mode = core::DamageMode::Each;
+bool g_repeat_skills = false;  // [verbosity] repeat_skills
 // Instant mode: who the last number was spoken for, and when, so a burst on one fighter names it once.
 void* g_instant_who = nullptr;
 std::chrono::steady_clock::time_point g_instant_at{};
@@ -341,8 +342,8 @@ void describe_skill_wheel(Obj wheel, WheelWatch& w) {
     // Opened by a press, but shown only after the game's animation (130-280 ms, log 2026-12-16),
     // too late for speech's press window: so it says it interrupts. Likewise the chosen skill
     // and each target below.
-    // Unchanged since it was last read this battle: just the wheel's name.
-    if (text == w.spoken) {
+    // Unchanged since it was last read this battle: just the wheel's name, unless the player wants it all every time.
+    if (text == w.spoken && !g_repeat_skills) {
         speech::speak(w.title, speech::Kind::Answer);
         return;
     }
@@ -1106,7 +1107,10 @@ void reset_battle() {
 
 namespace battle {
 
-void set_config(const core::Config& config) { g_damage_mode = config.damage; }
+void set_config(const core::Config& config) {
+    g_damage_mode = config.damage;
+    g_repeat_skills = config.repeat_skills;
+}
 
 void on_activated(Obj screen) {
     if (!engine::is_a(screen, "WBP_HUD_BattleScreen_C")) return;

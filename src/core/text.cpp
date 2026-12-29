@@ -145,6 +145,14 @@ std::string clean_game_text(std::string_view in) {
     return collapse_whitespace(strip_rich_text(in));
 }
 
+bool contains_ignoring_case(std::string_view whole, std::string_view part) {
+    if (part.empty()) return true;
+    for (size_t i = 0; i + part.size() <= whole.size(); ++i) {
+        if (iequals(whole.substr(i, part.size()), part)) return true;
+    }
+    return false;
+}
+
 bool iequals(std::string_view a, std::string_view b) {
     if (a.size() != b.size()) return false;
     for (size_t i = 0; i < a.size(); ++i) {

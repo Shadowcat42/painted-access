@@ -822,6 +822,29 @@ MoveLimits game_limits(double run = 350) {
 }
 }  // namespace
 
+TEST_CASE("a long fall ends in a roll: the jump isn't in line with a hole beyond the landing") {
+    // Wipeout's last wheel (2026-12-29): 4 m down and some 4 m out from a platform, with a hole in its middle.
+    TestWorld w;
+    w.floors_at = [](double x, double y) {
+        if (x < 400 && std::fabs(y) < 350) return std::vector<double>{0};
+        if (std::hypot(x - 1170, y) < 420 && std::hypot(x - 1170, y) > 55) return std::vector<double>{-400};
+        return std::vector<double>{};
+    };
+    NavSettings s;
+    s.limits = game_limits();
+    NavGrid g(s);
+    Planner p;
+    plan(w, g, p, {110, 10, 0}, {1500, 10, -400});
+    REQUIRE(p.status() == PlanStatus::Found);
+    REQUIRE(has_move(p.route(), Move::SprintJump));
+    for (size_t i = 1; i < p.route().size(); ++i) {
+        if (p.route()[i].move != Move::SprintJump) continue;
+        const P3 &a = p.route()[i - 1].pos, &b = p.route()[i].pos;
+        const double l = std::hypot(b.x - a.x, b.y - a.y);
+        CHECK(std::fabs((1170 - a.x) * (b.y - a.y) - (0 - a.y) * (b.x - a.x)) / l > 85);  // the line's distance from the hole's middle
+    }
+}
+
 TEST_CASE("air control: the measured jumps") {
     const MoveLimits l = game_limits();
     const double t = *jump_time(l, 0);
@@ -952,6 +975,27 @@ TEST_CASE("no drop onto a floor below when something is under the edge first") {
 // The stall at the crate gap (Lumière festival, 2026-12-14): the player at 10271 1542, the detour
 // 10275 1525 -> 10225 1525 -> 10225 1375 -> 10825 1425. The third waypoint is 1.7 m away and the
 // player is a little "beyond" it towards the fourth, but not on that leg: it must still be walked to.
+TEST_CASE("how far off a jump's line the way to its take-off comes in") {
+    // Onto Wipeout's finish (2026-12-29): the way as planned, from where the roll ended.
+    std::vector<Waypoint> w(4);
+    w[0].pos = {11175, 4225, 1740};
+    w[1].pos = {10825, 3975, 1740};
+    w[2].pos = {10575, 4025, 1732};
+    w[3].pos = {10225, 3675, 1682};
+    w[3].move = Move::SprintJump;
+    CHECK(approach_off({10825, 3975, 1740}, w, 2, 3) == doctest::Approx(56).epsilon(0.02));
+    CHECK(approach_off({11175, 4225, 1740}, w, 1, 3) == doctest::Approx(56).epsilon(0.02));
+    // In line with it, from as far as one likes.
+    CHECK(approach_off({10875, 4325, 1740}, w, 2, 3) == doctest::Approx(0).epsilon(0.01));
+    // A corner 1 m before the take-off counts by what it leaves of the last 2 m.
+    w[1].pos = {10645.7, 4095.7, 1740};
+    const double off = approach_off({10825, 3975, 1740}, w, 1, 3);
+    CHECK(off > 20);
+    CHECK(off < 56);
+    // All but there: too late to judge.
+    CHECK(approach_off({10600, 4025, 1740}, w, 2, 3) == 0);
+}
+
 TEST_CASE("a waypoint counts as passed only from the leg after it") {
     const P3 feet{10271, 1542, 3443};
     CHECK_FALSE(on_next_leg(feet, {10225, 1375, 3450}, {10825, 1425, 3444}));
@@ -2031,4 +2075,18 @@ TEST_CASE("taking up a route again ahead: at a walking point, with enough of it 
     CHECK_FALSE(rejoin_at(r, 1, {0, 0, 0}, 3000, 1000));                        // only its end is that far on
     CHECK_FALSE(rejoin_at(r, 5, {0, 0, 0}, 100, 100));
     CHECK_FALSE(rejoin_at({}, 0, {0, 0, 0}, 100, 100));
+}
+
+TEST_CASE("ledge guard: which movement keys it holds back") {
+    const e33::core::MoveKey w{'W', 0, 1}, a{'A', -1, 0}, s{'S', 0, -1}, d{'D', 1, 0}, unknown{'Q', 0, 0};
+    // Straight at the edge: only that key, so going along it or back still works.
+    CHECK(e33::core::pushes_along(w, 0, 1));
+    CHECK_FALSE(e33::core::pushes_along(a, 0, 1));
+    CHECK_FALSE(e33::core::pushes_along(d, 0, 1));
+    CHECK_FALSE(e33::core::pushes_along(s, 0, 1));
+    // Slantwise: both that make it up.
+    CHECK(e33::core::pushes_along(w, 0.707f, 0.707f));
+    CHECK(e33::core::pushes_along(d, 0.707f, 0.707f));
+    CHECK_FALSE(e33::core::pushes_along(a, 0.707f, 0.707f));
+    CHECK_FALSE(e33::core::pushes_along(unknown, 0, 1));
 }

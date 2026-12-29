@@ -103,6 +103,7 @@ std::vector<StructRef> data_table_rows(Obj table);  // every row of a UDataTable
 std::vector<std::pair<std::string, std::string>> tag_text_map_field(StructRef s, std::string_view field);
 // An object's TMap property from names to structs: the struct for `key`, empty if it isn't there.
 StructRef name_struct_map_find(Obj o, std::string_view prop, std::string_view key);
+std::vector<StructRef> struct_set_field(StructRef s, std::string_view field);  // a TSet of structs, in slot order
 std::vector<StructRef> struct_array_field(StructRef s, std::string_view field);  // a TArray of structs
 
 std::optional<bool> bool_field(StructRef s, std::string_view field);
@@ -166,6 +167,9 @@ class Call {
 public:
     Call(Obj target, std::string_view function_name);
     static Call on_class(std::string_view class_name, std::string_view function_name);
+    // A function `target` has from a native interface ("EnhancedInputSubsystemInterface"): it's in the interface's
+    // class, not in the target's or its parents'. The caller makes sure that the target has it.
+    static Call on_interface(Obj target, std::string_view interface_name, std::string_view function_name);
     explicit operator bool() const { return fn_ != nullptr; }
     bool takes_inputs() const;  // any parameter that isn't an output
 

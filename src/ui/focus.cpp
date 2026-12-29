@@ -9,6 +9,7 @@
 #include "core/announce_gate.h"
 #include "core/message.h"
 #include "core/strings.h"
+#include "core/text.h"
 #include "engine/engine.h"
 #include "log.h"
 #include "speech/speech.h"
@@ -272,6 +273,21 @@ bool notified(Obj owner) {
     return false;
 }
 
+// A settings row can't be changed: the game's own test, which also picks the tooltip saying why.
+bool setting_locked(Obj row) {
+    engine::Call c(row, "GetIsLocked");
+    if (c && c.invoke()) return c.boolean().value_or(false);
+    return engine::bool_prop(row, "ForceLocked").value_or(false);
+}
+
+// A settings row's tooltip, as the page shows it for the row in focus (WBP_Settings_GenericPage's
+// OnOptionEntryFocused): the locked one if the row is locked and has one.
+std::vector<std::string> setting_tooltip(Obj row) {
+    engine::Call c(row, "GetOptionDescription");
+    if (!c || !c.invoke()) return {};
+    return core::description_lines(c.text("DescriptionText").value_or(""));
+}
+
 Description describe(Obj button) {
     Description d;
     core::MessageBuilder mb;
@@ -284,9 +300,10 @@ Description describe(Obj button) {
             d.value = value_text(d.selector);
             mb.add(value_text(d.selector, false));
         }
-        mb.add_if(engine::bool_prop(owner, "ForceLocked").value_or(false), strings::state_disabled);
+        mb.add_if(setting_locked(owner), strings::state_disabled);
         mb.add(position_of(owner));
-        d.text = mb.build();
+        // The tooltip comes last, so moving on cuts it off. A changed value is said without it.
+        d.text = strings::with_tooltip(mb.build(), setting_tooltip(owner));
         d.page = settings_category(owner);
         return d;
     }
@@ -472,6 +489,7 @@ Description describe(Obj button) {
         mb.add(position_of(button));
     }
     d.text = mb.build();
+    d.page = keybinds::tab(owner);
     return d;
 }
 
@@ -599,6 +617,26 @@ void speak_context(std::string_view text, speech::Kind kind) {
 
 namespace focus {
 
+std::optional<review::Section> setting(Obj row) {
+    if (!row || !engine::is_a(row, "WBP_Settings_OptionEntry_C")) return std::nullopt;
+    review::Section s{engine::text_prop(row, "OptionName").value_or(""), {}};
+    core::MessageBuilder mb;
+    if (Obj sel = row_selector(row)) mb.add(value_text(sel));
+    mb.add_if(setting_locked(row), strings::state_disabled);
+    if (!mb.empty()) s.lines.push_back(mb.build());
+    for (std::string& l : setting_tooltip(row)) s.lines.push_back(std::move(l));
+    if (s.lines.empty()) return std::nullopt;
+    return s;
+}
+
+// Focus went to something that isn't a button (a rebinding row): coming back to the last one reads it again.
+void left_buttons() {
+    g_gate.reset();
+    g_focus_id.clear();
+    g_selector = {};
+    g_held.reset();
+}
+
 std::string modal_prompts(Obj modal) { return modal_buttons(modal); }
 
 // The player switched between keyboard and controller with a dialog open: the game swaps its
@@ -643,6 +681,7 @@ void on_focus_received(Obj self) {
     rest_point::before_focus();
     merchant::before_focus();
     party::on_focus(owner);
+    keybinds::on_button_focus(self, owner);
     const std::string where = loadout::prefix(self, owner);  // before describe(), which asks what it said
     Description d = describe(self);
     if (!where.empty() && !d.text.empty()) d.text = core::MessageBuilder().add(where).add(d.text).build();
@@ -685,6 +724,7 @@ void tick() {
     if (Obj button = tile_lists::stuck()) on_focus_received(button);
     loadout::tick();
     party::tick();
+    keybinds::tick();
     if (g_held && std::chrono::steady_clock::now() - g_held->at > kHoldMax) release_held("page never activated");
     if (g_rescue_screen.p && std::chrono::steady_clock::now() >= g_rescue_at) rescue_focus();
     if (!g_selector.p) return;
