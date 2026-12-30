@@ -1589,16 +1589,19 @@ TEST_CASE("a deep shaft is dropped into where falls reset nobody, also past a ri
 }
 
 TEST_CASE("a seam in the floor the body doesn't fit through is no shaft") {
-    TestWorld w;  // floor at 0 with one column open in it, the cave 62 m under it
-    w.floors_at = [](double x, double) { return std::vector<double>{x > 500 && x < 550 ? -6200.0 : 0.0}; };
-    w.solids = {{-9000, -9000, -300, 505, 9000, -10}, {545, -9000, -300, 9000, 9000, -10}};
-    NavSettings s;
-    s.limits.kill_fall = 0;
-    s.limits.falls_reset = false;
-    NavGrid g(s);
-    Planner p;
-    CHECK(plan(w, g, p, {10, 10, 0}, {525, 10, -6200}) != PlanStatus::Found);
-    CHECK_FALSE(has_move(p.route(), Move::Drop));
+    for (const double under : {6200.0, 2700.0, 600.0}) {  // the second a crack at Stone Wave Cliffs
+        CAPTURE(under);
+        TestWorld w;  // floor at 0 with one column open in it, the cave under it
+        w.floors_at = [=](double x, double) { return std::vector<double>{x > 500 && x < 550 ? -under : 0.0}; };
+        w.solids = {{-9000, -9000, -300, 505, 9000, -10}, {545, -9000, -300, 9000, 9000, -10}};
+        NavSettings s;
+        s.limits.kill_fall = 0;
+        s.limits.falls_reset = false;
+        NavGrid g(s);
+        Planner p;
+        CHECK(plan(w, g, p, {10, 10, 0}, {525, 10, -under}) != PlanStatus::Found);
+        CHECK_FALSE(has_move(p.route(), Move::Drop));
+    }
 }
 
 TEST_CASE("a survey stopped by its range rules out only what's well inside it") {

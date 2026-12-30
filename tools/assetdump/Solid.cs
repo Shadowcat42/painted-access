@@ -377,12 +377,27 @@ static class Solid {
 
     // --- grapples, ropes, handholds, jump spots and doors: the same parts of each the mod asks the game for (collect_links) ---
     sealed record Point(string Kind, string Actor, string Cell, string Words, P3 From, P3 To, double Radius, string Linked);
+    static readonly Dictionary<string, string> Goals = new() {
+        ["BP_jRPG_Enemy_World_Base_Seamless_C"] = "enemy", ["BP_jRPG_SavePointDialog_C"] = "flag", ["BP_jRPG_NPC_Base_C"] = "person", ["BP_DamageableLevelElement_Parent_C"] = "breakable",
+        ["BP_PaintCage_C"] = "cage", ["BP_jRPG_InteractionObject_Base_C"] = "object", ["BP_InteractionObjectBase_C"] = "object", ["BP_GPE_InteractibleBridge_C"] = "bridge",
+    };
+    static readonly ConcurrentDictionary<string, List<string>> Kins = new();
+    // An actor's class and the ones it comes from.
+    static List<string> Kin(UObject e) => Kins.GetOrAdd(e.ExportType, _ => {
+        var names = new List<string>();
+        for (var c = e.Class as UStruct; c != null && names.Count < 20; c = c.SuperStruct?.Load<UStruct>()) names.Add(c.Name);
+        if (names.Count < 2) Note("a class whose parents weren't found: " + e.ExportType);
+        return names;
+    });
     static IEnumerable<Point> ReadPoints(IPackage pkg, string cell) {
         foreach (var e in pkg.GetExports()) {
             var type = e.ExportType;
             if (e.Outer?.Name != "PersistentLevel" || !type.EndsWith("_C")) continue;
             if (type.Contains("Ladder")) Note("a ladder, not read: " + type);
             bool door = type.StartsWith("BP_GPE_") && type.Contains("Door");
+            // What the scanner lists (nav.cpp's category_of): not for the map, but it has to be reachable on it.
+            if (Kin(e).Select(k => Goals.GetValueOrDefault(k)).FirstOrDefault(g => g != null) is { } goal && !door && e.GetOrDefault<UObject?>("RootComponent") is { } root)
+                yield return new("goal", e.Name, cell, goal, World(root).L, World(root).L, 0, type);
             if (type is not ("BP_GrapplePoint_C" or "BP_GPE_Rope_C" or "BP_Holds_C" or "BP_ShortJumper_C" or "BP_jRPG_MapSpawnPoint_C" or "BP_jRPG_MapTeleportPoint_C") && !door) continue;
             var chain = Chain(e);
             Pose? Part(string name) {
@@ -437,11 +452,17 @@ static class Solid {
     // switch when it's set). A wall in one stands in the files, and is gone for a player who is past it.
     static void ReadSwitches(IPackage pkg, HashSet<string> goes) {
         foreach (var e in pkg.GetExports().Where(e => e.ExportType == "BP_ConditionalDataLayersManager_C")) {
-            var text = Newtonsoft.Json.JsonConvert.SerializeObject(e);
-            foreach (Match m in Regex.Matches(text, @"""DataLayersToDeactivate[^""]*"":\[(.*?)\]"))
-                foreach (Match a in Regex.Matches(m.Groups[1].Value, @"DataLayerAsset'(\w+)'")) goes.Add(a.Groups[1].Value);
-            if (Regex.IsMatch(text, @"""DataLayerNamesToDeactivate[^""]*"":\[[^\]]")) Note("story layers switched off by name, not read: " + e.Name);
-            if (Regex.IsMatch(text, @"""InverseActivationsWhenConditionIsFalse[^""]*"":true")) Note("story layers switched back while a condition is false, not read: " + e.Name);
+            // A rule whose condition holds switches its layers on, to loaded only, or off; when it doesn't, the reverse, if the rule
+            // says so (InverseActivationsWhenConditionIsFalse). So any of them may be off at some time.
+            foreach (var tag in e.Properties.Where(p => p.Name.Text == "ConditionalDataLayers"))
+                foreach (var rule in Newtonsoft.Json.Linq.JToken.Parse(Newtonsoft.Json.JsonConvert.SerializeObject(tag.Tag)).SelectTokens("$..[?(@)]").OfType<Newtonsoft.Json.Linq.JObject>().Where(o => o.Properties().Any(p => p.Name.StartsWith("DataLayersToDeactivate")))) {
+                    var back = rule.Properties().Any(p => p.Name.StartsWith("InverseActivations") && p.Value.ToString() == "True");
+                    foreach (var p in rule.Properties()) {
+                        var off = p.Name.StartsWith("DataLayersToDeactivate") || p.Name.StartsWith("DataLayersToLoad") || (back && p.Name.StartsWith("DataLayersToActivate"));
+                        if (off) foreach (Match m in Regex.Matches(p.Value.ToString(), @"DataLayerAsset'(\w+)'")) goes.Add(m.Groups[1].Value);
+                        if (p.Name.StartsWith("DataLayerNames") && p.Value.HasValues) Note("story layers switched by name, not read: " + p.Value.ToString(Newtonsoft.Json.Formatting.None));
+                    }
+                }
         }
     }
 
@@ -487,6 +508,10 @@ static class Solid {
         if (outDir == null) {
             Console.WriteLine($"{Short(map)}: {maps.Count} cells, {all.Count} solid things, {ground.Count} pieces of ground, {clock.Elapsed.TotalSeconds:F0} s");
             foreach (var (k, n) in Trouble.Where(t => !t.Key.StartsWith("mesh parts that don't") && !t.Key.StartsWith("blocks by its profile") && !t.Key.StartsWith("a mesh part with no") && !t.Key.StartsWith("volumes taken")).OrderByDescending(t => t.Value).Take(12)) Console.WriteLine($"    {n} {k}");
+            // What a script could switch: the Blueprints that own something solid, and the story layers.
+            foreach (var g in all.Where(t => t.Actor.StartsWith("BP_") || t.Actor.Contains("_C_")).GroupBy(t => Regex.Replace(t.Actor, @"_C_.*$|_C\d*$", "_C") + "\t" + t.What).OrderByDescending(g => g.Count()))
+                Console.WriteLine($"owner\t{Short(map)}\t{g.Key}\t{g.Select(t => t.Actor).Distinct().Count()}");
+            foreach (var (k, v) in start) Console.WriteLine($"layer\t{Short(map)}\t{k}\t{v}\t{cells.Values.Count(x => x.Split(',').Contains(k))}\t{(goes.Contains(k) ? "goes away later" : "")}\t{all.Count(t => t.What != "pawn" && cells.GetValueOrDefault(t.Cell, "").Split(',').Contains(k))}");
             return Trouble.Keys.Any(k => k.StartsWith("CELL FAILED")) ? 1 : 0;
         }
         Directory.CreateDirectory(outDir);

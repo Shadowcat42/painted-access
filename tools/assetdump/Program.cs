@@ -190,6 +190,24 @@ if (args[0] == "mesh") {
     return 0;
 }
 
+if (args[0] == "grep" && args[1].StartsWith("@")) {
+    // grep @<file> <filter...>: several names in one go; each asset with the ones it holds.
+    var needles = File.ReadAllLines(args[1][1..]).Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
+    var bytesOf = needles.Select(System.Text.Encoding.ASCII.GetBytes).ToArray();
+    var paths = provider.Files.Keys.Where(p => p.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".umap", StringComparison.OrdinalIgnoreCase))
+        .Where(p => args.Skip(2).All(f => p.Contains(f, StringComparison.OrdinalIgnoreCase))).ToList();
+    var failed = 0;
+    Parallel.ForEach(paths, new ParallelOptions { MaxDegreeOfParallelism = 3 }, p => {
+        try {
+            var b = provider.SaveAsset(p);
+            var has = needles.Where((_, i) => b.AsSpan().IndexOf(bytesOf[i]) >= 0).ToList();
+            if (has.Count > 0) lock (needles) Console.WriteLine(p + "\t" + string.Join(",", has));
+        } catch (Exception) { Interlocked.Increment(ref failed); }
+    });
+    Console.Error.WriteLine($"{paths.Count} assets looked at, {failed} couldn't be read");
+    return 0;
+}
+
 if (args[0] == "grep") {
     // Which assets mention a name (an import, a function, a property): grep <text> <filter...>.
     // Searches each asset's unpacked bytes (its name table holds every name it uses), in memory.

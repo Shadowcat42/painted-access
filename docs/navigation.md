@@ -1595,6 +1595,61 @@ steering, fixed but not played yet:
 - Mantle at -145275 36025, 100 cm up: jumped 99 cm three times and the game never climbed; why isn't known. A ledge that failed now
   costs extra itself, so another is taken.
 
+#### A check every map has to pass (2026-12-29)
+
+`assets/levels/all.sh <folder>:<level>...` makes maps and checks them side by side; `check.cpp` does the checking. What the map
+leaves open, the exact copy answers as the game would. It checks: arrival points reach each other both ways; everything the scanner
+lists ("goal" rows of points.tsv) is reached; squares the game planned routes over and spots the player stood on, from all logs
+(`truth.py`, not from battles: their stages are closed off), are in it; ropes and grapples as in the logs; no ground far from
+everything; what the reader couldn't read.
+
+What it found at once: the hardest jumps are tried from 20,000 places in a survey at most, and the maker had that limit too, so big
+levels' maps lacked them (the pillars to a chest at Stone Wave Cliffs). `PlanRequest::last_resorts` lifts it for the maker only.
+
+Played in Yellow Harvest the same evening (`logs/paintedaccess-yellowharvest-ready-2026-12-29.log`): no differences, all climbs and
+grapples taken. Four faults found there and in the Cliffs' sea bed, fixed the same night:
+
+- Searches of 11 s: the game was at its walking pace (`DesiredGait` 0) after a flag or a battle, `read_limits` gave 175 for running, and
+  `same_speed` turned down every jump in the map: 12 times the checks. That pace doesn't count now, except for guide.
+- Down onto the sea bed through a crack by an invisible wall (175 22325): `drop_ok` tried the whole body only on drops over 30 m. Now
+  from 4 m.
+- `made.cpp` set out from where each way across starts. 8 of the Cliffs' 22 grapple starts lie inside an invisible wall, and the
+  search came out on its far side. Now from arrival points first, then from where ways land.
+- Autowalk: gave up 0.1 s after a way out was found (`stuck_plan`); a jump pressed while wedged in a crack is ignored, since the game
+  counts that as falling (nudges after 0.9 s); a sprint jump 75 degrees off its line with 30 cm of run-up can't land (another way).
+
+The maps after that:
+
+- Yellow Harvest (3.6 MB): passes. 28 of 28 things, 1,908 of 1,908 squares, 47 of 48 spots (the other was on a climbing wall).
+- Flying Waters (3.6 MB): 81 of 81 spots, 63 of 75 things, 2,286 of 2,339 squares. Seven enemies stand far outside the level, others are
+  shot or hang in the air; not each looked into. The objects "new" in play are a layer switched on after Maelle's unlocking.
+- Stone Wave Cliffs (4.5 MB): sea bed down from 124,000 squares to 28,000, the pillar chest found from the map alone. 80 of 94 things: two
+  chests and an enemy are behind the painted boulder at -26188 4628, others are shot or in the air; one chest at -39382 9255 -3678
+  and one at -37500 13330 -775 not looked into. 113 of 118 spots, the rest in mid-air. 3.5% of the ground is far from
+  anything, round -45900 27800 -2234, not looked into.
+
+By part, squeezed: squares and heights 32%, steps 10-13%, jumps 3-7%, other checks about 40%, objects 7-16% (`parts.exe`).
+
+The other checks stay in (the user's decision, 2026-12-29). Without them the files are 2.0 to 2.8 MB, but over 12 routes some 207,000
+questions went to the game in place of 3,000 (`lean.exe`, `try.exe`). In play the search from Yellow Harvest's entrance flag to the top
+one ran out of its 15 s twice (`logs/paintedaccess-yellowharvest-nochecks-2026-12-29.log`); with them it took 4.2 s. Autowalk went
+from the middle flag to the top one without being held up once, past both places where it had stuck.
+
+#### What a script can change, in all 65 levels (2026-12-29)
+
+Every asset (100,791) searched for the names that switch layers (`assetdump grep @<list>`; results and `sort_levels.py` in
+`assets/levels/switching`). Layers are switched by `BP_ConditionalDataLayersManager` (34 levels), battles, the world map's enemy
+zones and three cutscenes (`CS_TheSirene`, `CS_NocosDeath_P2`, `CS_MirrorRenoirRound2_V2`). Nothing else among the assets; the
+game's own C++ code can't be searched this way. A manager's rule: condition true, its layers go on, loaded or off; false, the
+reverse, but only with `InverseActivationsWhenConditionIsFalse` (9 managers). `solid` doesn't read that reverse yet.
+
+Levels where a layer with much solid in it comes or goes, so one map can't fit every visit: Lumiere (18,128 things for act 1,
+16,961 for act 3), Gestral Beach (one layer a minigame), Old Lumiere, the Manor (epilogue), Forgotten Battlefield (only goes),
+Clea's Tower (one battle), Red Forest (four states). In the others with a manager it's a few dozen things at most, which the comparison finds.
+
+Things that move or switch by themselves: chroma doors, portcullises, lifts, jellyfish, the locomotive, crushing walls, bridges and
+buttons, 1 to 21 to a level. Crates, barrels and pots are in some 26 levels, and one still whole is in the map as the files have it.
+
 In the log: `ready-made map of ... read`, `the ready-made map is in use`, `ready-made map differs: ...` with names. Many missing
 things right after loading would mean the names or the loading distance aren't as assumed.
 

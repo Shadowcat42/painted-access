@@ -1072,8 +1072,9 @@ bool Planner::drop_ok(WorldOracle& o, const P3& a, const P3& b, double land_z, u
                     o.clear({a.x, a.y, a.z + chest}, {b.x, b.y, b.z + chest}) &&
                     o.sweep({a.x, a.y, a.z + hh + kLift}, {b.x, b.y, b.z + hh + kLift}, L.capsule_radius * 0.9, hh);
     // A long way down, the body has to fit too: a line slips through a seam between two floor pieces, and showed a 61 m
-    // drop in the middle of the Glaise's arena (2026-12-28).
-    if (ok && a.z - land_z > grid_->settings().band_down) {
+    // drop in the middle of the Glaise's arena (2026-12-28). From 4 m, not 30: a crack along an invisible wall led 27 m
+    // down onto the sea bed of Stone Wave Cliffs (2026-12-29).
+    if (ok && a.z - land_z > grid_->settings().max_jump_drop) {
         ok = o.sweep({b.x, b.y, a.z + hh + kLift}, {b.x, b.y, land_z + hh + kLift}, L.capsule_radius * 0.9, hh);
     }
     grid_->set_edge(ka, kb, kEdgeDrop, ok);
@@ -1222,7 +1223,7 @@ void Planner::jump_climb(WorldOracle& o, uint64_t key, const Node& n, int dx, in
 // such a jump would count as out of reach. That adds about a third to a big level's survey (Flying Waters).
 bool Planner::last_resort() const {
     if (resort_.empty() || req_.ground_only || req_.strip || expansions_ > req_.max_expansions) return false;
-    return resort_tried_ < (req_.survey ? kLastResortSurvey : kLastResortMax);
+    return resort_tried_ < (req_.last_resorts ? req_.last_resorts : req_.survey ? kLastResortSurvey : kLastResortMax);
 }
 
 // Jumps no margin is left on, caught by the hands: a full sprint off the edge, and the game's mantle grabs the
@@ -1738,16 +1739,18 @@ void Planner::expand(WorldOracle& o, uint64_t key) {
         const double drop = down ? n.z - dzf : -1;
         const Drop cls = classify_drop(L, drop, s.ledge_min_drop);
         const bool survivable = down && cls != Drop::Reset && (!L.falls_reset || L.kill_fall > 0 || drop <= s.max_drop_unknown);
+        bool dropped = false;
         if (survivable) {
             const P3 b{bx, by, n.z};  // walking off at our own height
             if (drop_ok(o, a, b, dzf, key, node_key(jx, jy, dzf))) {
+                dropped = true;
                 push(key, jx, jy, dzf, Move::Drop, len + kCostDrop + drop * kCostDropPerCm, drop, -1);
             }
         }
 
         // Jump across a gap: nothing to walk onto here.
         if (!ground_only) try_jump(o, key, n, d[0], d[1]);
-        if (!ground_only && harmless && (!survivable || drop < s.max_jump_drop)) try_lip(o, key, n, d[0], d[1]);
+        if (!ground_only && harmless && (!dropped || drop < s.max_jump_drop)) try_lip(o, key, n, d[0], d[1]);
     }
 
     // Where the player has walked from here: proof that it can be, whatever the traces say.

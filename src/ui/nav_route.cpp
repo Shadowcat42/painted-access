@@ -214,6 +214,8 @@ double standing_half_height(const Me& m) {
     return standing;
 }
 
+bool guiding();  // guide is on, not autowalk
+
 core::MoveLimits read_limits(const Me& m) {
     core::MoveLimits l;
     Obj cm = m.movement;
@@ -244,7 +246,11 @@ core::MoveLimits read_limits(const Me& m) {
     l.ground_brake = {{0, 2000}, {175, 3750}, {350, 5500}, {387, 5562}, {424, 5547}, {461, 5454}, {498, 5290}, {535, 5073},
                       {572, 4828}, {609, 4591}, {646, 4404}, {683, 4320}, {720, 4400}};
     if (m.riding) l.sprint_speed = 2000;  // MovementModelTable_Esquie, row Normal: run 350, sprint 2000
-    if (auto v = engine::number_prop(cm, "MaxWalkSpeed"); v && *v > 50 && *v < 500) l.run_speed = *v;
+    // Not the pace the player or the game has set to walking (DesiredGait 0): autowalk sets it back to running before it
+    // sets off, and a map's jumps are for running. With 175 it asked for every one again: 11 s for a route (Yellow
+    // Harvest, 2026-12-29). Guide goes by the pace there is.
+    const bool set_to_walk = !guiding() && !m.riding && engine::byte_prop(m.pawn, "DesiredGait").value_or(1) == 0;
+    if (auto v = engine::number_prop(cm, "MaxWalkSpeed"); v && *v > 50 && *v < 500 && !set_to_walk) l.run_speed = *v;
     // Air control: this game has it at full strength (1.0) with MaxAcceleration 600, which fits the
     // measured standing jumps (1.26-1.28 m against 1.31 m).
     l.air_accel = engine::number_prop(cm, "MaxAcceleration").value_or(0) * engine::number_prop(cm, "AirControl").value_or(0);
@@ -2467,6 +2473,9 @@ struct Route {
     uint64_t last_progress = 0;
     int stuck = 0;
     P3 stuck_at;  // where the last stall was: the count resets 2 m from it
+    uint64_t step_jump_at = 0;  // held up at a step: jump pressed then, not yet known if it helped
+    bool stuck_plan = false;    // the search under way is for a way out of where it's stuck
+    P3 askew{1e18, 0, 0};       // the take-off given up on, for coming in too far off its line
     std::vector<P3> nudges;     // wedged: places to push towards, one after the other, the last one first
     uint64_t nudge_until = 0;
     uint64_t still_since = 0, still_asked = 0;  // held_still()
@@ -2522,6 +2531,8 @@ struct Route {
     int falls = 0;
     bool race_sprint = false;  // a race: sprinting on walking legs too
 } g_r;
+
+bool guiding() { return g_r.active && !g_r.walking; }
 
 // The last target refused as out of reach, and when: asked again soon, it goes as far as it can.
 engine::Ref refused;
@@ -3051,6 +3062,10 @@ void adopt_route(const Me& m, const Vec3& target, core::PlanStatus st) {
         log::write("nav", std::format("route start: column {:.0f} {:.0f}{}", cx, cy, column_why(m, cx, cy, m.feet.z + 300, m.feet.z - 300)));
     }
     log_drops(m);
+    // The 4 s to get on by begin with the way out, not with the search for it: autowalk gave up 0.1 s after it was found
+    // (Yellow Harvest, 2026-12-29).
+    if (g_r.stuck_plan) g_r.last_progress = now_ms();
+    g_r.stuck_plan = false;
     g_r.straight = st == core::PlanStatus::Failed || g_plan.route().size() < 2;
     g_r.partial = st == core::PlanStatus::Partial;
     g_r.blocker = g_past.blocker;
@@ -4485,6 +4500,16 @@ void walk_frame(const Me& m) {
                 // Off a beam that bends there's none that way: a slow jump would be worse than an askew one.
                 const bool room = have >= need - 20;
                 if (room) w[j].runup = need;
+                // Far off its line and nowhere to line up: it can't land. Another way, once; if this is the only one, as it is.
+                if (!room && sprints && off > 45 && have < need / 2 && flat(g_r.askew, at) > 50 && flat(at, land) > core::jump_reach(l, l.run_speed, land.z - at.z).value_or(0)) {
+                    g_r.askew = at;
+                    log::write("nav", std::format("sprint_jump: {:.0f} degrees off its line, ground for {:.0f} cm of run-up: another way", off, have));
+                    g_r.act_index = j;
+                    input::set_walk_stick(true, 0, 0);
+                    set_sprint(m, false, now_ms());
+                    fail_move(m, "no room to line up");
+                    return;
+                }
                 static P3 told{1e18, 0, 0};
                 if (room || flat(told, at) > 50) {
                     told = at;
@@ -5562,7 +5587,7 @@ void route_frame(const Me& m) {
                     log::write("nav", std::format("held up at a step of {:.0f} cm: jump pressed", *up));
                     stick_towards(bearing_to(m, to));
                     press(Deed::Jump, jump_press_ms());
-                    g_r.last_progress = now;
+                    g_r.last_progress = g_r.step_jump_at = now;
                     return;
                 }
                 if (g_r.wps[g_r.next].move == Move::Walk && start_nudges(m, to, now)) {
@@ -5581,12 +5606,17 @@ void route_frame(const Me& m) {
                 g_grid.penalize({m.feet.x + (t.x - m.feet.x) / d * 75, m.feet.y + (t.y - m.feet.y) / d * 75, m.feet.z}, 150);
             }
             g_r.last_progress = now;
-            g_scout_off = true;
+            g_r.stuck_plan = g_scout_off = true;
             if (g_r.partial && resume_search()) {
                 input::set_walk_stick(true, 0, 0);
                 return;
             }
             start_plan(m, *target);
+        }
+        // The jump did nothing: in a crack the game counts the player as falling, and takes no jump (2026-12-29).
+        if (g_r.step_jump_at && now - g_r.step_jump_at > 900) {
+            g_r.step_jump_at = 0;
+            if (flat(m.feet, g_r.stuck_at) < 30 && g_r.next < g_r.wps.size()) start_nudges(m, g_r.wps[g_r.next].pos, now);
         }
         if (nudge_frame(m, now)) return;
         if (g_r.next < g_r.wps.size()) walk_frame(m);

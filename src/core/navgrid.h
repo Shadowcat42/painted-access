@@ -447,6 +447,9 @@ struct PlanRequest {
     // No goal: find everywhere that can be reached, nearest first, and what lies behind shut doors
     // after that. Asked with reached().
     bool survey = false;
+    // How many places may be tried for the hardest jumps; 0: as many as there's time for in play. A map made beforehand
+    // tries them all: with the survey's 20,000 whole levels' jumps were left out of it (2026-12-29).
+    size_t last_resorts = 0;
     // Only walking and stepping or dropping down: no jumps, climbs or traversal points. For the ways on
     // from here (core/ways.h), which stops at `max_cost` cm of walking.
     bool ground_only = false;
