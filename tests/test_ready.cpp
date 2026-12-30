@@ -18,9 +18,18 @@ struct Level final : WorldOracle {
     };
     std::vector<Wall> walls;
     int asked = 0;
+    bool rough = false;  // blocks of all heights instead, some sloping, with holes and a widening gap between
 
-    static double height(double x, double y) {
+    double height(double x, double y) const {
         if (std::fabs(y) > 1500 || x < -1000 || x > 3000) return -1e9;
+        if (rough && std::hypot(x, y) > 150) {
+            if (x > 1000 && x < 1550 + y * 0.12) return -1e9;  // 3.7 to 7.3 m: only the longest jumps cross it
+            if (std::fabs(x - 1000) < 400) return 0;
+            const int i = static_cast<int>(std::floor(x / 170)), j = static_cast<int>(std::floor(y / 170));
+            const uint32_t h = (static_cast<uint32_t>(i + 100) * 73856093u ^ static_cast<uint32_t>(j + 100) * 19349663u) * 2654435761u >> 16;
+            if (h % 11 == 0) return -1e9;
+            return static_cast<double>(h % 7 * 13 + h / 7 % 5 * 47 + (h / 35 % 13 == 0 ? 160 : 0)) + (h / 455 % 3 == 0 ? (x - i * 170.0) * 0.45 : 0);
+        }
         if (x > 1000 && x < 1220) return -1e9;       // a gap to jump
         if (x >= 1800 && y > 0) return 120;          // a ledge to climb
         return 0;
@@ -41,6 +50,11 @@ struct Level final : WorldOracle {
         const double z = height(x, y);
         if (z > top || z < bottom || blocked({x, y, z + 90}, {x, y, z + 90}, 32)) return {};
         return {{z}};
+    }
+    std::optional<double> ground(double x, double y, double top, double bottom) override {
+        if (!rough) return WorldOracle::ground(x, y, top, bottom);
+        const double z = height(x, y);
+        return ++asked, z > top || z < bottom ? std::nullopt : std::optional(z);
     }
     bool clear(const P3& a, const P3& b) override { return ++asked, !blocked(a, b, 0); }
     bool sweep(const P3& a, const P3& b, double r, double) override { return ++asked, !blocked(a, b, r); }
@@ -69,7 +83,9 @@ struct Seen {
 };
 Seen survey(NavGrid& g, Level& l, const P3& to) {
     Planner p;
-    p.start(g, everywhere());
+    auto q = everywhere();
+    if (l.rough) q.last_resorts = 1000000;
+    p.start(g, q);
     REQUIRE(p.run(l) == PlanStatus::Found);
     const auto r = p.reached(to, 60, 60);
     return {p.expansions(), r ? r->cost : -1, r.has_value()};
@@ -176,6 +192,25 @@ TEST_CASE("ready map: a damaged file is turned away, whatever is wrong with it")
         for (size_t i = at; i < std::min(at + 4, bad.size()); ++i) bad[i] = '\xff';
         (void)ReadyMap::read(bad);
     }
+}
+
+TEST_CASE("ready map: the rules it was made under") {
+    Level l;
+    l.rough = true;
+    ReadyMap m = make(l);
+    CHECK(m.rules == kMapRules);
+    CHECK(m.edge_count() > 10000);
+    CHECK(m.try_count() > 100);
+    m.rules = kMapRules + 1;
+    const auto other = ReadyMap::read(m.pack());
+    REQUIRE(other);
+    CHECK(other->rules == kMapRules + 1);
+    // The same level gives the same map. If this fails and the file format is as it was, the rules changed: maps already made
+    // are out of date. Raise kMapRules (ready_map.h), put the new sum here, and make the maps again.
+    m.rules = 0;
+    uint64_t sum;
+    std::memcpy(&sum, m.pack().data() + 8, 8);
+    CHECK(sum == 6826770889280949158u);
 }
 
 TEST_CASE("ready map: whom it was made for, and names") {

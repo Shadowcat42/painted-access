@@ -1710,6 +1710,26 @@ without a stall, no false "no way". The first search took 5.6 s, nearly 5 of the
 now looks further off first (not played yet). It snags for 4 s at the mouth of the crawl at 14705 41948 22627, both times, and frees
 itself; left as it is.
 
+**The rules number** (2026-12-30, format `PAMAP004`): a map says which rules its ground and steps were judged by (`kMapRules` in
+`src/core/ready_map.h`, now 1; the comment there says what raises it). A map with another number isn't used and the log says so
+("isn't used, it's out of date"); the ground is then looked at in the game, as in a level without one. Nothing is spoken yet: there's
+nowhere to get a newer one from. A test keeps the sum of a small made-up level's map, and fails when many of those rules change in
+`navgrid.cpp`; what `Probe` asks the game isn't covered by it. In `assets/levels`: `stamp.exe` put the number on the maps made before
+(nothing else changed; the old files are in `maps-before-number`), and `again.sh <folders>` makes maps anew beside the ones in use
+and says whether they come out the same.
+Before the number went on, 26 of the 35 maps, all the big ones among them, were made again under the rules of that day and came out
+the same; the other nine were made by the same program in the same hour. The test caught changes to the body's height off the ground, the
+knee height at drops and steps, and the lift of a jump, but not one that took a tenth off how far the longest jumps go: with such a
+change, use `again.sh`.
+
+**Twenty-two more levels** (2026-12-30; `new.sh act2.txt` in `assets/levels`, results in `new.txt`, time and most memory held for each
+step): 17 maps made and checked, 34 MB, kept as `*.map.held` and so not installed; none played. No map: The Barrier has no ground
+or arrival point (a cutscene). Four spread without end and were stopped: Visages (two untouched land heights, 5607.81 and 4619.53,
+and `made` leaves out one), Sirene (from the last arrival point a drop at 31225 -25125 20149 leads onto a floor at about 201 m up that
+goes on for hundreds of metres; what it is isn't found yet), the first Monolith floor and the Monolith climb (cause not looked into).
+Reading a level from the packs takes 2 to 20 s and up to 5.6 GB, making the map 0 to 270 s and up to 1.1 GB. Two maps made from the packs
+again, the camp's and the village's, came out the same as the installed ones.
+
 #### What a script can change, in all 65 levels (2026-12-29)
 
 Every asset (100,791) searched for the names that switch layers (`assetdump grep @<list>`; results and `sort_levels.py` in

@@ -22,8 +22,17 @@ uint64_t thing_id(std::string_view actor, std::string_view part);
 enum class Fact : uint8_t { Clear, Sweep, Climbable, Ground, Floor };
 uint64_t fact_key(Fact kind, const P3& a, const P3& b, double r = 0, double h = 0);
 
+// The rules a map's ground, steps and jumps were judged by. A map keeps those answers, so one made under other rules would go on
+// giving them unnoticed: the mod doesn't use it. Raise this when an answer already in a map could come out differently: what
+// counts as ground, a step, a jump, a climb or a drop, here, in navgrid.cpp or in how the game is asked (Probe, nav_route.cpp).
+// Not for how a way is searched, walked or spoken, nor for a check asked in a new way (that's then asked in the game). Then make
+// the maps again. A test (test_ready.cpp) notices many such changes in navgrid.cpp, not all.
+constexpr uint32_t kMapRules = 1;
+
 class ReadyMap {
 public:
+    uint32_t rules = kMapRules;  // those it was made under
+
     static constexpr double kPatch = 1600;  // the patches it's compared with the game in, cm
 
     std::string level;

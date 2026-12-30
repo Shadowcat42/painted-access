@@ -10,7 +10,7 @@ namespace e33::core {
 
 namespace {
 
-constexpr char kMagic[8] = {'P', 'A', 'M', 'A', 'P', '0', '0', '3'};
+constexpr char kMagic[8] = {'P', 'A', 'M', 'A', 'P', '0', '0', '4'};
 constexpr int kReach = 31;  // columns a step may go in one direction
 
 struct KeyParts {
@@ -367,7 +367,7 @@ std::string ReadyMap::pack() const {
         put_places(o[kGround], t->columns), put_places(o[kPatches], t->patches);
     }
     put_keys(&o[kThingKey], keys);
-    std::string all;
+    std::string all(reinterpret_cast<const char*>(&rules), 4);
     for (const Pen& p : o) {
         const auto n = static_cast<uint32_t>(p.s.size());
         all.append(reinterpret_cast<const char*>(&n), 4);
@@ -378,11 +378,11 @@ std::string ReadyMap::pack() const {
 }
 
 std::optional<ReadyMap> ReadyMap::read(std::string_view bytes) {
-    constexpr size_t kStart = sizeof kMagic + 8, kLengths = 4 * kStreams;
+    constexpr size_t kSummed = sizeof kMagic + 8, kStart = kSummed + 4, kLengths = 4 * kStreams;
     if (bytes.size() < kStart + kLengths || std::memcmp(bytes.data(), kMagic, sizeof kMagic) != 0) return std::nullopt;
     uint64_t sum;
     std::memcpy(&sum, bytes.data() + sizeof kMagic, 8);
-    if (sum != checksum(bytes.substr(kStart))) return std::nullopt;
+    if (sum != checksum(bytes.substr(kSummed))) return std::nullopt;
     std::array<Eye, kStreams> in;
     size_t at = kStart + kLengths;
     for (size_t i = 0; i < kStreams; ++i) {
@@ -394,6 +394,7 @@ std::optional<ReadyMap> ReadyMap::read(std::string_view bytes) {
     }
     const auto ok = [&] { return std::all_of(in.begin(), in.end(), [](const Eye& e) { return e.ok; }); };
     ReadyMap m;
+    std::memcpy(&m.rules, bytes.data() + kSummed, 4);
     Eye& head = in[kHead];
     m.level = head.text();
     for (double* d : numbers(m.limits)) *d = head.raw<double>();

@@ -626,6 +626,7 @@ private:
     Clock::time_point t0_;
 };
 
+// What the game is asked decides what's in the ready-made maps too: with other answers here, raise kMapRules (core/ready_map.h).
 class Probe final : public core::WorldOracle {
 public:
     Probe(engine::Tracer& t, const core::MoveLimits& l, Clock::time_point deadline) : t_(t), l_(l), deadline_(deadline) {

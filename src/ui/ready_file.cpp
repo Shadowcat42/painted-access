@@ -43,7 +43,11 @@ void read_ready_file(const std::string& level) {
             auto m = whole ? core::ReadyMap::read(*whole) : std::nullopt;
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
             if (!m || m->level != level) {
-                log::write("nav", std::format("the ready-made map of {} can't be used: damaged, or of another kind or level", level));
+                log::write("nav", std::format("the ready-made map of {} can't be used: damaged, in another format, or of another level", level));
+                return;
+            }
+            if (m->rules != core::kMapRules) {
+                log::write("nav", std::format("the ready-made map of {} isn't used, it's out of date: made under rules {}, this mod has {}", level, m->rules, core::kMapRules));
                 return;
             }
             log::write("nav", std::format("ready-made map of {} read in {} ms: {} squares, {} steps, {} other checks, {} things", level, ms, m->column_count(),
