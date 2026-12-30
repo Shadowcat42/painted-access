@@ -49,6 +49,19 @@
 #include "log.h"
 #include "speech/speech.h"
 #include "ui/modules.h"
+#include "ui/ready_file.h"
+
+#ifdef PA_DEV
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#undef near
+#undef far
+#undef small
+#include <filesystem>
+#include <fstream>
+#endif
 
 namespace e33::ui::route {
 
@@ -485,6 +498,7 @@ struct Thing {
     engine::Ref ref;
     std::unordered_set<uint64_t> columns;
     bool breakable = false;  // a painted boulder, a crate: broken, it lets the player through before it's gone
+    std::vector<uint32_t> made = {};  // the ready-made map's things that are parts of it (g_ready)
 };
 constexpr const char* kSmashable = "BP_EnviroDestructible_Props_C";  // crates, barrels: a blow or a shot breaks them
 bool breakable(Obj a) { return engine::is_a(a, "BP_DamageableLevelElement_Parent_C") || engine::is_a(a, kSmashable); }
@@ -492,15 +506,31 @@ std::vector<Thing> g_things;
 std::unordered_map<void*, size_t> g_thing_at;  // by address, into g_things
 std::unordered_set<uint64_t> g_stale;  // columns that held something now gone, until the player is near
 
+// The level's ready-made map (core/ready_map.h), under the walking map. It's compared with the game in patches round the
+// player: ground that something gone, moved or new bears on is forgotten in it, and looked at in the game.
+struct Ready {
+    enum class State : uint8_t { Unknown, Here, Gone };
+    std::shared_ptr<core::ReadyMap> map;
+    bool on = false;       // it lies under the walking map
+    bool refused = false;  // made for another body, or not to be used here
+    std::unordered_map<uint64_t, uint32_t> by_id;                 // into map->things
+    std::unordered_map<uint64_t, std::vector<uint32_t>> in_patch;  // those to be found in each patch
+    std::vector<State> state;
+    std::vector<uint64_t> missed;                  // when each was first not found
+    std::unordered_map<uint64_t, uint64_t> due;    // patches looked at: when again
+    std::set<std::pair<void*, uint64_t>> strangers;  // parts it doesn't know, by patch: seen to
+};
+Ready g_ready;
+
 void note_thing(const engine::Hit& h, double x, double y) {
     if (!h.actor) return;
     const auto [it, fresh] = g_thing_at.try_emplace(h.actor.p, g_things.size());
     if (fresh) {
-        g_things.push_back({engine::ref(h.actor), {}, breakable(h.actor)});
+        g_things.push_back({engine::ref(h.actor), {}, breakable(h.actor), {}});
     } else if (Thing& t = g_things[it->second]; !engine::resolve(t.ref)) {
         // Another one at the address of one that went.
         g_stale.insert(t.columns.begin(), t.columns.end());
-        t = {engine::ref(h.actor), {}, breakable(h.actor)};
+        t = {engine::ref(h.actor), {}, breakable(h.actor), {}};
     }
     g_things[it->second].columns.insert(g_grid.column_at({x, y, 0}));
 }
@@ -563,12 +593,14 @@ struct CheckCost {
     int n = 0;
     Clock::duration time{};
 };
-std::array<CheckCost, kChecks> g_check_cost;
-std::string check_costs() {
+using CheckCosts = std::array<CheckCost, kChecks>;
+CheckCosts g_check_cost;
+CheckCosts g_survey_cost;  // the same for the survey under way
+std::string check_costs(const CheckCosts& costs) {
     static constexpr const char* kNames[] = {"floor lines", "zones", "body fits", "bodies that didn't fit", "bodies moved aside", "ground", "lines", "sweeps"};
     std::string out;
     for (int i = 0; i < kChecks; ++i) {
-        const auto& c = g_check_cost[static_cast<size_t>(i)];
+        const auto& c = costs[static_cast<size_t>(i)];
         if (!c.n) continue;
         const double us = std::chrono::duration<double, std::micro>(c.time).count();
         out += std::format("{}{} {} in {:.0f} ms ({:.0f} us each)", out.empty() ? "" : ", ", c.n, kNames[i], us / 1000, us / c.n);
@@ -745,9 +777,14 @@ struct LinkInfo {
     // where each is; whether the last one is got off by pushing up.
     std::vector<std::pair<engine::Ref, P3>> holds;
     bool exit_up = false;
+    std::string far = {};  // its actor's name, while the game has it unloaded: from the ready-made map, no actor
 };
 
 std::vector<LinkInfo> g_links;
+// A link keeps its number while the level lasts: routes being followed hold it, and the game loads and unloads them.
+std::unordered_map<std::string, int> g_link_ids;
+// Ropes, grapples, walls and jump spots as last seen in this level, by actor: none for a rope that couldn't be used.
+std::unordered_map<std::string, std::vector<core::Link>> g_links_seen;
 uint64_t g_links_at = 0;
 bool g_links_changed = false;  // since the survey last began: it starts again
 bool g_falls_changed = false;  // the zones that send the player back: the map was made without them
@@ -1116,6 +1153,36 @@ void collect_falls(const Me& m) {
     g_falls = std::move(falls);
 }
 
+// The ready-made map's ways that the game has unloaded, as they were when last seen. Not close by, where it would have them.
+void add_far_links(const Me& m, std::vector<LinkInfo>& out) {
+    std::unordered_set<std::string> loaded;
+    for (const char* c : {"BP_ShortJumper_C", "BP_GrapplePoint_C", "BP_GPE_Rope_C", "BP_Holds_C"}) {
+        for (Obj a : engine::actors_of_class(m.pawn, c)) loaded.insert(engine::name(a));
+    }
+    for (const auto& n : loaded) g_links_seen[n].clear();
+    for (const auto& l : out) {
+        if (const auto it = g_links_seen.find(engine::name(engine::resolve(l.actor))); it != g_links_seen.end()) it->second.push_back(l.link);
+    }
+    if (!g_ready.on) return;
+    std::unordered_set<std::string> done;
+    const auto add = [&](const std::string& actor, core::Link l) {
+        if (flat(m.feet, l.from) < 3000 && std::fabs(m.feet.z - l.from.z) < 3000) return;
+        out.push_back({{}, l});
+        out.back().far = actor;
+    };
+    for (const auto& w : g_ready.map->ways) {
+        if (loaded.contains(w.actor)) continue;
+        if (const auto it = g_links_seen.find(w.actor); it != g_links_seen.end()) {
+            if (!done.insert(w.actor).second) continue;
+            for (const auto& l : it->second) add(w.actor, l);
+            continue;
+        }
+        core::Link l;
+        l.from = w.from, l.to = w.to, l.move = w.move, l.radius = w.radius, l.unsure = w.unsure;
+        add(w.actor, l);
+    }
+}
+
 void collect_links(const Me& m) {
     std::vector<LinkInfo> out;
     engine::set_stage("links: short jumps");
@@ -1231,6 +1298,13 @@ void collect_links(const Me& m) {
             out.back().link.shut = w.shut;
         }
     }
+    add_far_links(m, out);
+    std::unordered_map<std::string, int> of_actor;
+    for (auto& l : out) {
+        const auto key = std::format("{} {}", l.far.empty() ? engine::name(engine::resolve(l.actor)) : l.far, core::move_id(l.link.move));
+        l.link.id = g_link_ids.try_emplace(std::format("{} {}", key, of_actor[key]++), static_cast<int>(g_link_ids.size())).first->second;
+    }
+    std::sort(out.begin(), out.end(), [](const LinkInfo& a, const LinkInfo& b) { return a.link.id < b.link.id; });
     static size_t logged_holds = SIZE_MAX;
     if (holds.size() != logged_holds) {
         logged_holds = holds.size();
@@ -1249,10 +1323,10 @@ void collect_links(const Me& m) {
     if (logged != sig) {
         logged = sig;
         g_links_changed = true;
-        log::write("nav", std::format("{} traversal links in this level", g_links.size()));
+        log::write("nav", std::format("{} traversal links in this level, {} of them not loaded", g_links.size(), std::count_if(g_links.begin(), g_links.end(), [](const LinkInfo& l) { return !l.far.empty(); })));
         for (const auto& l : g_links) {
             log::write("nav", std::format("  link {} {}{} [{}] {:.0f} {:.0f} {:.0f} -> {:.0f} {:.0f} {:.0f}, radius {:.0f}", l.link.id,
-                                          core::move_id(l.link.move), l.link.shut ? " (shut)" : "", engine::class_name(engine::resolve(l.actor)), l.link.from.x,
+                                          core::move_id(l.link.move), l.link.shut ? " (shut)" : l.link.unsure ? " (may be rolled up)" : "", l.far.empty() ? engine::class_name(engine::resolve(l.actor)) : "not loaded", l.link.from.x,
                                           l.link.from.y, l.link.from.z, l.link.to.x, l.link.to.y, l.link.to.z, l.link.radius));
         }
     }
@@ -1300,6 +1374,10 @@ void keep_map(const Me& m) {
         g_grid.clear_trail();
         forget_things();
         forget_other_map();
+        g_ready = {};
+        g_link_ids.clear();
+        g_links_seen.clear();
+        read_ready_file(engine::name(w));
         g_map_cleared = true;
         g_links_at = 0;
     }
@@ -1324,6 +1402,7 @@ void keep_map(const Me& m) {
             g_falls_changed = false;
             g_grid.clear();
             g_other.grid.clear();
+            g_ready.on = false;
             g_scout.map().clear();
             g_map_cleared = true;
         }
@@ -1353,6 +1432,15 @@ std::vector<engine::Ref> g_survey_links, g_known_links;  // Link::id -> its acto
 bool g_surveying = false, g_has_known = false;
 bool g_known_holds = false;  // nothing has opened, shut or loaded since it
 uint64_t g_survey_at = 0;
+
+// The empty edges the ready-made map leaves out: no way leads over them, and a search that finds none went on across the
+// whole sea bed, square by square (Stone Wave Cliffs, 2026-12-29). Unless that's where the player or the goal is.
+void skip_bare(core::PlanRequest& r) {
+    if (!g_ready.on || g_ready.map->bare == 0) return;
+    const auto on_it = [&](const P3& p) { return std::fabs(p.z - g_ready.map->bare) < 300 && !g_ready.map->column(g_grid.column_at(p)); };
+    if (on_it(r.start) || (!r.survey && on_it(r.goal))) return;
+    r.leave_out = [map = g_ready.map](const P3& p) { return map->left_out(g_grid.column_at(p), p.z); };
+}
 
 std::string column_why(const Me& m, double cx, double cy, double top, double bottom);
 
@@ -1862,6 +1950,35 @@ bool quick_frame(const Me& m, uint64_t now) {
     return true;
 }
 
+#ifdef PA_DEV
+// Test builds: the live map to paintedaccess\\dev_map_<level>.bin, every two minutes at most, to check copies of levels
+// made from the game's files against. The level's name, the map (NavGrid::raw), then each thing it met and where.
+void dump_map() {
+    static uint64_t at = 0;
+    if (at && now_ms() - at < 120000) return;
+    at = now_ms();
+    const auto t0 = Clock::now();
+    const std::string level = engine::name(engine::world());
+    std::string out = "PAMAP1\n" + level + "\n" + g_grid.raw();
+    const auto put = [&](uint32_t v) { out.append(reinterpret_cast<const char*>(&v), sizeof v); };
+    put(static_cast<uint32_t>(g_things.size()));
+    for (const auto& t : g_things) {
+        out += engine::name(engine::resolve(t.ref)) + "\n";
+        put(static_cast<uint32_t>(t.columns.size()));
+        for (uint64_t c : t.columns) out.append(reinterpret_cast<const char*>(&c), sizeof c);
+    }
+    wchar_t exe[1024]{};
+    GetModuleFileNameW(nullptr, exe, 1023);
+    const auto path = std::filesystem::path(exe).parent_path() / "paintedaccess" / ("dev_map_" + level + ".bin");
+    log::write("nav", std::format("the map written out: {} columns, {} bytes, gathered in {} ms", g_grid.column_count(), out.size(),
+                                  std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count()));
+    std::thread([path, out = std::move(out)] {
+        std::ofstream f(path, std::ios::binary | std::ios::trunc);
+        f.write(out.data(), static_cast<std::streamsize>(out.size()));
+    }).detach();
+}
+#endif
+
 void survey_frame(const Me& m) {
     if (g_fighting || battle::active()) return;
     static engine::Ref world;
@@ -1942,7 +2059,9 @@ void survey_frame(const Me& m) {
         if (!t) return;
         Probe probe(t, g_grid.settings().limits, Clock::now() + survey_budget());
         const bool open_before = g_survey.open_seen();
+        const auto route_cost = std::exchange(g_check_cost, g_survey_cost);
         const auto st = g_survey.run(probe);
+        g_survey_cost = std::exchange(g_check_cost, route_cost);
         if (!open_before && g_survey.open_seen()) {
             log::write("nav", std::format("survey: the open ground seen in {} ms, {} places", now - g_survey_at, g_survey.expansions()));
         }
@@ -1955,6 +2074,10 @@ void survey_frame(const Me& m) {
         log::write("nav", std::format("survey from {:.0f} {:.0f} {:.0f}: {} places in {} ms, {}; {} steps of walked ground, {} things", g_known.from().x,
                                       g_known.from().y, g_known.from().z, g_known.expansions(), now - g_survey_at,
                                       g_known.exhausted() ? "all there is" : "stopped at its limit", g_grid.trail_size(), g_things.size()));
+        log::write("nav", "the survey's time: " + check_costs(g_survey_cost));
+#ifdef PA_DEV
+        if (!m.riding) dump_map();
+#endif
         return;
     }
     if (!look || m.falling || m.custom) return;
@@ -1980,9 +2103,14 @@ void survey_frame(const Me& m) {
     r.survey = true;
     r.max_range = kSurveyRange;
     r.max_expansions = 60000;
+    skip_bare(r);
     g_survey.start(g_grid, r);
+    g_survey_cost = {};
     g_survey_links.clear();
-    for (const auto& l : g_links) g_survey_links.push_back(l.actor);
+    for (const auto& l : g_links) {
+        g_survey_links.resize(std::max(g_survey_links.size(), static_cast<size_t>(l.link.id) + 1));
+        g_survey_links[static_cast<size_t>(l.link.id)] = l.actor;
+    }
     g_survey_at = now;
     g_surveying = true;
 }
@@ -2020,6 +2148,14 @@ void things_frame(const Me& m) {
         }
         ++gone;
         g_stale.insert(t.columns.begin(), t.columns.end());
+        // Unloaded, maybe: the ready-made map's ground holds until it's found missing close by (ready_frame).
+        const bool there = static_cast<bool>(engine::resolve(t.ref));
+        for (uint32_t i : t.made) {
+            const auto& made = g_ready.map->things[i];
+            g_ready.state[i] = there ? Ready::State::Gone : Ready::State::Unknown;
+            if (there) g_stale.insert(made.columns.begin(), made.columns.end());
+            else for (uint64_t p : made.patches) g_ready.due.erase(p);
+        }
         g_thing_at.erase(t.ref.p);
         if (next + 1 < g_things.size()) {
             t = std::move(g_things.back());
@@ -2039,6 +2175,190 @@ void things_frame(const Me& m) {
     gone = 0;
     g_grid.forget_columns(near);
     if (!m.riding) forget_big(near);
+    g_map_cleared = true;
+    ++g_remapped;
+}
+
+// Puts the ready-made map under the walking one, once it's read. False when there's none to use.
+bool ready_attach(const Me& m) {
+    if (g_ready.on) return true;
+    if (g_ready.refused || g_links_at == 0) return false;
+    if (!g_ready.map) {
+        g_ready.map = take_ready_file();
+        if (!g_ready.map) return false;
+        for (uint32_t i = 0; i < g_ready.map->things.size(); ++i) {
+            const auto& t = g_ready.map->things[i];
+            g_ready.by_id[t.id] = i;
+            for (uint64_t p : t.patches) g_ready.in_patch[p].push_back(i);
+        }
+    }
+    const auto l = read_limits(m);
+    if (!g_ready.map->fits(l)) {
+        g_ready.refused = true;
+        log::write("nav", std::format("the ready-made map isn't for this body: step {:.0f}, jump {:.0f}, run {:.0f}, sprint {:.0f}, radius {:.0f}, half height {:.0f}", l.step_height,
+                                      l.jump_z_velocity, l.run_speed, l.sprint_speed, l.capsule_radius, l.capsule_half_height));
+        return false;
+    }
+    // What it was made without: zones that send the player back, low passages, floors that move.
+    std::vector<uint64_t> without;
+    const auto add = [&](const P3& c, double r) {
+        for (double x = c.x - r; x <= c.x + r; x += 50) {
+            for (double y = c.y - r; y <= c.y + r; y += 50) without.push_back(g_grid.column_at({x, y, 0}));
+        }
+    };
+    for (const auto& f : g_falls) {
+        const double r = std::hypot(f.extent.x, f.extent.y);
+        if (r > 15000) {
+            g_ready.refused = true;
+            log::write("nav", "the ready-made map isn't used: a zone that sends the player back covers too much of the level");
+            return false;
+        }
+        add(f.centre, r + 100);
+    }
+    for (const auto& z : g_crouch) add(z.centre, std::hypot(z.extent.x, z.extent.y) + 100);
+    g_grid.set_ready(g_ready.map.get());
+    g_grid.forget_columns(without);
+    g_ready.state.assign(g_ready.map->things.size(), Ready::State::Unknown);
+    g_ready.missed.assign(g_ready.map->things.size(), 0);
+    g_ready.due.clear();
+    g_ready.strangers.clear();
+    for (auto& t : g_things) t.made.clear();
+    g_ready.on = true;
+    g_links_at = 0;  // with the ways it knows
+    g_map_cleared = true;
+    log::write("nav", std::format("the ready-made map is in use: {} squares, {} looked at in the game instead", g_ready.map->column_count(), without.size()));
+    return true;
+}
+
+// Compares one patch of it with what the game has there. Missing counts only close by, where the level is loaded, and
+// only twice in a row: things load a moment after their part of the level does.
+void ready_frame(const Me& m) {
+    if (m.riding || g_aloft || battle::active() || engine::ref(engine::world()) != g_map_world || !ready_attach(m)) return;
+    constexpr double kFound = 10000, kMissing = 5000;
+    constexpr uint64_t kAgain = 10000, kSureMs = 3000;
+    using State = Ready::State;
+    const uint64_t now = now_ms();
+    const auto [px, py] = core::ReadyMap::patch_xy(core::ReadyMap::patch_at(m.feet.x, m.feet.y));
+    const double size = core::ReadyMap::kPatch;
+    const int span = static_cast<int>(kFound / size);
+    uint64_t patch = 0;
+    double nearest = kFound;
+    Vec3 centre{};
+    for (int x = px - span; x <= px + span; ++x) {
+        for (int y = py - span; y <= py + span; ++y) {
+            const Vec3 c{(x + 0.5) * size, (y + 0.5) * size, m.feet.z};
+            const double d = std::hypot(c.x - m.feet.x, c.y - m.feet.y);
+            if (d >= nearest) continue;
+            const uint64_t p = core::ReadyMap::patch_at(c.x, c.y);
+            if (const auto it = g_ready.due.find(p); it != g_ready.due.end() && (now < it->second || d > kMissing)) continue;
+            nearest = d;
+            patch = p;
+            centre = c;
+        }
+    }
+    static uint64_t told = 0;
+    static size_t patches = 0, found = 0;
+    if (nearest >= kFound) return;
+    const auto t0 = Clock::now();
+    const bool close = nearest < kMissing;
+    if (close) g_ready.due[patch] = now + kAgain;
+    std::unordered_set<uint32_t> seen;
+    std::unordered_set<uint64_t> changed;
+    std::string names;
+    size_t gone = 0, back = 0, fresh = 0;
+    const auto name_it = [&](std::string_view how, const std::string& what) {
+        if (names.size() < 400) names += std::format("{} {} {}", names.empty() ? "" : ",", how, what);
+    };
+    const auto parts = engine::parts_in_box(m.pawn, centre, {size / 2 + 60, size / 2 + 60, 20000});
+    for (Obj c : parts) {
+        Obj a = engine::outer(c);
+        if (!a || a == m.pawn || is_pawn(a)) continue;
+        const std::string actor = engine::name(a);
+        const auto it = g_ready.by_id.find(core::thing_id(actor, engine::name(c)));
+        const auto ref = engine::ref(a);
+        const bool moving = std::any_of(g_wheels.begin(), g_wheels.end(), [&](const Wheel& w) { return w.actor == ref; }) ||
+                            std::any_of(g_rafts.begin(), g_rafts.end(), [&](const Raft& f) { return f.actor == ref; });
+        if (it != g_ready.by_id.end() && !moving) {
+            const uint32_t i = it->second;
+            const auto& t = g_ready.map->things[i];
+            const auto at = t.placed ? component_location(c) : std::nullopt;
+            const bool moved = at && std::hypot(at->x - t.at.x, at->y - t.at.y, at->z - t.at.z) > 30;
+            if (!moved && still_there({ref, {}, breakable(a), {}})) {
+                seen.insert(i);
+                ++found;
+                if (g_ready.state[i] == State::Here) continue;
+                if (g_ready.state[i] == State::Gone) {
+                    ++back;
+                    name_it("back", actor);
+                    changed.insert(t.columns.begin(), t.columns.end());
+                }
+                g_ready.state[i] = State::Here;
+                g_ready.missed[i] = 0;
+                if (t.columns.empty()) continue;
+                const auto [k, first] = g_thing_at.try_emplace(a.p, g_things.size());
+                if (first) g_things.push_back({ref, {}, breakable(a), {}});
+                g_things[k->second].made.push_back(i);
+                continue;
+            }
+            if (!moved) continue;  // broken or let through: missing, below
+        }
+        // Not in the files, or not where they have it.
+        if (moving || !close || !g_ready.strangers.insert({c.p, patch}).second) continue;
+        engine::Call on(c, "GetCollisionEnabled"), block(c, "GetCollisionResponseToChannel");
+        if (!on || !on.invoke() || !block) continue;
+        const int kind = static_cast<int>(on.number().value_or(0));  // 1 query only, 3 both
+        if (kind != 1 && kind != 3) continue;
+        block.number_arg("Channel", 2);  // ECC_Pawn
+        if (!block.invoke() || block.number().value_or(0) != 2) continue;
+        if (engine::class_name(c).find("Landscape") != std::string::npos) continue;  // the ground: always in the files
+        engine::Call b = engine::Call::on_class("KismetSystemLibrary", "GetComponentBounds");
+        if (!b || !b.obj_arg("Component", c).invoke()) continue;
+        const auto o = b.vec("Origin"), e = b.vec("BoxExtent");
+        if (!o || !e) continue;
+        ++fresh;
+        name_it(it == g_ready.by_id.end() ? "new" : "moved", actor + "." + engine::name(c));
+        const double half = size / 2;
+        for (double x = std::max(o->x - e->x - 50, centre.x - half) + 1; x < std::min(o->x + e->x + 50, centre.x + half); x += 50) {
+            for (double y = std::max(o->y - e->y - 50, centre.y - half) + 1; y < std::min(o->y + e->y + 50, centre.y + half); y += 50) {
+                changed.insert(g_grid.column_at({x, y, 0}));
+            }
+        }
+    }
+    if (close) {
+        if (const auto it = g_ready.in_patch.find(patch); it != g_ready.in_patch.end()) {
+            for (uint32_t i : it->second) {
+                if (seen.contains(i) || g_ready.state[i] == State::Gone) continue;
+                if (!g_ready.missed[i]) g_ready.missed[i] = now;
+                if (now - g_ready.missed[i] < kSureMs) {
+                    g_ready.due[patch] = now + kSureMs;
+                    continue;
+                }
+                g_ready.state[i] = State::Gone;
+                ++gone;
+                const auto& t = g_ready.map->things[i];
+                name_it("missing", std::format("{:010x} at {:.0f} {:.0f} {:.0f}", t.id, t.at.x, t.at.y, t.at.z));  // names: assetdump's things.tsv
+                changed.insert(t.columns.begin(), t.columns.end());
+            }
+        }
+    } else {
+        g_ready.due[patch] = now;  // looked at from far off: again once it's close
+    }
+    ++patches;
+    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count();
+    static int64_t worst = 3000;
+    if (us > worst) {
+        worst = us;
+        log::write("nav", std::format("comparing a patch with the ready-made map took {} us, {} parts", us, parts.size()));
+    }
+    if (now - told > 30000) {
+        told = now;
+        log::write("nav", std::format("ready-made map: {} patches compared, {} things found", patches, found));
+    }
+    if (changed.empty()) return;
+    const std::vector<uint64_t> columns(changed.begin(), changed.end());
+    log::write("nav", std::format("ready-made map differs: {} missing, {} back, {} new or moved, {} squares looked at again;{}", gone, back, fresh, columns.size(), names));
+    g_grid.forget_columns(columns);
+    forget_big(columns);
     g_map_cleared = true;
     ++g_remapped;
 }
@@ -2415,7 +2735,10 @@ bool look_past_crates(const Me& m, bool first = false) {
     if (m.riding) return false;
     std::vector<uint64_t> columns;
     for (const auto& t : g_things) {
-        if (t.breakable && still_there(t) && engine::is_a(engine::resolve(t.ref), kSmashable)) columns.insert(columns.end(), t.columns.begin(), t.columns.end());
+        if (t.breakable && still_there(t) && engine::is_a(engine::resolve(t.ref), kSmashable)) {
+            columns.insert(columns.end(), t.columns.begin(), t.columns.end());
+            for (uint32_t i : t.made) columns.insert(columns.end(), g_ready.map->things[i].columns.begin(), g_ready.map->things[i].columns.end());
+        }
     }
     if (columns.empty()) return false;
     for (Obj a : engine::actors_of_class(m.pawn, kSmashable)) {
@@ -2479,13 +2802,15 @@ std::string crate_name(engine::Ref r) {
 // round, so it went through all of that and led to the foot of the shelf (2026-12-27). A search that ends with
 // nothing and left ground out past its range looks again over the widest one. The target it did that for keeps it:
 // planning again every few seconds would go through the near ground first each time.
-constexpr double kWidestRange = 20000;
+// With a ready-made map the whole level is known: the way to a mark 414 m off in Stone Wave Cliffs is 748 m long
+// (2026-12-29).
+double widest_range() { return g_grid.ready() ? 100000 : 20000; }
 P3 g_wide_goal{1e18, 0, 0};
 bool widen_search(const Me& m) {
-    if (g_plan_request.max_range >= kWidestRange || !g_plan.clipped() || wheel_under(m) || raft_under(m)) return false;
-    log::write("nav", std::format("nothing within {:.0f} m, {} expansions; looking up to {:.0f} m off", g_plan_request.max_range / 100, g_plan.expansions(), kWidestRange / 100));
+    if (g_plan_request.max_range >= widest_range() || !g_plan.clipped() || wheel_under(m) || raft_under(m)) return false;
+    log::write("nav", std::format("nothing within {:.0f} m, {} expansions; looking up to {:.0f} m off", g_plan_request.max_range / 100, g_plan.expansions(), widest_range() / 100));
     g_wide_goal = g_plan_request.goal;
-    g_plan_request.max_range = kWidestRange;
+    g_plan_request.max_range = widest_range();
     g_plan_request.start = p3(m.feet);
     g_plan_request.grounded = !m.falling && !m.custom;
     // Along the way, like a search out of time: the route as far as it goes isn't kept waiting for it.
@@ -2538,12 +2863,13 @@ void start_plan(const Me& m, const Vec3& target) {
     if (!shape && !g_r.point) set_character_goal(r, engine::resolve(g_r.target));
     // Far enough to reach the target, with room to go round: a grapple point 96 m off was beyond the
     // fixed 80 m, and the route stopped at that edge with "no full route" (Lumière, 2026-12-12).
-    r.max_range = std::clamp(flat(m.feet, r.goal) + 3000, r.max_range, kWidestRange);
-    if (flat(g_wide_goal, r.goal) < 200 && std::fabs(g_wide_goal.z - r.goal.z) < 150) r.max_range = kWidestRange;
+    r.max_range = std::clamp(flat(m.feet, r.goal) + 3000, r.max_range, widest_range());
+    if (flat(g_wide_goal, r.goal) < 200 && std::fabs(g_wide_goal.z - r.goal.z) < 150) r.max_range = widest_range();
     // The range reaches round the goal too (PlanRequest::in_range), so up to twice the ground: the range
     // round the start alone took 36,000 steps to search through (Flying Waters, 2026-12-20). The time
     // limit still holds; past it the search goes on along the way.
-    r.max_expansions = 120000;
+    r.max_expansions = g_grid.ready() ? 1000000 : 120000;
+    skip_bare(r);
     // Where people stand right now: gone round if there's a way. Not the one being walked to.
     std::vector<core::P3> feet;
     for (Obj a : people(m)) {
@@ -2699,7 +3025,7 @@ void adopt_route(const Me& m, const Vec3& target, core::PlanStatus st) {
     for (const auto& w : g_past.blocker.p ? g_past.route : g_plan.route()) pts += std::format(" {}({:.0f} {:.0f} {:.0f})", core::move_id(w.move), w.pos.x, w.pos.y, w.pos.z);
     log::write("nav", std::format("route {} in {} ms, {} expansions, {} world queries, {} columns mapped:{}", core::status_id(st),
                                   now_ms() - g_plan_started, g_plan.expansions(), g_plan_queries, g_grid.column_count(), pts));
-    if (const std::string costs = check_costs(); !costs.empty() && now_ms() - g_plan_started > 1000) log::write("nav", "the search's time: " + costs);
+    if (const std::string costs = check_costs(g_check_cost); !costs.empty() && now_ms() - g_plan_started > 1000) log::write("nav", "the search's time: " + costs);
     g_check_cost = {};
     if (g_narrow_count > 0) {
         log::write("nav", std::format("too narrow for the body: {} steps the thin lines allowed:{}{}", g_narrow_count, g_narrow_examples,
@@ -2857,7 +3183,7 @@ double left_of(const std::vector<core::Waypoint>& w, size_t from) {
 }
 
 bool scout_wanted(const Me& m, uint64_t searching) {
-    return !g_scout_off && searching > kScoutAfterMs && !g_plan_timer && !g_past.on && g_r.doubt.empty() && g_r.wps.empty() && !m.riding && !g_aloft &&
+    return !g_scout_off && !g_grid.made(g_grid.column_at(g_plan_request.goal)) && searching > kScoutAfterMs && !g_plan_timer && !g_past.on && g_r.doubt.empty() && g_r.wps.empty() && !m.riding && !g_aloft &&
            !m.falling && !m.custom && g_r.chase == petank::Stage::None && !race::counting() && !race::running() && !wheel_under(m) && !raft_under(m) &&
            g_plan.status() == core::PlanStatus::Searching && g_scout.stage() != core::Scout::Stage::None;
 }
@@ -3635,8 +3961,10 @@ void map_changed(const Me& m);
 // The ground a thing that moved was met on, and the ground where it is now.
 void forget_round(Obj a) {
     if (const auto it = g_thing_at.find(a.p); it != g_thing_at.end()) {
-        const auto& c = g_things[it->second].columns;
-        g_grid.forget_columns({c.begin(), c.end()});
+        const auto& t = g_things[it->second];
+        std::vector<uint64_t> c(t.columns.begin(), t.columns.end());
+        for (uint32_t i : t.made) c.insert(c.end(), g_ready.map->things[i].columns.begin(), g_ready.map->things[i].columns.end());
+        g_grid.forget_columns(c);
         forget_big({c.begin(), c.end()});
     }
     engine::Call b(a, "GetActorBounds");
@@ -5634,6 +5962,24 @@ void probe_level(const Me& m) {
         log::write("navprobe", std::format("climbable channel: {} of {} downward lines hit within 10 m{}{}", climb_hits, lines,
                                            names.empty() ? "" : ": ", names));
     }
+    // What it would cost to list what stands on a patch of ground, for comparing a remembered map with the level: 16 m
+    // patches round the player, 60 m of height.
+    {
+        size_t parts = 0, most = 0;
+        std::string named;
+        const auto t0 = Clock::now();
+        for (int ix = -1; ix <= 1; ++ix) {
+            for (int iy = -1; iy <= 1; ++iy) {
+                const auto in = engine::parts_in_box(m.pawn, {m.feet.x + ix * 1600, m.feet.y + iy * 1600, m.feet.z}, {800, 800, 3000});
+                parts += in.size();
+                most = std::max(most, in.size());
+                if (ix || iy) continue;
+                for (size_t i = 0; i < in.size() && i < 4; ++i) named += std::format(" {}.{}", engine::name(engine::outer(in[i])), engine::name(in[i]));
+            }
+        }
+        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count();
+        log::write("navprobe", std::format("listing 9 patches of 16 m took {} us: {} parts, {} in the fullest;{}", us, parts, most, named));
+    }
     for (const char* cls : {"BP_ShortJumper_C", "BP_GrapplePoint_C", "BP_GPE_Rope_C", "NavLinkProxy", "ALT_NavLink", "ALT_AutoLinker"}) {
         const auto found = engine::actors_of_class(m.pawn, cls);
         if (!found.empty()) log::write("navprobe", std::format("  {} x{}", cls, found.size()));
@@ -6028,7 +6374,7 @@ void start_point(engine::Vec3 at, std::string name, bool walk, std::optional<dou
 void stop() {
     if (g_planning && now_ms() - g_plan_started > 1000) {
         log::write("nav", std::format("search stopped after {} ms, {} expansions, {} columns mapped, {} things looked through riding; its time: {}",
-                                      now_ms() - g_plan_started, g_plan.expansions(), g_grid.column_count(), g_ride_through.size(), check_costs()));
+                                      now_ms() - g_plan_started, g_plan.expansions(), g_grid.column_count(), g_ride_through.size(), check_costs(g_check_cost)));
     }
     if (g_r.active) release_controls();
     input::arm_jump_hold(false);
@@ -6110,6 +6456,7 @@ void map_afresh(const Me& m) {
     g_grid.clear();
     forget_things();
     forget_other_map();
+    g_ready.on = false;  // compared afresh, from the next look on
     forget_beyond();
     map_changed(m);
 }
@@ -6499,6 +6846,8 @@ void frame() {
     }
     engine::set_stage("nav: things on the map");
     if (slow_tick) things_frame(*m);
+    engine::set_stage("nav: ready-made map");
+    if (slow_tick) ready_frame(*m);
     engine::set_stage("nav: walked ground");
     if (slow_tick) trail_frame(*m);
     engine::set_stage("nav: survey");
@@ -6751,6 +7100,7 @@ std::vector<TraversalPoint> traversal_points(const Body& b) {
     };
     for (const auto& l : g_links) {
         if (l.link.move == Move::Door || l.link.move == Move::Ride || l.link.move == Move::Platform) continue;  // explore has these of its own
+        if (!l.far.empty()) continue;
         Vec3 at{l.link.from.x, l.link.from.y, l.link.from.z};
         if (l.link.move == Move::Grapple) {
             // Only from its take-off side: nearer the throw area than the landing spot. Grapples

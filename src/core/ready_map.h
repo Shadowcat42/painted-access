@@ -1,0 +1,95 @@
+#pragma once
+// A level's map made beforehand from the game's files (dev tools, docs/navigation.md "Ready-made maps"): the ground, every checked
+// step and jump, and the solid things it was made from with the ground each one bears on. It lies under the map made in play
+// (NavGrid::set_ready): wherever the level turns out to differ, that ground is forgotten here and looked at in the game.
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "core/navgrid.h"
+
+namespace e33::core {
+
+// A placed thing's name, as the game and its files both have it: "actor.component".
+uint64_t thing_id(std::string_view actor, std::string_view part);
+
+// What a check that isn't a floor or a step was asked, to the centimetre.
+enum class Fact : uint8_t { Clear, Sweep, Climbable, Ground, Floor };
+uint64_t fact_key(Fact kind, const P3& a, const P3& b, double r = 0, double h = 0);
+
+class ReadyMap {
+public:
+    static constexpr double kPatch = 1600;  // the patches it's compared with the game in, cm
+
+    std::string level;
+    MoveLimits limits;  // of the character it was made for; the curves aren't kept
+    // Made for this body, whatever it runs at: the ground and what stands on it are the same at any speed. The game holds
+    // the player to a walk for a moment as a level starts, and the walk key does for as long as they like.
+    bool fits(const MoveLimits& l) const;
+    bool same_speed(const MoveLimits& l) const;  // its jumps hold too
+
+    struct Column {
+        uint64_t key = 0;
+        std::vector<std::pair<float, float>> looked;
+        std::vector<Floor> floors;
+    };
+    struct Thing {
+        uint64_t id = 0;
+        bool placed = false;       // `at` is where the component is; not for many in one
+        P3 at;
+        std::vector<uint64_t> columns;  // whose floors, steps or jumps met it
+        std::vector<uint64_t> patches;  // where on it they did (patch_at)
+    };
+    // A grapple, a rope, a jump spot or a climbing wall one way across: the game only has those near the player.
+    struct Way {
+        std::string actor;
+        Move move = Move::Rope;
+        P3 from, to;
+        double radius = 100;
+        bool unsure = false;  // Link::unsure
+    };
+    std::vector<Way> ways;
+    // The height of the level's empty edges (sea bed), left out of the map: 0 if it has none. Ground at it with no column
+    // here isn't worth a search.
+    double bare = 0;
+    bool left_out(uint64_t column_key, double z) const { return bare != 0 && z > bare - 1 && z < bare + 1 && !column(column_key); }
+    static uint64_t patch_at(double x, double y);
+    static std::pair<int, int> patch_xy(uint64_t patch) { return {static_cast<int32_t>(patch >> 32), static_cast<int32_t>(patch & 0xFFFFFFFF)}; }
+
+    // Made in this order: columns first, then the rest; settle() once all is in.
+    void add_column(Column c) { columns_.push_back(std::move(c)); }
+    void add_edge(uint64_t a, uint64_t b, uint8_t kind, bool clear);
+    void add_try(const NavGrid::Try& t) { tries_.push_back(t); }
+    void add_fact(uint64_t key, float v) { facts_.push_back({key, v}); }
+    std::vector<Thing> things;
+    void settle();
+
+    const Column* column(uint64_t key) const;
+    int edge(uint64_t a, uint64_t b, uint8_t kind) const;  // -1 not known
+    const NavGrid::Try* tried(uint64_t a, uint64_t b, bool pillar) const;
+    const float* fact(uint64_t key) const;
+    size_t column_count() const { return columns_.size(); }
+    size_t edge_count() const { return edges_.size(); }
+    size_t fact_count() const { return facts_.size(); }
+    size_t try_count() const { return tries_.size(); }
+
+    std::string pack() const;
+    static std::optional<ReadyMap> read(std::string_view bytes);  // nothing if it's damaged or of another kind
+
+private:
+    std::vector<Column> columns_;  // by key
+    std::unordered_map<uint64_t, uint32_t> at_;
+    // A step in 8 bytes: both heights (20 bits each), how many columns over (6 and 6), kind, clear. By column, then value.
+    std::vector<std::pair<uint64_t, uint64_t>> loose_;  // column, step: until settle()
+    std::vector<uint64_t> edges_;
+    std::vector<uint32_t> edge_from_;  // columns_.size() + 1
+    std::vector<NavGrid::Try> tries_;  // by a, b, pillar
+    std::vector<std::pair<uint64_t, float>> facts_;  // by key
+};
+
+}  // namespace e33::core

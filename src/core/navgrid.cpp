@@ -1,5 +1,7 @@
 #include "core/navgrid.h"
 
+#include "core/ready_map.h"
+
 #include <numbers>
 #include <algorithm>
 #include <cmath>
@@ -44,6 +46,7 @@ constexpr double kCostHurdle = 1500;
 // off the platform onto Wipeout's last wheel it went on from 7 m to 9 m, into the hole in its middle (2026-12-29). Only
 // a cost, as nobody has measured how far it goes: another line or landing is taken where there is one.
 constexpr double kRollFall = 140, kRoll = 350, kCostRollOff = 600, kCostRollSide = 300;
+constexpr double kCostUnsure = 10000;  // a rope that may still be rolled up: 100 m
 constexpr double kCostPillar = 200;  // a hop from a pillar's top, over other sprint jumps
 // Passing a cell where someone stands; their footprint is about 3 cells across, so walking through
 // someone costs about a 9 m detour: a way round wins, and a crowd with no way round is still passed.
@@ -126,8 +129,89 @@ void NavGrid::clear() {
     edges_.clear();
     lines_.clear();
     edge_count_ = 0;
+    tries_.clear();
+    try_count_ = 0;
+    emptied_.clear();
     penalties_.clear();
+    if (ready_) set_ready(nullptr);
 }
+
+void NavGrid::set_ready(const ReadyMap* m) {
+    std::erase_if(cols_, [](const auto& c) { return c.second.made; });
+    ready_ = m;
+    own_.clear();
+    own_steps_.clear();
+    own_moves_.clear();
+    own_blocks_.clear();
+}
+
+bool NavGrid::made(uint64_t column) const { return ready_ && !own_.contains(column) && ready_->column(column); }
+
+void NavGrid::fill(ReadyMap& m) const {
+    for (const auto& [k, c] : cols_) {
+        ReadyMap::Column out;
+        out.key = k;
+        for (const auto& [b, t] : c.looked) out.looked.push_back({static_cast<float>(b), static_cast<float>(t)});
+        out.floors = c.fits;
+        m.add_column(std::move(out));
+    }
+    for (const auto& [k, list] : edges_) {
+        for (const Edge& e : list) m.add_edge(e.a, e.b, e.kind, e.clear);
+    }
+    for (const auto& [k, list] : tries_) {
+        for (const Try& t : list) m.add_try(t);
+    }
+    for (const auto& [k, v] : facts_) m.add_fact(k, v);
+}
+
+// Answers from the made map what it knows, where nothing near has changed; the rest goes to the game.
+class Recall final : public WorldOracle {
+public:
+    Recall(const NavGrid& g, WorldOracle& o) : g_(g), o_(o) {}
+    std::vector<Floor> floors(double x, double y, double top, double bottom) override {
+        const double mid = (top + bottom) / 2;
+        const float v = ask(Fact::Floor, {x, y, top}, {x, y, bottom}, 0, 0, [&] { return o_.floors(x, y, top, bottom).empty() ? 0.0f : 1.0f; });
+        // Whoever asks this way only wants to know if there's any (column() asks live()).
+        return v > 0 ? std::vector<Floor>{{mid}} : std::vector<Floor>{};
+    }
+    std::optional<double> ground(double x, double y, double top, double bottom) override {
+        constexpr float kNone = -1e18f;
+        const float v = ask(Fact::Ground, {x, y, top}, {x, y, bottom}, 0, 0, [&] { return static_cast<float>(o_.ground(x, y, top, bottom).value_or(kNone)); });
+        return v > kNone / 2 ? std::optional<double>(v) : std::nullopt;
+    }
+    bool clear(const P3& a, const P3& b) override {
+        return ask(Fact::Clear, a, b, 0, 0, [&] { return o_.clear(a, b) ? 1.0f : 0.0f; }) > 0;
+    }
+    bool sweep(const P3& a, const P3& b, double r, double h) override {
+        return ask(Fact::Sweep, a, b, r, h, [&] { return o_.sweep(a, b, r, h) ? 1.0f : 0.0f; }) > 0;
+    }
+    bool climbable(const P3& a, const P3& b) override {
+        return ask(Fact::Climbable, a, b, 0, 0, [&] { return o_.climbable(a, b) ? 1.0f : 0.0f; }) > 0;
+    }
+    bool out_of_time() override { return o_.out_of_time(); }
+    void too_narrow(const P3& a, const P3& b) override { o_.too_narrow(a, b); }
+    double crouch_half_height(const P3& feet) override { return o_.crouch_half_height(feet); }
+    WorldOracle& live() override { return o_.live(); }
+
+private:
+    bool changed(const P3& p) const {
+        const uint64_t c = g_.column_at(p);
+        return g_.own_moves_.contains(c) || g_.own_steps_.contains(c);
+    }
+    template <class Fn>
+    float ask(Fact kind, const P3& a, const P3& b, double r, double h, Fn game) {
+        const uint64_t k = fact_key(kind, a, b, r, h);
+        if (g_.ready_ && !changed(a) && !changed(b)) {
+            if (const float* v = g_.ready_->fact(k)) return *v;
+        }
+        if (!g_.noting_facts_) return game();
+        const auto [it, fresh] = g_.facts_.try_emplace(k, 0.0f);
+        if (fresh) it->second = game();
+        return it->second;
+    }
+    const NavGrid& g_;
+    WorldOracle& o_;
+};
 
 // The columns whose steps, and whose jumps and climbs, may have met something standing in `columns`: a step
 // starts next to what it met; a jump or a climb up to some 5 m off.
@@ -143,6 +227,55 @@ static void moves_near(const std::vector<uint64_t>& columns, std::unordered_set<
     }
 }
 
+// Jumps at the limit look at ground up to some 10 m from where they start: the run-up behind, the flight, what's run on
+// over. By blocks of that size: a try goes if its block or one next to it holds a changed column.
+constexpr int kTryBlock = 20;
+static uint64_t try_block(uint64_t column, int dx = 0, int dy = 0) {
+    const auto down = [](int v) { return v >= 0 ? v / kTryBlock : -((-v + kTryBlock - 1) / kTryBlock); };
+    return column_key(down(static_cast<int32_t>(column >> 32)) + dx, down(static_cast<int32_t>(column & 0xFFFFFFFF)) + dy);
+}
+static std::unordered_set<uint64_t> blocks_round(const std::vector<uint64_t>& columns) {
+    std::unordered_set<uint64_t> held, out;
+    for (uint64_t c : columns) {
+        if (!held.insert(try_block(c)).second) continue;
+        for (int x = -1; x <= 1; ++x) {
+            for (int y = -1; y <= 1; ++y) out.insert(try_block(c, x, y));
+        }
+    }
+    return out;
+}
+
+void NavGrid::forget_tries(const std::vector<uint64_t>& columns) {
+    if (tries_.empty() || columns.empty()) return;
+    const auto blocks = blocks_round(columns);
+    std::erase_if(tries_, [&](const auto& t) {
+        if (!blocks.contains(try_block(t.first))) return false;
+        try_count_ -= t.second.size();
+        return true;
+    });
+}
+
+const NavGrid::Try* NavGrid::tried(uint64_t a, uint64_t b, bool pillar) const {
+    const uint64_t column = key_column(a);
+    if (const auto it = tries_.find(column); it != tries_.end()) {
+        for (const Try& t : it->second) {
+            if (t.a == a && t.b == b && t.pillar == pillar) return &t;
+        }
+    }
+    if (own_blocks_.contains(try_block(column))) return nullptr;
+    if (base_) return base_->tried(a, b, pillar);
+    return ready_ && ready_->same_speed(s_.limits) ? ready_->tried(a, b, pillar) : nullptr;  // jumps go by the speed
+}
+
+void NavGrid::set_tried(const Try& t) {
+    if (try_count_ > 300000) {
+        tries_.clear();
+        try_count_ = 0;
+    }
+    tries_[key_column(t.a)].push_back(t);
+    ++try_count_;
+}
+
 void NavGrid::over(const NavGrid& base, const std::vector<uint64_t>& columns) {
     *this = NavGrid(base.s_);
     base_ = &base;
@@ -154,11 +287,41 @@ void NavGrid::over(const NavGrid& base, const std::vector<uint64_t>& columns) {
     people_ = base.people_;
     own_.insert(columns.begin(), columns.end());
     moves_near(columns, own_steps_, own_moves_);
+    own_blocks_ = blocks_round(columns);
 }
 
 const NavGrid::Column* NavGrid::find_column(uint64_t key) const {
     if (const auto it = cols_.find(key); it != cols_.end()) return &it->second;
-    return base_ && !own_.contains(key) ? base_->find_column(key) : nullptr;
+    if (own_.contains(key)) return nullptr;
+    if (base_) return base_->find_column(key);
+    const ReadyMap::Column* c = ready_ ? ready_->column(key) : nullptr;
+    if (!c) return nullptr;
+    Column& mine = cols_[key];
+    mine.made = true;
+    mine.fits = c->floors;
+    for (const Floor& f : c->floors) mine.floors.push_back(f.z);
+    for (const auto& [b, t] : c->looked) mine.looked.push_back({b, t});
+    return &mine;
+}
+
+std::string NavGrid::raw() const {
+    std::string out;
+    const auto put = [&](auto v) { out.append(reinterpret_cast<const char*>(&v), sizeof v); };
+    put(static_cast<uint32_t>(std::count_if(cols_.begin(), cols_.end(), [](const auto& c) { return !c.second.made; })));
+    put(static_cast<uint32_t>(edge_count_));
+    for (const auto& [k, c] : cols_) {
+        if (c.made) continue;
+        put(static_cast<int32_t>(k >> 32));
+        put(static_cast<int32_t>(k & 0xFFFFFFFF));
+        put(static_cast<uint16_t>(c.looked.size()));
+        put(static_cast<uint16_t>(c.fits.size()));
+        for (const auto& [b, t] : c.looked) put(static_cast<float>(b)), put(static_cast<float>(t));
+        for (const Floor& f : c.fits) put(static_cast<float>(f.z)), put(static_cast<float>(f.dx)), put(static_cast<float>(f.dy));
+    }
+    for (const auto& [k, list] : edges_) {
+        for (const Edge& e : list) put(e.a), put(e.b), put(e.kind), put(static_cast<uint8_t>(e.clear));
+    }
+    return out;
 }
 
 void NavGrid::add_trail(const P3& a, const P3& b) {
@@ -192,7 +355,11 @@ const std::vector<NavGrid::Trod>* NavGrid::trail_at(int ix, int iy) const {
 }
 
 void NavGrid::forget_empty() {
-    std::erase_if(cols_, [](const auto& c) { return c.second.floors.empty(); });
+    std::erase_if(cols_, [&](const auto& c) {
+        if (!c.second.floors.empty() || c.second.made) return false;
+        emptied_.insert(c.first);
+        return true;
+    });
 }
 
 int NavGrid::cell_of(double v) const { return static_cast<int>(std::floor(v / s_.cell)); }
@@ -383,6 +550,7 @@ P3 NavGrid::column_centre(uint64_t c) const {
 void NavGrid::forget_columns(const std::vector<uint64_t>& columns) {
     std::unordered_set<uint64_t> near, far;
     for (uint64_t c : columns) cols_.erase(c);
+    forget_tries(columns);
     moves_near(columns, near, far);
     for (uint64_t c : near) {
         const auto it = edges_.find(c);
@@ -393,6 +561,12 @@ void NavGrid::forget_columns(const std::vector<uint64_t>& columns) {
     for (uint64_t c : far) {
         const auto it = edges_.find(c);
         if (it != edges_.end()) edge_count_ -= std::erase_if(it->second, [](const Edge& e) { return e.kind != kEdgeWalk; });
+    }
+    if (ready_) {
+        own_.insert(columns.begin(), columns.end());
+        own_steps_.merge(near);
+        own_moves_.merge(far);
+        own_blocks_.merge(blocks_round(columns));
     }
     lines_.clear();
 }
@@ -446,16 +620,18 @@ std::vector<int> NavGrid::links_near(const P3& p, double radius) const {
 
 const std::vector<double>& NavGrid::column(WorldOracle& o, int ix, int iy, double ref_z) {
     const double top = ref_z + s_.band_up, bottom = ref_z - s_.band_down;
-    auto [it, fresh] = cols_.try_emplace(column_key(ix, iy));
+    const uint64_t key = column_key(ix, iy);
+    if (ready_) find_column(key);
+    auto [it, fresh] = cols_.try_emplace(key);
     Column& c = it->second;
-    if (fresh && base_ && !own_.contains(it->first)) {
-        if (const Column* known = base_->find_column(it->first)) {
+    if (fresh && base_ && !own_.contains(key)) {
+        if (const Column* known = base_->find_column(key)) {
             c = *known;
             fresh = false;
         }
     }
     auto add = [&](double t, double b) {
-        for (const Floor& f : o.floors(centre(ix), centre(iy), t, b)) {
+        for (const Floor& f : o.live().floors(centre(ix), centre(iy), t, b)) {
             if (std::none_of(c.floors.begin(), c.floors.end(), [&](double g) { return std::fabs(g - f.z) < 5; })) {
                 c.floors.push_back(f.z);
                 c.fits.push_back(f);
@@ -465,6 +641,8 @@ const std::vector<double>& NavGrid::column(WorldOracle& o, int ix, int iy, doubl
     if (fresh) {
         c.looked.push_back({bottom, top});
         add(top, bottom);
+        // It has loaded since: a jump that found nothing to land or run on over there may work now.
+        if (emptied_.erase(it->first) && !c.floors.empty()) forget_tries({it->first});
         return c.floors;
     }
     for (const auto& [b, t] : c.looked) {
@@ -515,8 +693,8 @@ int NavGrid::edge(uint64_t a, uint64_t b, uint8_t kind) const {
         }
     }
     // Not the long straight legs: they may pass anywhere.
-    if (!base_ || kind == kEdgeLine || own_steps_.contains(column) || (kind != kEdgeWalk && own_moves_.contains(column))) return -1;
-    return base_->edge(a, b, kind);
+    if ((!base_ && !ready_) || kind == kEdgeLine || own_steps_.contains(column) || (kind != kEdgeWalk && own_moves_.contains(column))) return -1;
+    return base_ ? base_->edge(a, b, kind) : ready_->edge(a, b, kind);
 }
 
 // Not all of them: that was done at 600,000, which the search and the survey fill together in a big level. A route
@@ -730,6 +908,14 @@ void Planner::give_up() {
 
 void Planner::push(uint64_t from, int ix, int iy, double z, Move m, double cost, double drop, int link, bool over,
                    bool standing, const Link* door, const P3* trod) {
+    if (noting_) {
+        noting_->works = true;
+        noting_->climb = push_climb_;
+        noting_->move = m;
+        noting_->cost = cost;
+        noting_->runup = push_runup_;
+        noting_->middle = push_middle_;
+    }
     const Node& f = nodes_.at(from);
     Node cand;
     cand.ix = ix;
@@ -1082,8 +1268,41 @@ void Planner::limit_jumps(WorldOracle& o, uint64_t key) {
         const double len = std::hypot(double(x), double(y));
         // Over the edge that way, not along the ground.
         if (level(grid_->cell_of(a.x + x / len * s.cell), grid_->cell_of(a.y + y / len * s.cell))) continue;
-        if (limit_jump(o, key, n, a, jx, jy, land) || ++tries >= 4) return;
+        if (try_once(o, key, n, a, jx, jy, land, false) || ++tries >= 4) return;
     }
+}
+
+bool Planner::try_once(WorldOracle& o, uint64_t key, const Node& n, const P3& a, int jx, int jy, double land, bool pillar) {
+    const uint64_t kb = node_key(jx, jy, land);
+    if (const auto* known = grid_->tried(key, kb, pillar)) {
+        if (!known->works) return false;
+        const NavGrid::Try t = *known;
+        push_climb_ = t.climb;
+        push_runup_ = t.runup;
+        push_middle_ = t.middle;
+        push(key, jx, jy, land, t.move, t.cost, 0, -1);
+        push_climb_ = false;
+        push_runup_ = push_middle_ = 0;
+        return true;
+    }
+    NavGrid::Try t{key, kb, pillar, false};
+    felt_.clear();
+    noting_ = &t;
+    const bool works = pillar ? hop(o, key, n, a, jx, jy, land, kCostPillar) : limit_jump(o, key, n, a, jx, jy, land);
+    noting_ = nullptr;
+    grid_->set_tried(t);
+    return works;
+}
+
+bool Planner::floor_along(WorldOracle& o, const P3& a, double ux, double uy, double along, double z) {
+    for (const auto& [at, there] : felt_) {
+        if (std::fabs(at.first - along) < 0.01 && at.second == z) return there;
+    }
+    const double step = grid_->settings().limits.step_height;
+    const auto fl = o.floors(a.x + ux * along, a.y + uy * along, z + step, z - step);
+    const bool there = std::any_of(fl.begin(), fl.end(), [&](const Floor& f) { return std::fabs(f.z - z) <= step; });
+    felt_.push_back({{along, z}, there});
+    return there;
 }
 
 bool Planner::limit_jump(WorldOracle& o, uint64_t key, const Node& n, const P3& a, int jx, int jy, double land) {
@@ -1103,10 +1322,7 @@ bool Planner::limit_jump(WorldOracle& o, uint64_t key, const Node& n, const P3& 
     }
     const double top = std::min(L.sprint_speed, speed_after(L, room)), most = top * *t * kLimitMargin;
     if (dist - 2 * s.cell + s.takeoff_early - L.air_mantle_reach > most) return false;
-    auto floor_at = [&](double along, double z) {
-        const auto fl = o.floors(a.x + ux * along, a.y + uy * along, z + L.step_height, z - L.step_height);
-        return std::any_of(fl.begin(), fl.end(), [&](const Floor& f) { return std::fabs(f.z - z) <= L.step_height; });
-    };
+    auto floor_at = [&](double along, double z) { return floor_along(o, a, ux, uy, along, z); };
     // The gap from edge to edge, 10 cm at a time.
     double from = 0, to = dist;
     for (double d = 10; d <= s.cell && floor_at(d, n.z); d += 10) from = d;
@@ -1149,10 +1365,7 @@ bool Planner::hop(WorldOracle& o, uint64_t key, const Node& n, const P3& a, int 
     const double dist = flat_distance(a, b), ux = (b.x - a.x) / dist, uy = (b.y - a.y) / dist;
     const auto down = jump_time(L, land - n.z);
     if (!down || dist - s.cell > L.sprint_speed * *down) return false;
-    auto floor_at = [&](double along, double z) {
-        const auto fl = o.floors(a.x + ux * along, a.y + uy * along, z + L.step_height, z - L.step_height);
-        return std::any_of(fl.begin(), fl.end(), [&](const Floor& f) { return std::fabs(f.z - z) <= L.step_height; });
-    };
+    auto floor_at = [&](double along, double z) { return floor_along(o, a, ux, uy, along, z); };
     double from = 0, to = dist;
     for (double d = 10; d <= s.cell && floor_at(d, n.z); d += 10) from = d;
     while (to - 10 > from && floor_at(to - 10, land)) to -= 10;
@@ -1227,7 +1440,7 @@ void Planner::pillar_hops(WorldOracle& o, uint64_t key) {
                 for (const double z : grid_->column(o, cx, cy, n.z)) step = step || (z < n.z + L.step_height && z > n.z - 150);
             }
             if (!gap || step) continue;
-            hop(o, key, n, a, jx, jy, f, kCostPillar);
+            try_once(o, key, n, a, jx, jy, f, true);
             if (++tries >= 8) return;
         }
     }
@@ -1575,7 +1788,7 @@ void Planner::expand(WorldOracle& o, uint64_t key) {
         // onto counts as ground, but the body stops half a metre short of its middle: 4.9 m off a grapple that's offered
         // from 4.4, autowalk stood there and guide said "Now" (Lumière, 2026-12-28). A hop onto that ledge got there.
         const bool rim = l.move == Move::Grapple && l.radius > 2 * kRim && flat_distance(a, l.from) > l.radius - kRim;
-        push(key, jx, jy, z, l.move, dist + kCostLink + (rim ? kCostRim : 0), 0, l.id, false, false, &l);
+        push(key, jx, jy, z, l.move, dist + kCostLink + (rim ? kCostRim : 0) + (l.unsure ? kCostUnsure : 0), 0, l.id, false, false, &l);
     }
 }
 
@@ -1673,6 +1886,12 @@ bool Planner::smooth_step(WorldOracle& o) {
 }
 
 PlanStatus Planner::run(WorldOracle& o) {
+    if (!grid_ || (!grid_->ready_ && !grid_->noting_facts_)) return search(o);
+    Recall r(*grid_, o);
+    return search(r);
+}
+
+PlanStatus Planner::search(WorldOracle& o) {
     if (status_ != PlanStatus::Searching || !grid_) return status_;
     if (smoothing_) {
         if (!smooth_step(o)) return status_;
@@ -1730,7 +1949,7 @@ PlanStatus Planner::run(WorldOracle& o) {
         // Across by the plain distance: the weighted estimate made the goal 1.3 times smaller.
         if (!req_.survey && flat_distance(p, req_.goal) <= req_.goal_radius && std::fabs(p.z - req_.goal.z) <= req_.goal_height) {
             finish(top.key, PlanStatus::Found);
-            return run(o);
+            return search(o);
         }
         if (++expansions_ > req_.max_expansions) {
             clipped_ = true;
@@ -1743,7 +1962,7 @@ PlanStatus Planner::run(WorldOracle& o) {
         return status_;
     }
     finish(best_, PlanStatus::Partial);
-    return run(o);
+    return search(o);
 }
 
 std::vector<Planner::Spot> Planner::spots(std::vector<std::pair<int, int>>& joined) const {

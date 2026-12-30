@@ -1756,6 +1756,52 @@ TEST_CASE("from a pillar's top the way on is a level hop, not a jump down and cl
     CHECK_FALSE(has_move(r, Move::Mantle));
 }
 
+TEST_CASE("a second survey remembers the jumps at the limit, and forgets them where something changed") {
+    // A ledge, a pillar to hop to, and ground past it; `far` is whether that ground is there.
+    bool far = true;
+    TestWorld w;
+    w.floors_at = [&](double x, double y) -> std::vector<double> {
+        if (y < -400 || y > 400) return {};
+        if (x < 0) return {0};
+        if (x > 280 && x < 400 && std::fabs(y - 25) < 60) return {-60};
+        return far && x > 680 && x < 1500 ? std::vector<double>{-60} : std::vector<double>{};
+    };
+    auto s = this_game();
+    s.limits.air_mantle_reach = 70;
+    auto survey = [&](NavGrid& g) {
+        PlanRequest r;
+        r.start = {-500, 25, 0};
+        r.survey = true;
+        r.max_range = 2000;
+        Planner p;
+        p.start(g, r);
+        const int before = w.total;
+        while (p.run(w) == PlanStatus::Searching) {}
+        const auto at = p.reached({1000, 25, -60}, 100, 50);
+        return std::tuple{w.total - before, p.expansions(), at ? at->cost : -1.0};
+    };
+    NavGrid g(s);
+    const auto [checks, places, cost] = survey(g);
+    REQUIRE(cost > 0);
+    const auto [checks2, places2, cost2] = survey(g);
+    CHECK(checks2 * 10 < checks);
+    CHECK(places2 == places);
+    CHECK(cost2 == cost);
+
+    // The far ground goes: only its columns are named, and the jumps onto it go with them.
+    far = false;
+    std::vector<uint64_t> gone;
+    for (double x = 650; x <= 1550; x += 50) {
+        for (double y = -425; y <= 425; y += 50) gone.push_back(g.column_at({x, y, 0}));
+    }
+    g.forget_columns(gone);
+    CHECK(std::get<2>(survey(g)) < 0);
+    // It loads again: the empty columns are asked again, and the jumps that failed over them too.
+    far = true;
+    g.forget_empty();
+    CHECK(std::get<2>(survey(g)) == cost);
+}
+
 TEST_CASE("steering in the air brings a jump down on the middle of a small landing") {
     const auto l = this_game().limits;
     for (const double fps : {30.0, 60.0}) {

@@ -7,6 +7,7 @@
 #include <MinHook.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <atomic>
 #include <chrono>
@@ -1904,6 +1905,23 @@ std::vector<Obj> Overlap::at(const Vec3& centre, double radius, double half_heig
     if (!call_.invoke()) return {};
     buf = call_.array("OutActors");
     return call_.obj_array("OutActors");
+}
+
+std::vector<Obj> parts_in_box(Obj ctx, const Vec3& centre, const Vec3& extent) {
+    static ArrayBuffer buf;  // handed back each call, as in actor_query
+    static std::array<uint8_t, 32> kinds = [] {
+        std::array<uint8_t, 32> k{};
+        for (size_t i = 0; i < k.size(); ++i) k[i] = static_cast<uint8_t>(i);
+        return k;
+    }();
+    Call c = Call::on_class("KismetSystemLibrary", "BoxOverlapComponents");
+    if (!c) return {};
+    c.obj_arg("WorldContextObject", ctx).vec_arg("BoxPos", centre).vec_arg("Extent", extent)
+        .array_arg("ObjectTypes", ArrayBuffer{kinds.data(), static_cast<int32_t>(kinds.size()), static_cast<int32_t>(kinds.size())})
+        .array_arg("OutComponents", buf);
+    if (!c.invoke()) return {};
+    buf = c.array("OutComponents");
+    return c.obj_array("OutComponents");
 }
 
 std::vector<Obj> components_of(Obj actor, std::string_view cls_name) {

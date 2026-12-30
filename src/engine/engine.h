@@ -290,6 +290,8 @@ private:
     Call call_;
     uint8_t type_;
 };
+// Every solid or overlapping part, of any kind of collision, that touches an upright box (half sizes in `extent`).
+std::vector<Obj> parts_in_box(Obj world_context, const Vec3& centre, const Vec3& extent);
 // An actor's components of a class or its subclasses (K2_GetComponentsByClass).
 std::vector<Obj> components_of(Obj actor, std::string_view cls);
 

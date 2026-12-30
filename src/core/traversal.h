@@ -50,6 +50,7 @@ struct MoveLimits {
     double kill_time = 5;             // KillTime, seconds
     // EnableKillDetection: off (as in every level so far), no fall resets the player, however long.
     bool falls_reset = true;
+    bool operator==(const MoveLimits&) const = default;
 };
 
 // How high a jump with the button held long enough rises, in cm.

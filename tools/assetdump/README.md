@@ -38,6 +38,7 @@ bytes; it takes a few minutes and lists the matching paths:
 dotnet run -c Release --project tools/assetdump -- grep WBP_Subtitle [path filter...]
 # the ground's heights in a box, for the maps listed in a file; with "holes", only the squares cut out of it
 dotnet run -c Release --project tools/assetdump -- land maps.txt x0 x1 y0 y1 [holes]
+dotnet run -c Release --project tools/assetdump -- solid <out dir> <map path>   # everything solid in a level (Solid.cs); ropes, grapples and the like in points.tsv; "-" and @list: only check many
 ```
 
 Then read a Blueprint's functions as pseudo-code:

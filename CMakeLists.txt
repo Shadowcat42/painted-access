@@ -46,6 +46,7 @@ add_library(e33core STATIC
     src/core/level_north.cpp
     src/core/traversal.cpp
     src/core/navgrid.cpp
+    src/core/ready_map.cpp
     src/core/scout.cpp
     src/core/moving.cpp
     src/core/tile_grid.cpp
@@ -85,6 +86,7 @@ add_executable(e33core_tests
     tests/test_input.cpp
     tests/test_sony_pad.cpp
     tests/test_nav.cpp
+    tests/test_ready.cpp
     tests/test_ascent.cpp
     tests/test_class_index.cpp
     tests/test_key_rows.cpp
@@ -157,6 +159,7 @@ add_library(paintedaccess SHARED
     src/ui/volley.cpp
     src/ui/race.cpp
     src/ui/nav_route.cpp
+    src/ui/ready_file.cpp
     src/ui/explore.cpp
     src/ui/places.cpp
     src/ui/assists.cpp

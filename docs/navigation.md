@@ -597,6 +597,23 @@ straight distance, so the player tried one after another and never picked the re
   arena, 73 m, during a survey that ran for 214 s, and until a new one was well on its way, people 58 to 147 m away came
   before Limonsol at 18 m. Until the new one gets anywhere the list goes by straight distance.
 
+### A second look at known ground (2026-12-29, not tried in the game yet)
+
+Surveys on ground already mapped still took 74 to 125 s at Stone Wave Cliffs. Offline, the same survey made twice asked the
+world 64 to 76% as much the second time, nearly all of it `limit_jumps` and `pillar_hops` feeling for rims 10 cm at a time.
+Those tries are now kept in the map (`NavGrid::Try`), and one try's rims are felt for once, not twice. Same places at the same
+cost, collision checks (12,000 places at most, 60 m; `assets/levels/twice.inc`):
+
+| Copy | First, before | First, now | Second, before | Second, now |
+|---|---|---|---|---|
+| Esquie's Nest | 1,623,106 | 1,188,011 | 1,227,945 | 61,481 |
+| Yellow Harvest | 2,599,328 | 1,834,493 | 1,897,353 | 47,390 |
+| Stone Wave Cliffs | 1,409,099 | 1,092,628 | 895,254 | 30,981 |
+
+A try is dropped when a column changes in its 10 m block or one next to it, when the movement limits change, and when ground
+loads where a column was empty. Log: "the survey's time" after each survey; "listing 9 patches" once a level, which times what
+comparing a map kept on disk would cost.
+
 ### Keeping the map true (2026-12-20, not tried in the game yet)
 
 After the Curator's training the manor's exit was "no way found" from 5 metres: an invisible wall in
@@ -1446,6 +1463,140 @@ rising. Two causes:
 - The sprint jump was pressed as the feet left the edge: falling began 33 ms after the press. It happened again with
   the jump assist. The game ran at 30 frames a second, 21 cm a frame at a sprint, and looked 30 cm ahead.
   `takeoff_lead` now looks two frames' run ahead when that's more. Not tried yet.
+
+### Exact copies of whole levels (2026-12-29)
+
+`assetdump solid` (`tools/assetdump/Solid.cs`) reads a whole level's collision as the game has it, with no hand-set box and no
+list of names. Stone Wave Cliffs takes 13 s, all 65 levels 4.5 minutes, none failing. What the scripts below it replaces got wrong:
+
+- Things left out by name: anything with "foliage" in it, so 842 solid lanterns at Stone Wave Cliffs.
+- Blueprint defaults looked up in one Blueprint only, not its parents. `Solid.cs` follows the templates all the way.
+- Whether a thing blocks was guessed from the word "NoCollision". Now the profile is looked up in the game's own settings
+  (`DefaultEngine.ini`) and asked whether it blocks a Pawn. A mesh set to its default collision uses the mesh's own.
+- Capsules, balls, plain boxes and volumes weren't placed at all.
+- Triangles were found by looking for bytes that seemed likely. Now by the fixed fields the engine writes round them.
+
+In the box of the old Stone Wave Cliffs copy that's 1,302 solid things more. Many meshes reported as "no shape" before really have
+none (`nordic_beach_rock_formation_lod0_uknnejkmw`): they are only drawn.
+
+Checked against the game's logs (`assets/levels/spots.cpp`, surfaces straight above and below; `centre.py`): of 2,365 floors
+measured at the middle of a square on four stretches of ground, 2 are more than 20 cm off, and both are places the player was, not
+floors (one standing against a rock, one 6 m up). The old copies had 7. Of 672 things the game's checks met in all logs, 649 are
+in the copies by name and the other 23 are the ground, which is read apart.
+
+Every run writes `report.txt`: what couldn't be read is counted there, not dropped. Known gaps: walls drawn along a curve
+(`BP_SplineInvisibleWall`, 129, only in the Monolith's climb), zones of the world map, a few broken hulls, and things hung on a
+socket. What the files can't tell: people, enemies and platforms on the move, what a player has already broken or opened, and
+which story layers are on (the layers are listed, but the story decides).
+
+A floor in the right place doesn't prove a route. For that, the test build writes its live map to
+`paintedaccess\dev_map_<level>.bin` after a survey (`dump_map`), and `assets/levels/live.cpp` asks the copy the same questions
+(`world.h`: the copy, asked the way `Probe` asks the game). Played 2026-12-29 at Stone Wave Cliffs, 100,379 squares:
+
+- squares exactly alike: 99.17%; floors in both: 99.26%, 592 only in the game, 282 only in the copy
+- walking steps with the same answer: 383,999 of 384,063 (99.98%). It was 99.92% until the copy knew the level's second low
+  passage: most of the rest was one rock beside it.
+- drops: 15,206 of 15,208 the same; jumps 11,969 of 11,971; climbs onto ledges all 7,358; small landings all 2,910; gap jumps 784 of 803.
+  13 of the 19 gap jumps that differ turn over when the edge is felt for 10 cm sooner or later
+
+Two things the older simulators lacked: simple shapes are full inside, so a line that starts in one hits at once (`solid.bin`);
+and characters' own capsules have to be left out, whatever their profile.
+
+The longest route of that play (from the entrance flag to a mark 414 m off) ended partial in the game after 28.8 and 40.5 s. On the
+copy (`route.cpp`, no limit on range or places): found, 748 m, with a drop, two grapples, two ropes and a climb. 121 s on unknown
+ground, 4.1 s on the map that made; 142,570 squares are 15.8 MB. Not walked in the game yet.
+
+Listing the solid parts of nine 16 m patches took 6.9 ms there (650 parts): cheap enough to compare a saved map with.
+
+### Ready-made maps (2026-12-29)
+
+`assets/levels/made.cpp` goes everywhere in a level on its exact copy and writes `<level>.map` (`core/ready_map.h`): floors, checked
+steps and jumps, every other check a second time round still asked (`NavGrid::note_facts`), and each solid thing with the ground it
+bears on. `dev/build.ps1 -Deploy` copies the maps to `paintedaccess\maps`; the installer doesn't have them yet.
+
+- `ui/ready_file.cpp` reads the level's file on its own thread. `ready_attach` puts it under the walking map (`NavGrid::set_ready`)
+  if it was made for this body. Zones that send the player back
+  are looked at in the game instead, and low passages once they've loaded (the map has them too: `solid` reads the crouch boxes; without
+  them the way to the mark below was 1,146 m long instead of 748). Nothing for Esquie.
+- `Recall` (navgrid.cpp) answers the planner from it. Ground forgotten on top of it (`forget_columns`) is asked of the game.
+- `ready_frame` compares one 16 m patch at a time, nearest first: parts by actor and component name. Not found twice, 3 s apart,
+  within 50 m: gone, and its ground is looked at in the game. Moved over 30 cm, or solid and not in the files: the same. Every
+  patch that close is compared again every 10 s. Farther than 50 m, missing says nothing: it may not be loaded.
+- A thing the map knows that unloads isn't taken for gone any more until it's found missing close by. In the play of 2026-12-29,
+  1,863 things "went" at once and their ground was mapped again.
+- With one in use, searches go up to 1 km and 1,000,000 places, and the quick look in big squares is skipped for a target on it.
+- Left out: untouched land, i.e. the one height most of a level's land has exactly, 10 m and more from anything shaped (80% of
+  Stone Wave Cliffs' land, the sea bed). Reached, it's mapped in play.
+- Not in it: doors, platforms and other things of the story as they are later. The files have the level as it starts.
+
+First play (Stone Wave Cliffs, 2026-12-29): the map was read in 1 s, the things in it were found by name (44,856 matches in 418
+patches), nothing differed. The long way to the mark "bonk" still came out partial, after 58.6 s and 3 million checks:
+
+- The game had 37, then 31, of the level's ropes, grapples and walls loaded; the last rope of the way wasn't. The offline test had
+  used a list pieced together from old logs. Now `assetdump solid` writes `points.tsv` (grapples, ropes, handholds, jump spots, doors:
+  the places agree with the game's log), the map holds them as ways across, and `add_far_links` gives the search those that aren't
+  loaded and are over 30 m off: as last seen this visit, or else as the level starts. A rope that starts rolled up costs 100 m more
+  the way it can't be used yet (`Link::unsure`). Link numbers now stay the same as things load and unload; they were places in a list,
+  and a route followed across a change could have meant another link.
+- With the way cut, the search went out over the sea bed the map leaves out, square by square in the game. The map now says at what
+  height that ground lies, and searches don't go onto it (`skip_bare`), unless the player or the goal is there.
+- Doors aren't known until they load: a closed one far off still looks like a wall.
+
+Second play, the same day, with those fixed: autowalk went the whole way to "bonk" (about 750 m: drop, grapple, rope, climb, grapple,
+rope). The route was found in 5.4 s, with 43 of the 50 ways across not loaded, and in 2.6 s when asked again after a battle; new
+routes along it took under 0.1 s. Three times it was held up at a step (47, 20 and 23 cm) and got on by jumping. One thing differed
+from the files (a free aim target that was gone). Frames over 16 ms were no more common than before the ready-made maps.
+
+Size: the first file was 35.5 MB. Now 4.4 (Esquie's Nest 3.0, Yellow Harvest 3.1), with the same ways to bonk, back and on to Flooded
+Buildings. `ReadyMap::pack` tells things by their place (a step goes to the second floor of the next square), in whole centimetres, and
+`ui/squeeze.h` compresses that with Windows' own LZMS. The maker rounds floors to the centimetre before anything is checked on them, so
+what the mod asks later is what was asked then. About a third of what's left is the keys of the other checks, 40 bits each: 32 would
+give a few wrong answers a search. The size goes with the ground that can be reached (12 to 13 bytes a square), not with the things on it.
+
+Second level, Flying Waters (2026-12-29, made in 99 s, 2.7 MB, not played yet): only things in no story layer, or in one that is
+`Activated` at the start by the level's file, go into a map (`layers_on` in `assets/levels/world2.h`). In each logged visit just
+those were on as the level loaded; the 14 area layers never were, `DL_Goblu_06DestroyedBoat` with its rocks over the Intact Mine's pillars among them. The way
+over the pillars to the chest at -115404 26064 10729 is found in 0.04 s: five sprint jumps and a drop. Of 73 spots the player
+stood on in the logs 71 are reached from there; the other two are where a battle had just ended, on ground closed off from
+the rest.
+
+First play there, the same evening (log `logs/paintedaccess-flyingwaters-ready-2026-12-29.log`): the map wasn't used at all. As the
+level started the game held the player to a walk (`MaxWalkSpeed` 175), and `ReadyMap::fits` wanted 350, so it was turned away for the
+whole visit; live, the search took 23 s for part of the way. Now the speed isn't asked for: ground is the same at any speed, and only
+its jumps are left alone while the speed differs (`same_speed`), so it also works with the walk key on. And the player had come in at
+-150675 35525 9090, which the map didn't have: down to the rest there's a way, back up there none, and the maker had only started from
+ropes, grapples, walls and the chest. `assetdump solid` now also writes arrival points (`BP_jRPG_MapSpawnPoint_C`, "spawn") and exits
+(`BP_jRPG_MapTeleportPoint_C`, "exit", the same boxes as the mod logs), and `made.cpp` starts from each arrival point and keeps out of
+exits as routes do. Without the exits the search went out behind the entrance, over the rocks and 90 m down onto an empty floor: 1.5
+million places in place of 40,000. Stone Wave Cliffs in the small format, the same evening: as before (bonk in 5.5 s, arrived everywhere).
+
+Story layers that go away: `BP_ConditionalDataLayersManager` switches layers by story flags as the level begins, after that log line. In
+the files a wall of giant mushrooms (`DL_Goblu_Conditional_DeactivatedAfterMaelleUnlock`) shuts the way on from Noco's Hut, and is gone
+once Maelle has joined. `assetdump solid` reads what each level's manager takes away ("goes away later" in report.txt), and such things
+are left out of the map: one still standing is new to the comparison within 50 m, and gone round. Kept in, it would cut the route for
+anyone past it, since what's far off isn't loaded to be found missing. Layers switched by other scripts aren't known.
+The same spot had a second one: `BP_InvisibleWall_NavModifier` with a condition (there the flag `NID_MaelleUnlock`) loses its collision
+once the condition is met. `solid` marks those "later" in things.tsv, and the map leaves them out too. Other solid things with a
+condition are named in report.txt.
+
+Checks on both remade maps (Flying Waters 3.5 MB, Cliffs 4.4 MB; installed 2026-12-29, not played yet): `assets/levels/joined.sh <level
+folder> <map>` asks for a route between every two arrival points: 56 of 56 and 90 of 90. From the entrance the player used, the pillar
+chest is 639 m off (0.7 s) and 71 of the 73 logged spots are reached.
+
+Played the same evening (`logs/paintedaccess-flyingwaters-ready2-2026-12-29.log`): the map is in use from the first second, the whole
+way to the pillar chest was found in 2.1 s and walked to the end, then on to Lumieran Streets. What held autowalk up was its own
+steering, fixed but not played yet:
+- Standing jump with floor right to the ledge's foot (-133525 23375; also -145125 35825): it waited for an edge that never comes.
+  Held still 0.3 s against it now counts as the edge (standing jumps and jumps that end in a climb only).
+- First pillar: a short run-up counted as done at the take-off itself, and the jump was pressed at 250 cm/s away from the gap.
+  `core::run_up_reached`, `core::moving_away`.
+- Wedged on a 47 degree rock (-139901 19463): pushes to either side and back for 0.5 s each, where there's ground, before the way is
+  looked for again (`start_nudges`).
+- Mantle at -145275 36025, 100 cm up: jumped 99 cm three times and the game never climbed; why isn't known. A ledge that failed now
+  costs extra itself, so another is taken.
+
+In the log: `ready-made map of ... read`, `the ready-made map is in use`, `ready-made map differs: ...` with names. Many missing
+things right after loading would mean the names or the loading distance aren't as assumed.
 
 ### Why the copies kept disagreeing with the game
 

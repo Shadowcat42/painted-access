@@ -15,8 +15,10 @@
 
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -108,7 +110,11 @@ public:
     // The body's half height while standing at `feet` if the game crouches the player there, or 0
     // where it doesn't (the standing capsule then). floors() applies it to its own room check.
     virtual double crouch_half_height(const P3& /*feet*/) { return 0; }
+    // The one that asks the game itself, for one that answers from memory first (Recall).
+    virtual WorldOracle& live() { return *this; }
 };
+
+class ReadyMap;
 
 // One of the game's own ways from one place to another. `from` is where the player starts it.
 struct Link {
@@ -117,6 +123,7 @@ struct Link {
     int id = 0;          // the caller's own number, handed back in route waypoints
     double radius = 100; // usable from anywhere this close to `from` (flat, and in height)
     bool shut = false;   // a closed door's way through: routes never take it, a survey looks past it
+    bool unsure = false; // a rope far off that starts rolled up, and may have been let down since: only if other ways are far longer
 };
 
 struct NavSettings {
@@ -139,7 +146,10 @@ class NavGrid {
 public:
     explicit NavGrid(const NavSettings& s = {});
     const NavSettings& settings() const { return s_; }
-    void set_limits(const MoveLimits& m) { s_.limits = m; }
+    void set_limits(const MoveLimits& m) {
+        if (!(m == s_.limits)) tries_.clear(), try_count_ = 0;
+        s_.limits = m;
+    }
     void set_home(const P3& p) { home_ = p; }
     size_t edge_count() const { return edge_count_; }
     void clear();
@@ -147,6 +157,16 @@ public:
     // them is gone. What it finds stays here: `base` keeps what really stands there. It reads `base` as it
     // goes, so `base` has to outlive it.
     void over(const NavGrid& base, const std::vector<uint64_t>& columns);
+    // A map made beforehand to lie under this one (core/ready_map.h): what isn't here is read from it, but for ground that
+    // was forgotten. It has to outlive this. Null: none. clear() takes it away too.
+    void set_ready(const ReadyMap* m);
+    const ReadyMap* ready() const { return ready_; }
+    // Whether the made map still holds for this column.
+    bool made(uint64_t column) const;
+    // Everything here into a made map, but for its things and limits; and what remembering it needs besides: with
+    // note_facts, each check that is neither a floor nor a step is written down as it's made.
+    void fill(ReadyMap& m) const;
+    void note_facts(bool on) { noting_facts_ = on; }
     // Something here changed or blocked the player: sample it afresh, and route around it a while.
     void forget_near(const P3& p, double radius);
     // The same for these columns only (column_at), and the steps and jumps that may have met what stood
@@ -195,16 +215,33 @@ public:
     // centre, or beside it for a floor against a wall. The centre if the column isn't sampled.
     P3 stand_at(int ix, int iy, double z) const;
     size_t column_count() const { return cols_.size(); }
+    // The whole map as plain bytes, for comparing with a copy of the level made from the game's files: counts, then
+    // columns (x, y, heights looked at, floors) and steps (from, to, kind, clear).
+    std::string raw() const;
 
     // Results of edge checks, by kind (walk, mantle, drop, jump), so a replan doesn't trace again.
     int edge(uint64_t a, uint64_t b, uint8_t kind) const;  // -1 unknown, 0 blocked, 1 clear
     void set_edge(uint64_t a, uint64_t b, uint8_t kind, bool clear);
+
+    // A jump at the limit or off a pillar that was tried, and what came of it. Each feels for both rims 10 cm at a time,
+    // some 50 checks: not kept, they were three quarters of a second survey's checks (2026-12-29).
+    struct Try {
+        uint64_t a, b;
+        bool pillar;
+        bool works;
+        bool climb = false;
+        Move move = Move::Jump;
+        double cost = 0, runup = 0, middle = 0;
+    };
+    const Try* tried(uint64_t a, uint64_t b, bool pillar) const;  // null: not yet
+    void set_tried(const Try& t);
 
 private:
     struct Column {
         std::vector<std::pair<double, double>> looked;  // the heights sampled so far, bottom to top, apart
         std::vector<double> floors;
         std::vector<Floor> fits;  // the same floors, with where the body fits
+        bool made = false;        // from the made map
     };
     struct Edge {
         uint64_t a, b;
@@ -219,11 +256,21 @@ private:
     NavSettings s_;
     const NavGrid* base_ = nullptr;                    // over(): what isn't here is read from it...
     std::unordered_set<uint64_t> own_, own_steps_, own_moves_;  // ...but not these columns, steps and jumps
-    std::unordered_map<uint64_t, Column> cols_;
+    const ReadyMap* ready_ = nullptr;  // under this one, as base_ is
+    bool noting_facts_ = false;
+    mutable std::unordered_map<uint64_t, float> facts_;  // noted, for fill()
+    friend class Recall;
+    friend class Planner;
+    mutable std::unordered_map<uint64_t, Column> cols_;  // the made map's are copied in as they're looked up
     // By the column they start in, so a change clears only the ones near it. The straight legs of smoothed
     // routes are long: kept apart, and dropped at any change (there are few).
     std::unordered_map<uint64_t, std::vector<Edge>> edges_, lines_;
     size_t edge_count_ = 0;
+    std::unordered_map<uint64_t, std::vector<Try>> tries_;  // by the column they start in
+    size_t try_count_ = 0;
+    std::unordered_set<uint64_t> emptied_;    // forgotten by forget_empty(): ground there now is new
+    std::unordered_set<uint64_t> own_blocks_;  // over(): where the base's tries don't count
+    void forget_tries(const std::vector<uint64_t>& columns);
     P3 home_{};  // where the last search began
     void drop_far_edges();
     std::vector<Link> links_;
@@ -390,7 +437,10 @@ struct PlanRequest {
     // only way to an enemy 65 m off went 120 m out past it, by a grapple point down into its pit, and a
     // range round the start alone ruled it out (Flying Waters, 2026-12-20).
     double max_range = 8000;
+    // Ground not to go onto, for making a map beforehand: a level's empty edges.
+    std::function<bool(const P3&)> leave_out;
     bool in_range(const P3& p) const {
+        if (leave_out && leave_out(p)) return false;
         return flat_distance(p, start) <= max_range || (!survey && flat_distance(p, goal) <= max_range);
     }
     size_t max_expansions = 40000;
@@ -501,6 +551,7 @@ private:
     double h(const Node& n) const;
     double closeness(const P3& p) const;  // for the partial route's end
     bool find_start(WorldOracle& o);
+    PlanStatus search(WorldOracle& o);
     void expand(WorldOracle& o, uint64_t key);
     void push(uint64_t from, int ix, int iy, double z, Move m, double cost, double drop, int link, bool over = false,
               bool standing = false, const Link* door = nullptr, const P3* trod = nullptr);
@@ -533,6 +584,12 @@ private:
     bool hop(WorldOracle& o, uint64_t key, const Node& n, const P3& a, int jx, int jy, double land, double extra);
     void pillar_hops(WorldOracle& o, uint64_t key);
     bool limit_jump(WorldOracle& o, uint64_t key, const Node& n, const P3& a, int jx, int jy, double land);
+    // One of those two from what the map remembers, or looked at now and remembered.
+    bool try_once(WorldOracle& o, uint64_t key, const Node& n, const P3& a, int jx, int jy, double land, bool pillar);
+    // Whether there's floor at z that far along the line of the jump being looked at.
+    bool floor_along(WorldOracle& o, const P3& a, double ux, double uy, double along, double z);
+    std::vector<std::pair<std::pair<double, double>, bool>> felt_;  // its answers for this jump: both rims are felt for twice
+    NavGrid::Try* noting_ = nullptr;  // push() writes down here what it's given
     void finish(uint64_t last, PlanStatus s);
     bool smooth_step(WorldOracle& o);
     int exit_at(const P3& feet) const;  // the exit the body would touch there, of exits_, or -1

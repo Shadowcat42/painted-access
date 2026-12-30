@@ -4,6 +4,7 @@
 //   assetdump mesh <out dir> <filter...>  static meshes' triangles as .obj (what "complex as simple" collides with)
 //   assetdump land <package list file> <x0> <x1> <y0> <y1>  landscape heights in that box: "x y z" per vertex
 //   assetdump landgrid <filter...>        each landscape collision piece's grid: "x y scale-x scale-y scale-z quads quad-scale yaw package"
+//   assetdump solid <out dir or -> <map path... or @file>  everything solid in a level, exactly as the game has it (Solid.cs)
 //   assetdump list <filter...>            asset paths containing every filter (case-insensitive)
 //   assetdump dump <out dir> <filter...>  each matching asset as <out dir>/<path>.json
 //   assetdump raw <out dir> <filter...>   any matching packed file as it is (config .ini files)
@@ -37,7 +38,7 @@ static string GameDir(string repo) {
     return dir;
 }
 
-if (args.Length < 2 || (args[0] != "list" && args[0] != "dump" && args[0] != "raw" && args[0] != "rawin" && args[0] != "find" && args[0] != "findin" && args[0] != "grep" && args[0] != "mesh" && args[0] != "land" && args[0] != "landgrid")) {
+if (args.Length < 2 || (args[0] != "list" && args[0] != "dump" && args[0] != "raw" && args[0] != "rawin" && args[0] != "find" && args[0] != "findin" && args[0] != "grep" && args[0] != "mesh" && args[0] != "land" && args[0] != "landgrid" && args[0] != "solid")) {
     Console.Error.WriteLine("usage: assetdump list <filter...> | assetdump dump <out dir> <filter...>");
     return 2;
 }
@@ -64,6 +65,8 @@ provider.MappingsContainer = new FileUsmapTypeMappingsProvider(usmap);
 provider.ReadScriptData = true;
 provider.Initialize();
 provider.Mount();
+
+if (args[0] == "solid") return Solid.Run(provider, args[1], args[2].StartsWith("@") ? File.ReadAllLines(args[2][1..]).Where(l => l.Trim().Length > 0).Select(l => l.Trim()).ToList() : args.Skip(2).ToList());
 
 if (args[0] == "raw") {
     // Any packed file as it is (config .ini files and the like): raw <outdir> <filter...>
