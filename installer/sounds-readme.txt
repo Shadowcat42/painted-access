@@ -43,8 +43,6 @@ petank.wav: a Pétank, a Nevron that runs away. Quicker while it runs.
 petank_base.wav: the glowing base a Pétank has to be driven onto.
 
 Battle and free aim
-parry_only.wav: this attack can only be parried.
-dodge_only.wav: this attack can only be dodged.
 gradient.wav: a gradient attack.
 jump_counter.wav: jump counter, press now.
 qte_window.wav: quick time event, press now.

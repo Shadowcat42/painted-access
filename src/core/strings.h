@@ -776,11 +776,11 @@ inline std::string now(std::string_view what) { return std::format("Now: {}", wh
 inline constexpr std::string_view ledge_guard_on = "Ledge guard on.";
 inline constexpr std::string_view ledge_guard_off = "Ledge guard off.";
 inline constexpr std::string_view cues_off = "Navigation sounds are off in the settings.";
-inline constexpr std::array<std::string_view, 41> cue_names = {
+inline constexpr std::array<std::string_view, 39> cue_names = {
     "edge warning", "warning for a drop that sends you back to a checkpoint", "jump coming up", "ladder, rope, grapple or climbing wall coming up",
     "beacon, towards the next turn", "arrived",
     "climbing wall: a way on from your handhold, one each, panned left or right and higher for up",
-    "battle: this attack can only be parried", "battle: this attack can only be dodged", "battle: gradient attack, counter it",
+    "battle: gradient attack, counter it",
     "battle: jump counter, press now", "battle: Q T E, window open", "battle: Q T E, perfect zone, press now",
     "free aim: tone from the nearest target, higher when it's above, quicker when you're close", "free aim: on target",
     "explore: wall ahead", "explore: wall to the right", "explore: wall to the left", "explore: wall behind",

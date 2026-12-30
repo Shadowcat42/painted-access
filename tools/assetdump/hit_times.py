@@ -32,12 +32,29 @@ def e(x):
 kismet.e = e
 
 
+def without_self_damage(code):
+    """The same statements, with damage an enemy does to itself renamed so that nothing takes it for a hit
+    (the Greatsword Cultist cuts themself to cover their sword in blood). A damage builder's first argument is its target."""
+    builders = {}
+    for _, t in code:
+        if m := re.match(r"([\w. ?]+) = .*?\bMakeDamageBuilder\((.*)", t):
+            builders.setdefault(m[1], set()).add(split_args(m[2])[0])
+    out = []
+    for o, t in code:
+        if (m := re.match(r"([\w. ?]+)\.DealDamages\(", t)) and builders.get(m[1]) == {"self.AC_jRPG_CharacterStats"}:
+            t = t.replace(".DealDamages(", ".DamagesItself(", 1)
+        elif t.startswith("self.AC_jRPG_CharacterStats.ReceiveDamage("):
+            t = t.replace(".ReceiveDamage(", ".DamagesItself(", 1)
+        out.append((o, t))
+    return out
+
+
 def functions(d):
     out = {}
     for ex in d:
         code = ex.get("ScriptBytecode")
         if code:
-            out[kismet.fn(ex["Name"])] = [(s.get("StatementIndex", 0), t) for s in code if (t := e(s))]
+            out[kismet.fn(ex["Name"])] = without_self_damage([(s.get("StatementIndex", 0), t) for s in code if (t := e(s))])
             out.setdefault(PARMS, {})[kismet.fn(ex["Name"])] = [c.get("Name") for c in ex.get("ChildProperties", [])
                                                     if "Parm" in c.get("PropertyFlags", "")]
     return out
@@ -193,6 +210,10 @@ def walk(fns, name, entry, delay, seen, found, depth=0, env=None):
         if t == "pop flow" or t.startswith("return"):
             return
         if m := re.match(r"goto (\d+)$", t):
+            return walk(fns, name, int(m[1]), delay, seen, found, depth, env)
+        if t.startswith("if not (true) goto"):  # a branch left wired to a fixed answer
+            continue
+        if m := re.match(r"if not \(false\) goto (\d+)$", t):
             return walk(fns, name, int(m[1]), delay, seen, found, depth, env)
         if m := re.match(r"if not .* goto (\d+)$", t):
             walk(fns, name, int(m[1]), delay, seen, found, depth, env)

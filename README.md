@@ -17,7 +17,7 @@ edges, more of them the further you get. See [What to expect](#what-to-expect).
   notifications. Conversations and subtitles can be turned off, if you'd rather hear only the voices.
 - **Battles:** whose turn it is, targets, skills and their costs, damage, critical hits, weaknesses
   and status effects. Review every fighter, the turn order and a log of the hits. Sounds mark
-  quick time events, aiming, and attacks that can only be dodged or only be parried.
+  quick time events, aiming, and attacks that need a gradient counter or a jump.
 - **Finding your way:** a scanner lists people, things to pick up, exits, enemies and more. Pick one
   and ask where it is, have the mod guide you there by speech, or let it walk you there. Routes
   include jumps, ladders, ropes, grapples and climbing walls. It works on the world map too, though

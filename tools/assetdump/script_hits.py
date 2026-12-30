@@ -60,6 +60,11 @@ def walk(fns, name, entry, t, seen, hits, speeds, env, mont, depth=0):
         if m := re.match(r"goto (\d+)$", s):
             mont = go(int(m[1]))
             break
+        if s.startswith("if not (true) goto"):  # a branch left wired to a fixed answer
+            continue
+        if m := re.match(r"if not \(false\) goto (\d+)$", s):
+            mont = go(int(m[1]))
+            break
         if m := re.match(r"if not .* goto (\d+)$", s):
             go(int(m[1]))
             continue

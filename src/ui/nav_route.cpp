@@ -5533,41 +5533,39 @@ void play_glossary_cue_inner(size_t index) {
         case 4: audio::play(audio::Cue::Beacon); break;
         case 5: audio::play(audio::Cue::Arrived); break;
         case 6: audio::play(audio::Cue::ClimbHold); break;
-        case 7: audio::play(audio::Cue::ParryOnly); break;
-        case 8: audio::play(audio::Cue::DodgeOnly); break;
-        case 9: audio::play(audio::Cue::Gradient); break;
-        case 10: audio::play(audio::Cue::JumpCounter); break;
-        case 11: audio::play(audio::Cue::QteWindow); break;
-        case 12: audio::play(audio::Cue::QtePerfect); break;
-        case 13: audio::play(audio::Cue::AimTone); break;
-        case 14: audio::play(audio::Cue::AimOn); break;
+        case 7: audio::play(audio::Cue::Gradient); break;
+        case 8: audio::play(audio::Cue::JumpCounter); break;
+        case 9: audio::play(audio::Cue::QteWindow); break;
+        case 10: audio::play(audio::Cue::QtePerfect); break;
+        case 11: audio::play(audio::Cue::AimTone); break;
+        case 12: audio::play(audio::Cue::AimOn); break;
         // Explore: the wall hum in each direction (a short burst of the loop), then the pings.
-        case 15: case 16: case 17: case 18: {
+        case 13: case 14: case 15: case 16: {
             const core::HumDir dirs[] = {core::HumDir::Ahead, core::HumDir::Right, core::HumDir::Left, core::HumDir::Behind};
-            explore::play_wall_sample(dirs[index - 15]);
+            explore::play_wall_sample(dirs[index - 13]);
             break;
         }
-        case 19: audio::play(audio::Cue::Loot); break;
-        case 20: audio::play(audio::Cue::Thing); break;
-        case 21: audio::play(audio::Cue::Person); break;
-        case 22: audio::play(audio::Cue::Exit); break;
-        case 23: audio::play(audio::Cue::Breakable); break;
-        case 24: audio::play(audio::Cue::Petank); break;
-        case 25: audio::play(audio::Cue::PetankBase); break;
-        case 26: audio::play(audio::Cue::Strike); break;
-        case 27: audio::play(audio::Cue::Defend); break;
-        case 28: audio::play(audio::Cue::DefendJump); break;
-        case 29: audio::play(audio::Cue::Way); break;
-        case 30: audio::play(audio::Cue::Balance, -0.8f, 1.2f, 0.5f); break;
-        case 31: audio::play(audio::Cue::PlatformNear); break;
-        case 32: audio::play(audio::Cue::PlatformAway); break;
-        case 33: boulders::play_sample(); break;
-        case 34: audio::play(audio::Cue::BoulderPast); break;
-        case 35: audio::play(audio::Cue::Ball); break;
-        case 36: audio::play(audio::Cue::FireBall); break;
-        case 37: audio::play(audio::Cue::BallBeat); break;
-        case 38: audio::play(audio::Cue::BallHere); break;
-        case 39: explore::play_wall_sample(core::HumDir::Ahead, core::Past::Rough); break;
+        case 17: audio::play(audio::Cue::Loot); break;
+        case 18: audio::play(audio::Cue::Thing); break;
+        case 19: audio::play(audio::Cue::Person); break;
+        case 20: audio::play(audio::Cue::Exit); break;
+        case 21: audio::play(audio::Cue::Breakable); break;
+        case 22: audio::play(audio::Cue::Petank); break;
+        case 23: audio::play(audio::Cue::PetankBase); break;
+        case 24: audio::play(audio::Cue::Strike); break;
+        case 25: audio::play(audio::Cue::Defend); break;
+        case 26: audio::play(audio::Cue::DefendJump); break;
+        case 27: audio::play(audio::Cue::Way); break;
+        case 28: audio::play(audio::Cue::Balance, -0.8f, 1.2f, 0.5f); break;
+        case 29: audio::play(audio::Cue::PlatformNear); break;
+        case 30: audio::play(audio::Cue::PlatformAway); break;
+        case 31: boulders::play_sample(); break;
+        case 32: audio::play(audio::Cue::BoulderPast); break;
+        case 33: audio::play(audio::Cue::Ball); break;
+        case 34: audio::play(audio::Cue::FireBall); break;
+        case 35: audio::play(audio::Cue::BallBeat); break;
+        case 36: audio::play(audio::Cue::BallHere); break;
+        case 37: explore::play_wall_sample(core::HumDir::Ahead, core::Past::Rough); break;
         default: explore::play_wall_sample(core::HumDir::Ahead, core::Past::Water); break;
     }
 }

@@ -52,18 +52,20 @@ The game has no "parry now" signal. A press starts a short window on the party m
   follows its event keys through the director and the enemy's script to the damage call, with
   Delays added and the hit's kind read from PerformStandardHit's arguments. `attack_table.py`
   writes them, with the sequence's slow-motion curve, to `src/core/attack_table.inc`, along with the
-  two kinds below: 607 entries, 2031 hits. Enemy files are extracted from
+  other kinds below: 636 entries, 2265 hits. Enemy files are extracted from
   `Characters/Enemies` and, for the Mime and Golgra, `Characters/Gestrals`.
 - **Marker names can hold anything** ("Hit x1,2", "HitNormal+fx", "... (Director BP)"). Until 2026-12-28
   such names were cut short, which lost hits in 14 attacks: the Glaise's later earthquakes, the
   Braseleur's hammer combos, four Lancelier attacks. `kismet.fn` now makes them plain for the tracing tools.
+- **Damage an enemy does to itself is no hit** (`without_self_damage` in hit_times.py). Until 2026-12-29 the
+  Greatsword Cultist cutting themself got a cue in all three of their attacks. No other attack in the table changed.
 - **Battle keyframes.** Most sequences mark their hits with `BattleKeyframes` tracks (value 2, "action
   effect"). The game counts them as it reaches them, on the sequence's own clock, and calls the
   handler the enemy bound with `BindActionEffectEvent`, passing the count; the handler decides what
   each does. `tools/assetdump/effect_hits.py` runs each handler once per keyframe and follows it to
   the damage call: 450 of the 611 sequences with keyframes hit. A sequence's clock starts where its
-  playback range does, which can be before zero (Golgra): key times are kept as they are. The rest are buffs, or hit through a
-  projectile or trail. Conditions that follow from the number, the enemy's defaults or the flag that
+  playback range does, which can be before zero (Golgra): key times are kept as they are. The rest are buffs, or hit through
+  something they spawn (below). Conditions that follow from the number, the enemy's defaults or the flag that
   chose the sequence are decided. A hit that depends on the battle's state (Simon's following swords)
   is left out when within 0.6 s of a sure one. Renoir's versions share sequences but hit
   differently, so some entries are named "sequence class" and are looked up first.
@@ -72,8 +74,9 @@ The game has no "parry now" signal. A press starts a short window on the party m
   `python tools/assetdump/hit_times.py assets/enemies assets/enemies/hit_times.json B`,
   `python tools/assetdump/script_hits.py assets/enemies assets/enemies/script_hits.json B`,
   `python tools/assetdump/effect_hits.py assets/enemies assets/enemies/hit_times.json assets/enemies/effect_hits.json B`,
-  `python tools/assetdump/attack_table.py assets/enemies/hit_times.json assets/enemies/script_hits.json assets/enemies/effect_hits.json assets/enemies/timeline_hits.json src/core/attack_table.inc`,
-  after `python tools/assetdump/timeline_hits.py assets/enemies assets/enemies/timeline_hits.json B`.
+  `python tools/assetdump/attack_table.py assets/enemies/hit_times.json assets/enemies/script_hits.json assets/enemies/effect_hits.json assets/enemies/timeline_hits.json assets/enemies/projectile_hits.json src/core/attack_table.inc`,
+  after `python tools/assetdump/timeline_hits.py assets/enemies assets/enemies/timeline_hits.json B` and
+  `python tools/assetdump/projectile_hits.py assets/enemies assets/projectiles assets/enemies/hit_times.json assets/enemies/effect_hits.json assets/enemies/projectile_hits.json B`.
 - **Script-timed attacks.** Some enemies count down to the hit with Delay nodes in their own script,
   from an animation montage (Volester, Gestral Dragoon) or from the sequence's start (Luster, two
   Gestral bullies). `tools/assetdump/script_hits.py` (same arguments as hit_times.py, output
@@ -89,8 +92,24 @@ The game has no "parry now" signal. A press starts a short window on the party m
   In play before this was built (log of 2026-12-28) the pots' hits came 25 to 50 ms before the table's
   times. A Potier variant (Alternative3) fires six in a row through a third timeline, whose cue also
   sounds for a pot that's gone. The new cues themselves are untested in play.
-- **Not covered yet.** Attacks that land through a projectile or a trail, and
-  those with no marker. These stay silent.
+- **Projectiles, slashes and anything else an enemy spawns.** Built 2026-12-29. The enemy spawns the thing, binds its hit
+  event and launches it, often at three different moments; the thing then counts its own flight, with a Blueprint timeline
+  or a Delay of fixed length. `tools/assetdump/projectile_hits.py` runs the scripts against a clock instead of following
+  their paths: keys, keyframes, spawned things, timelines, Delays, event dispatchers. It added 29 attacks and hits in 13
+  more. What spawned things do is in `assets/projectiles` (`assetdump dump assets/projectiles <name>.uasset`; "no script
+  for" under "lost" in the output names one that's missing).
+  - Checked two ways. It finds the other tools' hits too, by other means: 2822 of 2872 rows agree. And the Reaper Cultist's
+    dark projectiles (SEQ_CultistFlying_Skill1) come out at 3.467, 5.0 and 7.3 s; the hits in two logged plays came at
+    3.500, 5.033 and 7.333 s. **No other projectile attack has been checked in play.**
+  - The Lampmaster's lamps only shoot while they're lit, which the table doesn't know, so an unlit one still gets a cue. Those
+    within 0.6 s of a sword blow are left out.
+  - Benisseur's trial throws 14 bubbles in the first round and two fewer in each later one; rounds share sequences, so the last
+    cues of some rounds have no bubble.
+- **A branch left wired to "true"** in two attacks of the Sakapatate boss (PotatobagBoss_ShieldPunch and StunGrenade) had the
+  old tools follow a wait that never runs, so until 2026-12-29 those cues came 1.37 s late. The two methods disagreeing
+  showed it. Neither has been met in a log.
+- **Not covered.** The Braseleur's drones (they wait a random time), the Troubadour's trial (some of its projectiles are meant to
+  hit you), Simon's following swords, which repeat his hits 0.4 s later, more of them in each phase, and attacks with no marker.
 - **Where the attack is now.** `BP_EpicBattleSequenceActor_C` -> `LevelSequenceActor` ->
   `GetSequencePlayer` -> `GetCurrentTime`, each frame, so pauses and slow motion are followed. The
   curve only matters for the last stretch. Checked offline against event times in the log of

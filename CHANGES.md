@@ -4,6 +4,15 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- The dodge and parry cue now covers attacks that hit through projectiles, flying slashes and the like: the Reaper Cultist's dark
+  projectiles, the Lampmaster's lamps, bubbles, mortars, wind blades and more. That's 29 more attacks with cues, and more of
+  the hits in 13 others. Most of these times come from the game's files and haven't been tried in a fight yet.
+- Fixed: the cue came more than a second late in two of the Sakapatate boss's attacks.
+- Fixed: the dodge and parry cue no longer plays when a Greatsword Cultist cuts themself to cover their sword in blood. That
+  damage is theirs, not yours.
+- The sounds for attacks that can only be parried or only be dodged are gone, also from the sound glossary. The game has no such
+  attacks, so they never played.
+
 ## 0.2.0 (2026-12-29)
 
 This release is mostly about playing on the keyboard. It also adds autoaim, reads the game's rebinding pages and setting

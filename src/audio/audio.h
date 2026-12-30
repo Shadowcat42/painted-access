@@ -12,13 +12,13 @@
 
 namespace e33::audio {
 
-// Navigation: Edge .. Arrived, and ClimbHold (a way on from a climbing wall's handhold). Battle: the enemy's attack must be parried / dodged / gradient
+// Navigation: Edge .. Arrived, and ClimbHold (a way on from a climbing wall's handhold). Battle: the enemy's attack must be gradient
 // countered (the game shows an effect on the enemy), the jump counter window, the QTE window
 // opening (the game's ring reaching its target), and free aim's tone towards a target and its
 // on-target pulse.
 enum class Cue : uint8_t {
     Edge, Jump, Action, Beacon, Arrived, ClimbHold,
-    ParryOnly, DodgeOnly, Gradient, JumpCounter, QteWindow, QtePerfect, AimTone, AimOn,
+    Gradient, JumpCounter, QteWindow, QtePerfect, AimTone, AimOn,
     // Explore mode: the wall hum (a seamless loop, played through set_loop), and the pings for
     // loot, other things to use, people and exits.
     Wall, Loot, Thing, Person, Exit, Breakable,

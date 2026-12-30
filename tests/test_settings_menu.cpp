@@ -271,7 +271,7 @@ TEST_CASE("settings menu: speech switches and the sound glossary") {
     g.open();
     for (int i = 0; i < 8; ++i) g.press(MenuKey::Down);
     const auto cat = g.press(MenuKey::Confirm);
-    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 41");
+    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 39");
     g.press(MenuKey::Down);
     const auto r = g.press(MenuKey::Confirm);
     CHECK(r.play_cue == 1);

@@ -239,8 +239,13 @@ announced with a Jump flare must be jumped and can't be parried or dodged. 58 of
 a known jump hit have it, and 5 of the other 518 (2026-12-28). It plays whatever the mod's settings.
 Mod: with the dodge and parry cue off, the jump sound plays with the flare (untested in play).
 After a successful jump, the HUD's WBP_Battle_JumpCounterHint shows the button (with slow motion)
-while CanDoJumpCounterAttack is set. Mod: a sound on each flag's rising edge. No extracted enemy script
-or sequence calls the first two (2026-12-19), so the parry-only and dodge-only sounds may never play.
+while CanDoJumpCounterAttack is set. Mod: a sound on the gradient and jump counter flags' rising edge.
+
+**No attack is parry-only or dodge-only.** A search of every packed asset (100,791, 2026-12-29) finds
+the first two functions and their flags only in the two Blueprints that define them, so the mod's sounds for them were
+removed. What does stop a dodge or a parry is on the party member: the Bound status (AddDodgeLock; from the Mask Keeper,
+Noire and a Gault variant), the Luminas Successive Parry (no dodge), The Best Defense and Passive Defense (neither), and
+Stun, Frozen and Charmed (all defence). A gradient attack can't be dodged or parried normally, a jump attack only jumped.
 `StartGradientAttack` is in 27 sequences, mostly 0.4 to 0.9 s before the hit. **[to check in game:
 whether the effects have sounds of their own]**
 

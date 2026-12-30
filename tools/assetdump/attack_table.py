@@ -1,6 +1,6 @@
 """Writes src/core/attack_table.inc, the hit times behind the dodge and parry cue.
 
-    python attack_table.py <hit_times.json> <script_hits.json> <effect_hits.json> <timeline_hits.json> <attack_table.inc>
+    python attack_table.py <hit_times.json> <script_hits.json> <effect_hits.json> <timeline_hits.json> <projectile_hits.json> <attack_table.inc>
 
 Only hits traced all the way to damage are included (docs/assists.md). Hits closer than 40 ms are
 one: the same marker often reaches damage through several branches. A gradient attack's hits are the
@@ -9,7 +9,8 @@ under the animation montage or sequence they are counted from. Hits from battle 
 (effect_hits.py) join the sequence's other hits. One that depends on the state of the battle is left
 out when another comes within 0.6 s: a needless dodge there could cost the real one. Where enemies
 sharing a sequence hit differently, the common version goes under its name and each other enemy's
-under "<sequence> <enemy class>". Hits from an enemy's own Blueprint timelines (timeline_hits.py) go
+under "<sequence> <enemy class>". Hits that come through something the enemy spawns (projectile_hits.py)
+join the sequence's others; where the other tools found none at all, so does everything it found. Hits from an enemy's own Blueprint timelines (timeline_hits.py) go
 under the timeline's name, and those names are listed on their own too.
 """
 import json
@@ -39,6 +40,13 @@ def keyframe_hits(row):
     return [(t, k) for t, k, doubts in row["hits"] if not doubts or all(abs(t - s) < 0.04 or abs(t - s) >= 0.6 for s in sure)]
 
 
+def spawned_hits(rows, cls, others, every):
+    """An enemy's hits through projectiles, given the sequence's other hits, without doubtful ones close to a sure one."""
+    found = [h for r in rows if cls in (None, r["class"]) for h in r["hits"] if every or h[3]]
+    sure = [t for t, *_ in others] + [t for t, _, doubts, _ in found if not doubts]
+    return [(t, KIND[k]) for t, k, doubts, _ in found if not doubts or all(abs(t - s) >= 0.6 for s in sure)]
+
+
 def merge(hits):
     out = []
     for t, kind in sorted(hits):
@@ -62,6 +70,7 @@ def main():
     data = json.load(open(sys.argv[1], encoding="utf-8"))
     attacks = {}
     effects = json.load(open(sys.argv[3], encoding="utf-8"))
+    spawned = json.load(open(sys.argv[5], encoding="utf-8"))
     seen = set()
     for path, s in data.items():
         name = path.rsplit("/", 1)[-1][:-5]
@@ -72,19 +81,24 @@ def main():
         for row in effects.get(name) or [{"class": None, "hits": []}]:
             # A class can start one sequence from several handlers: any of their hits can come.
             versions.setdefault(row["class"], []).extend(keyframe_hits(row))
-        by_hits = {}
-        for cls, more in versions.items():
-            by_hits.setdefault(tuple(hits_of(s, more)), []).append(cls)
+        own = {cls: hits_of(s, more) for cls, more in versions.items()}
+        by_hits, every = {}, not any(own.values())
+        for cls, hits in own.items():
+            through = spawned_hits(spawned.get(name, []), cls, hits, every)
+            by_hits.setdefault(tuple(merge(hits + through)), []).append(cls)
+        # Slow motion the spawned things make themselves (Chroma Verso's slashes), where the sequence has none.
+        slow = next((r["slowed"] for r in spawned.get(name, []) if r["slowed"] and any(h[3] for h in r["hits"])), [])
+        speeds = s["slomo"] or steps(slow)
         common = max(by_hits, key=lambda h: (len(by_hits[h]), len(h)))
         for h, classes in by_hits.items():
             if h == common and h:
-                attacks[name] = (list(h), s["slomo"])
+                attacks[name] = (list(h), speeds)
             elif h != common:
                 if not h:
                     print(f"{name}: no hits by {classes}")
                 for cls in classes if h else ():
                     print(f"{name}: own timing for {cls}")
-                    attacks[f"{name} {cls}"] = (list(h), s["slomo"])
+                    attacks[f"{name} {cls}"] = (list(h), speeds)
     slomo = {p.rsplit("/", 1)[-1][:-5]: s["slomo"] for p, s in data.items()}
     scripted = {}
     for cls, marks in json.load(open(sys.argv[2], encoding="utf-8")).items():
@@ -114,7 +128,7 @@ def main():
     lines += [f"    {{{t:.4f}f, {v:.4f}f}}," for t, v in speeds]
     lines += ["};", "constexpr Row kRows[] = {  // sorted by name"] + rows
     lines += ["};", "constexpr std::string_view kTimelines[] = {"] + [f'    "{n}",' for n in sorted(timelines)] + ["};", ""]
-    open(sys.argv[5], "w", encoding="utf-8", newline="\n").write("\n".join(lines))
+    open(sys.argv[6], "w", encoding="utf-8", newline="\n").write("\n".join(lines))
     kinds = [sum(h[1] == i for h in hits) for i in range(3)]
     print(f"{len(rows)} attacks, {len(hits)} hits (normal, jump, gradient: {kinds}), {len(speeds)} speed points")
 

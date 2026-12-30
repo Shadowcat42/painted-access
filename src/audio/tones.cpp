@@ -117,8 +117,6 @@ core::Pcm tone_for(Cue c) {
         case Cue::Beacon: return tones({{880, 880, 45, 0}}, 0.35);                          // a soft tick
         case Cue::Arrived: return tones({{523, 523, 80, 10}, {659, 659, 80, 10}, {784, 784, 160, 0}});
         case Cue::ClimbHold: return tones({{700, 700, 70, 0}}, 0.6);                        // a short knock
-        case Cue::ParryOnly: return tones({{1400, 1400, 35, 35}, {1400, 1400, 35, 0}});    // two sharp clicks
-        case Cue::DodgeOnly: return tones({{1200, 500, 140, 0}});                           // a falling whoosh
         case Cue::Gradient: return tones({{300, 900, 280, 0}});                             // a slow rise
         case Cue::JumpCounter: return tones({{600, 600, 50, 5}, {900, 900, 50, 5}, {1200, 1200, 70, 0}});
         case Cue::QteWindow: return tones({{1320, 1320, 60, 0}});                           // a bright tick
@@ -160,8 +158,6 @@ std::string_view cue_id(Cue c) {
         case Cue::Beacon: return "beacon";
         case Cue::Arrived: return "arrived";
         case Cue::ClimbHold: return "climb_hold";
-        case Cue::ParryOnly: return "parry_only";
-        case Cue::DodgeOnly: return "dodge_only";
         case Cue::Gradient: return "gradient";
         case Cue::JumpCounter: return "jump_counter";
         case Cue::QteWindow: return "qte_window";

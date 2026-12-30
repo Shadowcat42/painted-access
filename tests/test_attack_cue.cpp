@@ -86,6 +86,33 @@ TEST_CASE("attack table: markers with odd names") {
     CHECK(find_attack("SEQ_Lancelier_SpearCombo"));
 }
 
+TEST_CASE("attack table: hits through projectiles") {
+    // The Reaper Cultist's dark projectiles. In play (two logged fights) they landed at 3.500, 5.033 and 7.333 s.
+    const Attack* dark = find_attack("SEQ_CultistFlying_Skill1");
+    REQUIRE(dark);
+    REQUIRE(dark->hits.size() == 3);
+    CHECK(dark->hits[0].time == doctest::Approx(3.4668));
+    CHECK(dark->hits[1].time == doctest::Approx(5.0));
+    CHECK(dark->hits[2].time == doctest::Approx(7.3));
+    // A projectile to jump, then the enemy's own blow.
+    const Attack* spear = find_attack("SEQ_Lancelier_SpearJumpCombo");
+    REQUIRE(spear);
+    REQUIRE(spear->hits.size() == 2);
+    CHECK(spear->hits[0].kind == HitKind::Jump);
+    CHECK(spear->hits[1].kind == HitKind::Normal);
+    // Each slash slows the game to 0.4 for a tenth of its second, so the next takes 0.15 s longer.
+    const Attack* slashes = find_attack("SEQ_ChromaVerso_ChromaBlitz");
+    REQUIRE(slashes);
+    REQUIRE(slashes->hits.size() == 3);
+    CHECK(real_seconds(slashes->speeds, slashes->hits[0].time, slashes->hits[1].time) == doctest::Approx(0.483).epsilon(0.03));
+    // A branch wired to "true" skips a wait of 1.37 s that the table once counted.
+    const Attack* punch = find_attack("SEQ_PotatobagBoss_ShieldPunch");
+    REQUIRE(punch);
+    CHECK(punch->hits[0].time == doctest::Approx(3.1));
+    // Some of these are meant to hit: no cue.
+    CHECK(find_attack("SEQ_Troubadour_QuestSkill1") == nullptr);
+}
+
 TEST_CASE("timeline attacks: the Potier's pots and the Braseleur's trail") {
     const auto names = timeline_attacks();
     REQUIRE(names.size() == 3);

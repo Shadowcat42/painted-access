@@ -2,10 +2,10 @@
 // (docs/combat-reader.md, "Timing, defense and free aim"):
 //   - Parry and dodge results: the "Parried" / "Dodge" / "Perfect" popups (WBP_JRPG_Countered_C,
 //     WBP_JRPG_Missed_C), spoken from the popup's own text when it is constructed.
-//   - The kind of attack coming: the game spawns an effect on the enemy when an attack can only be
-//     parried (FX_Parry), only dodged (FX_Dodge), or needs a gradient counter (an explosion and a
-//     screen effect). Read from the stats flags those functions set (IsCurrentAttack...), polled,
-//     since the functions are Blueprint calls the hook can't see.
+//   - A gradient attack coming: the game shows an explosion on the enemy and a screen effect. Read from
+//     the stats flag that function sets (IsCurrentAttackGradient), polled, since the function is a
+//     Blueprint call the hook can't see. The flags for parry-only and dodge-only attacks have no cue:
+//     nothing in the game sets them (docs/combat-reader.md).
 //   - The jump counter window: the HUD's jump counter hint appears when CanDoJumpCounterAttack is set.
 //   - QTEs: the ring closing on its target (WBP_HUD_QTE_C.OnAppearAnimationFinished, an animation
 //     delegate, so it passes through the hook). Results already have their own game sounds.
@@ -14,8 +14,7 @@
 //     tone towards a target stands in for seeing where the enemies are on screen; it points at the
 //     enemy's centre, never at weak points, which the game doesn't show.
 // When to press parry or dodge has no cue here: the game shows none. The opt-in assist does it
-// (press_cue.cpp). No extracted enemy script or sequence starts the parry-only or dodge-only effect
-// (2026-12-19), so those two cues may never play.
+// (press_cue.cpp).
 #include <algorithm>
 #include <chrono>
 #include <cctype>
@@ -44,38 +43,24 @@ using engine::Vec3;
 Obj stats_of(Obj character) { return engine::obj_prop(character, "AC_jRPG_CharacterStats"); }
 std::string name_of(Obj character) { return engine::text_prop(stats_of(character), "CharacterDisplayName").value_or(""); }
 
-// ---- Attack kinds and the jump counter: rising edges of the flags ----
+// ---- Gradient attacks and the jump counter: rising edges of the flags ----
 
-enum AttackBits : unsigned { kGradient = 1, kParryOnly = 2, kDodgeOnly = 4 };
-std::unordered_map<void*, unsigned> g_attack_bits;  // keyed by stats component; reset each battle
-std::unordered_map<void*, bool> g_jump_window;      // keyed by party character
+std::unordered_map<void*, bool> g_gradient;     // keyed by stats component; reset each battle
+std::unordered_map<void*, bool> g_jump_window;  // keyed by party character
 
 void check_attacks(Obj manager) {
     for (Obj enemy : engine::obj_array_prop(manager, "Enemies")) {
         Obj stats = stats_of(enemy);
         if (!stats) continue;
-        unsigned bits = 0;
-        if (engine::bool_prop(stats, "IsCurrentAttackGradient").value_or(false)) bits |= kGradient;
-        if (engine::bool_prop(stats, "IsCurrentAttackUndodgeable").value_or(false)) bits |= kParryOnly;
-        if (engine::bool_prop(stats, "IsCurrentAttackUnblockable").value_or(false)) bits |= kDodgeOnly;
-        unsigned& was = g_attack_bits[stats.p];
-        const unsigned rose = bits & ~was;
-        was = bits;
-        if (!rose) continue;
-        // A gradient attack also sets undodgeable: its own cue covers both.
-        const char* what = nullptr;
-        if (rose & kGradient) {
+        const bool gradient = engine::bool_prop(stats, "IsCurrentAttackGradient").value_or(false);
+        bool& was = g_gradient[stats.p];
+        if (gradient && !was) {
             const bool later = press_cue::gradient_ahead(enemy);
             if (!later) audio::play(audio::Cue::Gradient);
-            what = later ? "gradient (held for the dodge and parry cue)" : "gradient";
-        } else if ((rose & kParryOnly) && !(bits & kGradient)) {
-            audio::play(audio::Cue::ParryOnly);
-            what = "parry only";
-        } else if (rose & kDodgeOnly) {
-            audio::play(audio::Cue::DodgeOnly);
-            what = "dodge only";
+            log::write("battle", std::format("attack cue: {} from {}",
+                                             later ? "gradient (held for the dodge and parry cue)" : "gradient", name_of(enemy)));
         }
-        if (what) log::write("battle", std::format("attack cue: {} from {}", what, name_of(enemy)));
+        was = gradient;
     }
 }
 
@@ -1241,7 +1226,7 @@ void choose_aim_line(Obj enemy, size_t line) {
 
 void reset() {
     g_qtes.clear();
-    g_attack_bits.clear();
+    g_gradient.clear();
     g_jump_window.clear();
     stop_aim();
 }
@@ -1299,8 +1284,8 @@ void frame() {
         check_qtes();
         battle_aim(manager);
     } else {
-        if (!g_attack_bits.empty() || !g_jump_window.empty()) {
-            g_attack_bits.clear();
+        if (!g_gradient.empty() || !g_jump_window.empty()) {
+            g_gradient.clear();
             g_jump_window.clear();
         }
         if (g_aim.aiming && !g_aim.world) stop_aim();
