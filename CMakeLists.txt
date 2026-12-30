@@ -157,6 +157,7 @@ add_library(paintedaccess SHARED
     src/ui/petank.cpp
     src/ui/boulders.cpp
     src/ui/volley.cpp
+    src/ui/cutscenes.cpp
     src/ui/race.cpp
     src/ui/nav_route.cpp
     src/ui/ready_file.cpp

@@ -417,7 +417,8 @@ TEST_CASE("verbosity settings") {
     const Config d = default_config();
     CHECK_FALSE(d.repeat_skills);
     CHECK(d.prompt_targets);
-    const Config c = parse_config("[verbosity]\nrepeat_skills = on\nprompt_targets = off\n");
+    CHECK(d.cutscene_sounds);
+    const Config c = parse_config("[verbosity]\nrepeat_skills = on\nprompt_targets = off\ncutscene_sounds = off\n");
     CHECK(c.problems.empty());
     CHECK(c.repeat_skills);
     CHECK_FALSE(c.prompt_targets);
@@ -425,6 +426,7 @@ TEST_CASE("verbosity settings") {
     CHECK(r.problems.empty());
     CHECK(r.repeat_skills);
     CHECK_FALSE(r.prompt_targets);
+    CHECK_FALSE(r.cutscene_sounds);
     CHECK(parse_config("[verbosity]\nrepeat_skills = maybe\nchatty = yes\n").problems.size() == 2);
 }
 

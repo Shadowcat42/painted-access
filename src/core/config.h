@@ -136,6 +136,7 @@ struct Config {
     // [verbosity]: how much is said where either way is reasonable.
     bool repeat_skills = false;  // the skill, item and gradient wheels are read in full each time they open
     bool prompt_targets = true;  // an interaction prompt also says what it's for ("Square, Interact, Expedition flag")
+    bool cutscene_sounds = true;  // two beeps when a cutscene takes the controls, and when they're back
     NavConfig nav;
     AssistConfig assists;
     bool update_check = true;    // [updates] check: look for a new version when the game starts

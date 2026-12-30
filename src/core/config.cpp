@@ -427,8 +427,8 @@ Config parse_config(std::string_view text) {
                 bad(l, "unknown setting");
             }
         } else if (l.section == "verbosity") {
-            if (key == "repeatskills" || key == "prompttargets") {
-                if (auto v = parse_bool(l.value)) (key == "repeatskills" ? c.repeat_skills : c.prompt_targets) = *v;
+            if (key == "repeatskills" || key == "prompttargets" || key == "cutscenesounds") {
+                if (auto v = parse_bool(l.value)) (key == "repeatskills" ? c.repeat_skills : key == "prompttargets" ? c.prompt_targets : c.cutscene_sounds) = *v;
                 else bad(l, "use true or false");
             } else {
                 bad(l, "unknown setting");
@@ -624,6 +624,8 @@ std::string config_text(const Config& d) {
         "repeat_skills = " + flag(d.repeat_skills) + "\n"
         "# Interaction prompts also say what they're for: \"Square, Interact, Expedition flag\".\n"
         "prompt_targets = " + flag(d.prompt_targets) + "\n"
+        "# Two beeps when a cutscene starts, high then low, and low then high when you have control again.\n"
+        "cutscene_sounds = " + flag(d.cutscene_sounds) + "\n"
         "\n"
         "[combat]\n"
         "# Damage numbers. each: when the target's health settles, every hit together, as the game\n"

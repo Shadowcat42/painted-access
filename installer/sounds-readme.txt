@@ -42,6 +42,10 @@ breakable.wav: a crate, barrel or lamp to smash.
 petank.wav: a Pétank, a Nevron that runs away. Quicker while it runs.
 petank_base.wav: the glowing base a Pétank has to be driven onto.
 
+Cutscenes
+control_lost.wav: a cutscene starts.
+control_back.wav: a cutscene is over and you have control again.
+
 Battle and free aim
 gradient.wav: a gradient attack.
 jump_counter.wav: jump counter, press now.

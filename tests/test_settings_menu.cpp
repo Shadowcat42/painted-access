@@ -271,7 +271,7 @@ TEST_CASE("settings menu: speech switches and the sound glossary") {
     g.open();
     for (int i = 0; i < 8; ++i) g.press(MenuKey::Down);
     const auto cat = g.press(MenuKey::Confirm);
-    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 39");
+    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 41");
     g.press(MenuKey::Down);
     const auto r = g.press(MenuKey::Confirm);
     CHECK(r.play_cue == 1);
@@ -318,12 +318,15 @@ TEST_CASE("settings menu: assists start off, awareness cycles both ways") {
 
 TEST_CASE("settings menu: verbosity") {
     auto m = in_category(1);
-    CHECK(m.press(MenuKey::Up).speech == "Read skills and items every time you open them, off, 1 of 2");
+    CHECK(m.press(MenuKey::Up).speech == "Read skills and items every time you open them, off, 1 of 3");
     CHECK(m.press(MenuKey::Confirm).speech == "on");
     CHECK(m.config().repeat_skills);
-    CHECK(m.press(MenuKey::Down).speech == "Interaction prompts say what they're for, on, 2 of 2");
+    CHECK(m.press(MenuKey::Down).speech == "Interaction prompts say what they're for, on, 2 of 3");
     CHECK(m.press(MenuKey::Confirm).speech == "off");
     CHECK_FALSE(m.config().prompt_targets);
+    CHECK(m.press(MenuKey::Down).speech == "Sounds when a cutscene starts and ends, on, 3 of 3");
+    CHECK(m.press(MenuKey::Confirm).speech == "off");
+    CHECK_FALSE(m.config().cutscene_sounds);
 }
 
 TEST_CASE("config text: assists read back the same") {

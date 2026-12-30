@@ -37,6 +37,7 @@ inline constexpr std::string_view feature_screens = "screen reading";
 inline constexpr std::string_view feature_battle = "battle reading";
 inline constexpr std::string_view feature_assists = "assists";
 inline constexpr std::string_view feature_boulders = "boulder sounds";
+inline constexpr std::string_view feature_cutscenes = "cutscene sounds";
 inline constexpr std::string_view feature_volley = "beach volleyball";
 inline constexpr std::string_view feature_race = "the race";
 inline constexpr std::string_view feature_press_cue = "the dodge and parry cue";
@@ -373,6 +374,7 @@ inline constexpr std::string_view set_dialogue = "Read conversations";
 inline constexpr std::string_view set_subtitles = "Read subtitles";
 inline constexpr std::string_view set_repeat_skills = "Read skills and items every time you open them";
 inline constexpr std::string_view set_prompt_targets = "Interaction prompts say what they're for";
+inline constexpr std::string_view set_cutscene_sounds = "Sounds when a cutscene starts and ends";
 inline constexpr std::string_view nothing_to_repeat = "Nothing to repeat";
 inline constexpr std::string_view set_announce_layer = "Say mod when the mod button is held";
 inline constexpr std::string_view set_button_names = "Button names";
@@ -776,7 +778,7 @@ inline std::string now(std::string_view what) { return std::format("Now: {}", wh
 inline constexpr std::string_view ledge_guard_on = "Ledge guard on.";
 inline constexpr std::string_view ledge_guard_off = "Ledge guard off.";
 inline constexpr std::string_view cues_off = "Navigation sounds are off in the settings.";
-inline constexpr std::array<std::string_view, 39> cue_names = {
+inline constexpr std::array<std::string_view, 41> cue_names = {
     "edge warning", "warning for a drop that sends you back to a checkpoint", "jump coming up", "ladder, rope, grapple or climbing wall coming up",
     "beacon, towards the next turn", "arrived",
     "climbing wall: a way on from your handhold, one each, panned left or right and higher for up",
@@ -795,7 +797,8 @@ inline constexpr std::array<std::string_view, 39> cue_names = {
     "beach volleyball: a ball on its way, from the side it will land on", "beach volleyball: a fireball, twice the damage",
     "beach volleyball: four beats as the ball comes, the last as it comes into reach",
     "beach volleyball: a beat with you in place to strike it straight ahead",
-    "explore, on the world map: rough ground, in place of a wall", "explore, on the world map: water, in place of a wall"};
+    "explore, on the world map: rough ground, in place of a wall", "explore, on the world map: water, in place of a wall",
+    "a cutscene starts", "a cutscene is over and you have control again"};
 
 // ---- Beach volleyball ----
 inline std::string volley_start(int mine, int theirs) { return std::format("Your raft {}, enemy raft {}", mine, theirs); }

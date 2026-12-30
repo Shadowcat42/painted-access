@@ -4,15 +4,17 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- Two beeps when a cutscene starts, high then low, and two the other way when you have control again. Conversations, flags and
+  menus don't play them. You can turn them off in Verbosity.
 - Looking round ground the mod has already mapped is much quicker, so the scanner's order settles sooner as you walk about. New
   ground is a little quicker too.
 - Autowalk gets stuck less: it jumps when it's up against the ledge it should climb, gets itself out when wedged between rocks,
   takes a proper run-up on small pillars, and tries another ledge when one won't be climbed.
-- The dodge and parry cue now covers attacks that hit through projectiles, flying slashes and the like: the Reaper Cultist's dark
-  projectiles, the Lampmaster's lamps, bubbles, mortars, wind blades and more. That's 29 more attacks with cues, and more of
 - Autowalk no longer takes far longer to find a route when the game has just dropped to its walking pace, as after a flag or a
   battle. It also stops giving up right after it has found another way, and looks for another way when it can't line up a sprint jump.
 - Fixed: routes could lead down through a crack too narrow to fall through.
+- The dodge and parry cue now covers attacks that hit through projectiles, flying slashes and the like: the Reaper Cultist's dark
+  projectiles, the Lampmaster's lamps, bubbles, mortars, wind blades and more. That's 29 more attacks with cues, and more of
   the hits in 13 others. Most of these times come from the game's files and haven't been tried in a fight yet.
 - Fixed: the cue came more than a second late in two of the Sakapatate boss's attacks.
 - Fixed: the dodge and parry cue no longer plays when a Greatsword Cultist cuts themself to cover their sword in blood. That

@@ -36,6 +36,8 @@ enum class Cue : uint8_t {
     Ball, FireBall, BallBeat, BallHere,
     // Explore on the world map: rough ground and water beside the player, in place of the wall hum (loops).
     WallRough, WallWater,
+    // A cutscene takes the controls, and the player has them back.
+    ControlLost, ControlBack,
     Count
 };
 inline constexpr size_t kCueCount = static_cast<size_t>(Cue::Count);

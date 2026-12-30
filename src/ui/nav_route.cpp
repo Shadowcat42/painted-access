@@ -6000,7 +6000,9 @@ void play_glossary_cue_inner(size_t index) {
         case 35: audio::play(audio::Cue::BallBeat); break;
         case 36: audio::play(audio::Cue::BallHere); break;
         case 37: explore::play_wall_sample(core::HumDir::Ahead, core::Past::Rough); break;
-        default: explore::play_wall_sample(core::HumDir::Ahead, core::Past::Water); break;
+        case 38: explore::play_wall_sample(core::HumDir::Ahead, core::Past::Water); break;
+        case 39: audio::play(audio::Cue::ControlLost); break;
+        default: audio::play(audio::Cue::ControlBack); break;
     }
 }
 

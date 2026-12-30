@@ -251,7 +251,8 @@ enemies; that a beach not reached yet is refused.
 ## Autoaim (`auto_aim`)
 
 The user's request (2026-12-29), in battle and in the world. Built from the scripts. **Battle works in play** (2026-12-29: on
-target in 0.1 to 0.35 s, up to 38 degrees off; every logged shot was on its target, chosen parts included). **World untried.** Code: `steer_battle`,
+target in 0.1 to 0.35 s, up to 38 degrees off; every logged shot was on its target, chosen parts included). **World**: turns to its target and
+settles on it (a whale and a manta ray at 78 to 105 m, log of 2026-12-29), and the user says it works; no log shows whether a shot hit. Code: `steer_battle`,
 `steer_world`, `enemy_spot` and `world_auto_aim` in `src/ui/combat_cues.cpp`. It only turns the aim camera; the player shoots.
 
 - **Battle**: while `BP_FreeAimShooterBattleComponent.IsAiming`, the character's tick sets its yaw to its starting direction plus
@@ -266,5 +267,5 @@ target in 0.1 to 0.35 s, up to 38 degrees off; every logged shot was on its targ
 - Moving the camera stops it until 0.5 s after; then it takes the nearest to where the player left it, unless one is picked. It says it each time, the same one too (the user wants that, 2026-12-29).
 - Log: `[aim] autoaim: ...`: the target taken, the spot, and "on X" once within half a degree.
 
-To check in the world: that "on X" comes and the on-target tick with it; how long it takes; that shots hit; that
+To check in the world: that shots hit; that
 the camera doesn't swing about when something passes in front.

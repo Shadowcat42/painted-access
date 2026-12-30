@@ -146,6 +146,8 @@ core::Pcm tone_for(Cue c) {
         case Cue::FireBall: return tones({{900, 250, 70, 0}, {900, 250, 70, 0}, {900, 250, 90, 0}}, 0.6);  // a crackle
         case Cue::BallBeat: return tones({{330, 330, 60, 0}}, 0.7);                           // a woody knock
         case Cue::BallHere: return tones({{330, 330, 35, 0}, {990, 990, 60, 0}}, 0.7);        // the knock, with a ring
+        case Cue::ControlLost: return tones({{1047, 1047, 90, 30}, {523, 523, 120, 0}}, 0.45);   // two beeps, down an octave
+        case Cue::ControlBack: return tones({{523, 523, 90, 30}, {1047, 1047, 120, 0}}, 0.45);   // and up
         default: return {};
     }
 }
@@ -187,6 +189,8 @@ std::string_view cue_id(Cue c) {
         case Cue::FireBall: return "fireball";
         case Cue::BallBeat: return "ball_beat";
         case Cue::BallHere: return "ball_here";
+        case Cue::ControlLost: return "control_lost";
+        case Cue::ControlBack: return "control_back";
         default: return "?";
     }
 }

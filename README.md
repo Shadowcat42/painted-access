@@ -137,8 +137,8 @@ category or changes a setting, left and right change it too, and Circle or Escap
 take effect at once and are saved.
 
 - **Speech:** turn conversations or subtitles off, and choose PlayStation or Xbox button names.
-- **Verbosity:** whether your skills and items are read every time you open them in battle or once per battle, and whether
-  interaction prompts say what they're for.
+- **Verbosity:** whether your skills and items are read every time you open them in battle or once per battle, whether
+  interaction prompts say what they're for, and the beeps when a cutscene starts and ends.
 - **Controller:** which button is the mod button, and how long to hold it.
 - **Combat:** damage numbers hit by hit, added up, or each one the moment it appears.
 - **Navigation:** whether autowalk does jumps and climbs itself, the ledge guard, the guide's

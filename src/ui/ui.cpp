@@ -89,6 +89,7 @@ void on_event(Obj self, int event_id) {
             if (engine::is_a(self, "WBP_MM_TitleScreen_C")) {
                 dump_input_mappings();
                 bindings::find_input_subsystem();
+                cutscenes::on_title();
             }  // diagnostics; walks every object, so once at the title only
             nav::on_screen_activated(self);
             focus::on_activated(self);
@@ -223,6 +224,7 @@ void apply_settings(const core::Config& c) {
     explore::set_config(c);
     assists::set_config(c);
     volley::set_config(c);
+    cutscenes::set_config(c);
     press_cue::set_config(c);
     nav::set_config(c);
     audio::set_volume(c.nav.cue_volume / 100.0);
@@ -533,6 +535,7 @@ void on_tick() {
     timed("press cue", strings::feature_press_cue, [] { press_cue::frame(); });
     timed("assists", strings::feature_assists, [] { assists::frame(); });
     timed("boulders", strings::feature_boulders, [] { boulders::frame(); });
+    timed("cutscenes", strings::feature_cutscenes, [] { cutscenes::frame(); });
     timed("volley", strings::feature_volley, [] { volley::frame(); });
     timed("focus", strings::feature_focus, [] { tile_lists::frame(); });
     static auto last = std::chrono::steady_clock::time_point{};
@@ -582,6 +585,7 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     explore::set_config(config);
     assists::set_config(config);
     volley::set_config(config);
+    cutscenes::set_config(config);
     press_cue::set_config(config);
     nav::set_config(config);
     nav::set_marks_path(ini_path.parent_path() / "paintedaccess_marks.txt");

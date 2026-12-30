@@ -20,6 +20,42 @@ TEST_CASE("which commands apply: the map screen keeps the world's") {
     CHECK(context_now({.map_screen = true, .held = true}) == CommandContext::World);
 }
 
+TEST_CASE("control cue: one sound when a cutscene starts, one when the controls are back") {
+    using C = ControlCue::Change;
+    ControlCue c(300);
+    CHECK(c.update(0, false, true) == C::None);
+    CHECK(c.update(50, false, false) == C::None);  // a flag, a conversation, a menu: not a cutscene
+    CHECK(c.update(100, true, false) == C::Lost);
+    CHECK(c.lost());
+    CHECK(c.update(200, true, false) == C::None);
+    CHECK(c.update(1000, false, true) == C::None);
+    CHECK(c.update(1299, false, true) == C::None);
+    CHECK(c.update(1300, false, true) == C::Back);
+    CHECK_FALSE(c.lost());
+    CHECK(c.update(5000, false, true) == C::None);
+}
+
+TEST_CASE("control cue: cutscenes in a row and a conversation after are one loss") {
+    using C = ControlCue::Change;
+    ControlCue c(300);
+    CHECK(c.update(0, true, false) == C::Lost);
+    CHECK(c.update(1000, false, true) == C::None);   // the game lets go for a moment
+    CHECK(c.update(1100, true, false) == C::None);   // the next cutscene
+    CHECK(c.update(2000, false, false) == C::None);  // a conversation
+    CHECK(c.update(9000, false, true) == C::None);
+    CHECK(c.update(9300, false, true) == C::Back);
+}
+
+TEST_CASE("control cue: leaving for the title forgets it") {
+    using C = ControlCue::Change;
+    ControlCue c(300);
+    CHECK(c.update(0, true, false) == C::Lost);
+    c.reset();
+    CHECK(c.update(1000, false, true) == C::None);
+    CHECK(c.update(2000, false, true) == C::None);
+    CHECK(c.update(3000, true, false) == C::Lost);
+}
+
 TEST_CASE("quiet gate: quiet at once, back after a while free") {
     QuietGate g(300);
     CHECK_FALSE(g.update(0, false));  // never held: nothing to wait for

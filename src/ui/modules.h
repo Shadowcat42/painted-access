@@ -134,6 +134,13 @@ std::optional<Chase> chase(Obj pet, const engine::Vec3& feet);
 void forget();
 }  // namespace petank
 
+// Two beeps as a cutscene takes the controls, two when the player has them back. (cutscenes.cpp)
+namespace cutscenes {
+void set_config(const core::Config& config);
+void on_title();  // the title screen came up: whatever was playing is gone
+void frame();
+}  // namespace cutscenes
+
 // Gestral Beach volleyball: the balls by ear, the rafts' health, the countdown. (volley.cpp)
 namespace volley {
 void set_config(const core::Config& config);

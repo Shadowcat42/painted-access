@@ -88,7 +88,7 @@ battle or its start (the mod's battle state, the controller's `IsInBattle` and
 `IsInBattleBeginTransition`), in a conversation (the controller's `BP_DialogueSystemComponent`
 has an `ActiveDialogue`: set when one starts, cleared after `OnDialogueFinished`, from its script),
 in a cutscene (`BP_CinematicSystem.IsPlayingCinematic`, which the game's grapple script checks before
-rumbling), or while the game holds the controls (`BP_InputLockComponent.IsMovementInputLocked` on the
+rumbling; the cutscene beeps go by it too, `src/ui/cutscenes.cpp`), or while the game holds the controls (`BP_InputLockComponent.IsMovementInputLocked` on the
 controller: its scripts take that lock for the flag, the game menu, shops, the Curator, journals,
 full-screen notices, map changes and checkpoint resets). The lock doesn't count in a traversal move:
 ropes and grapples take it too. The engine's `IsMoveInputIgnored`, used before, was never true in any

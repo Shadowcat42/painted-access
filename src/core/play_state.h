@@ -50,4 +50,32 @@ private:
     bool quiet_ = false, counting_ = false;
 };
 
+// When a cutscene takes the controls, and when the player has them back. Cutscenes in a row, or one that runs into
+// a conversation, are one loss: it's over once the player has been in control for `free_ms`.
+class ControlCue {
+public:
+    enum class Change : uint8_t { None, Lost, Back };
+    explicit ControlCue(uint64_t free_ms) : gate_(free_ms), free_ms_(free_ms) {}
+
+    // `in_control` only matters after a cutscene, while lost() is true.
+    Change update(uint64_t now, bool cutscene, bool in_control) {
+        if (!lost_) {
+            if (!cutscene) return Change::None;
+            lost_ = true;
+            gate_.update(now, true);
+            return Change::Lost;
+        }
+        if (gate_.update(now, cutscene || !in_control)) return Change::None;
+        lost_ = false;
+        return Change::Back;
+    }
+    bool lost() const { return lost_; }
+    void reset() { *this = ControlCue(free_ms_); }
+
+private:
+    QuietGate gate_;
+    uint64_t free_ms_;
+    bool lost_ = false;
+};
+
 }  // namespace e33::core
