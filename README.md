@@ -68,6 +68,8 @@ the `paintedaccess` folder beside it: your settings, marks, hidden items and log
 
 When you start the game, you should hear "Painted Access" with its version number, then "loaded."
 
+[Optional audio descriptions for cutscenes](tools/cinematic-ad/README.md) are a separate project to try with the mod. They need their own voice pack and UE4SS. The regular installer does not include them.
+
 ## Controls
 
 On a controller, hold Select (Create or Share on newer PlayStation controllers, View on Xbox) and
