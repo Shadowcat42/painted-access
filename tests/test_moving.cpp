@@ -559,3 +559,17 @@ TEST_CASE("the pace is said as soon as it changes") {
     w.reset();
     CHECK(after(true, 11000) == true);  // walking from the start
 }
+
+TEST_CASE("a short run-up is really gone back for") {
+    CHECK_FALSE(run_up_reached(-1, 0, 31, 30));  // landed at the take-off: that was called far enough
+    CHECK(run_up_reached(16, 0, 14, 30));
+    CHECK_FALSE(run_up_reached(60, 0, 40, 100));
+    CHECK(run_up_reached(75, 0, 25, 100));
+    CHECK_FALSE(run_up_reached(100, 60, 60, 100));  // beside the line
+}
+
+TEST_CASE("no jump while moving away from it") {
+    CHECK(moving_away(-154, -197, 0.707, 0.707));  // the fall from the first pillar, Flying Waters
+    CHECK_FALSE(moving_away(300, 200, 0.707, 0.707));
+    CHECK_FALSE(moving_away(-20, 0, 1, 0));
+}

@@ -2467,6 +2467,9 @@ struct Route {
     uint64_t last_progress = 0;
     int stuck = 0;
     P3 stuck_at;  // where the last stall was: the count resets 2 m from it
+    std::vector<P3> nudges;     // wedged: places to push towards, one after the other, the last one first
+    uint64_t nudge_until = 0;
+    uint64_t still_since = 0, still_asked = 0;  // held_still()
     uint64_t step_said = 0;    // when guide last said to jump up a step
     uint64_t now_said = 0;     // ...and when it last named the move the player is at
     double least_left = 1e18;  // guide: the least of the route there has been left to go, and since when
@@ -3805,7 +3808,11 @@ void fail_move(const Me& m, std::string_view why) {
     const size_t i = g_r.act_index;
     log::write("nav", std::format("move {} failed: {}", i < g_r.wps.size() ? core::move_id(g_r.wps[i].move) : "?", why));
     reset_act();
-    if (i > 0 && i < g_r.wps.size()) g_grid.penalize(g_r.wps[i - 1].pos, 150);
+    if (i > 0 && i < g_r.wps.size()) {
+        g_grid.penalize(g_r.wps[i - 1].pos, 150);
+        // Every way on from here starts inside that: the ledge itself too, or the next route takes the same one.
+        if (g_r.wps[i].move == Move::Mantle) g_grid.penalize(g_r.wps[i].pos, 60);
+    }
     if (++g_r.failures >= 3) {
         stop(strings::walk_stuck, speech::Kind::Event);
         return;
@@ -4391,6 +4398,46 @@ bool wait_for_raft(const Me& m) {
     return true;
 }
 
+// Pushing the stick and not moving for 0.3 s: up against something. Asked every frame that it pushes.
+bool held_still(const Me& m, uint64_t now) {
+    if (m.falling || speed(m) >= 20 || now - g_r.still_asked > 100) g_r.still_since = now;
+    g_r.still_asked = now;
+    return now - g_r.still_since > 300;
+}
+
+// Wedged between rocks the player got out with a small tilt of the stick (Flying Waters, 2026-12-29): to one side of the
+// way, to the other, then back, wherever there's ground.
+bool start_nudges(const Me& m, const P3& to, uint64_t now) {
+    g_r.nudges.clear();
+    const double way = std::atan2(to.y - m.feet.y, to.x - m.feet.x);
+    for (const double turn : {180.0, -70.0, 70.0}) {
+        const double a = way + turn * std::numbers::pi / 180.0, x = std::cos(a), y = std::sin(a);
+        if (floor_ahead(m, x, y, 40) && floor_ahead(m, x, y, 80)) g_r.nudges.push_back({m.feet.x + x * 300, m.feet.y + y * 300, m.feet.z});
+    }
+    g_r.nudge_until = now + 500;
+    log::write("nav", std::format("wedged: {} ways to push", g_r.nudges.size()));
+    return !g_r.nudges.empty();
+}
+
+// One frame of it. False once it's done: 40 cm from where it was held up, or nothing left to try.
+bool nudge_frame(const Me& m, uint64_t now) {
+    if (g_r.nudges.empty()) return false;
+    const double moved = flat(m.feet, g_r.stuck_at);
+    if (m.falling || m.custom || moved > 40) {
+        log::write("nav", std::format("wedged: moved {:.0f} cm, going on", moved));
+        g_r.nudges.clear();
+    } else if (now >= g_r.nudge_until) {
+        g_r.nudges.pop_back();
+        g_r.nudge_until = now + 500;
+        if (g_r.nudges.empty()) log::write("nav", "wedged: nothing helped");
+    }
+    g_r.last_progress = now;
+    if (g_r.nudges.empty()) return false;
+    set_sprint(m, false, now);
+    stick_towards(bearing_to(m, g_r.nudges.back()));
+    return true;
+}
+
 // Auto-walk: one frame of the leg towards waypoint `next`.
 // The way on from a landing keeps to the jump's line for 3 m at least.
 bool straight_on(const P3& from, const P3& to, const P3& next) {
@@ -4503,14 +4550,17 @@ void walk_frame(const Me& m) {
         const double aside = std::fabs((m.feet.x - from.pos.x) * dy - (m.feet.y - from.pos.y) * dx) / l;
         // Far enough back and on the jump's line: off it, the run came in 40 degrees askew and the jump
         // missed the next column (Flying Waters, 2026-12-20).
-        if ((behind < to.runup - 30 || aside > 40) && flat(m.feet, start) > 35) {
+        // Gently over the last of it: there may be an edge behind. No further back than something there lets it.
+        const double off = flat(m.feet, start);
+        if (!core::run_up_reached(behind, aside, off, to.runup) && !held_still(m, now)) {
             set_sprint(m, false, now);
-            stick_towards(bearing_to(m, on_narrow(m, start)));
+            stick_towards(bearing_to(m, on_narrow(m, start)), off < 80 ? 0.5 : 1.0);
             if (now - g_r.act_at > 6000) fail_move(m, "never reached the run-up's start");
             return;
         }
         g_r.lined = true;
-        log::write("nav", std::format("{}: run-up from {:.0f} cm back", core::move_id(to.move), behind));
+        g_r.still_asked = 0;
+        log::write("nav", std::format("{}: run-up from {:.0f} cm back of {:.0f}", core::move_id(to.move), behind, to.runup));
     }
     if (auto_moves && wait_for_raft(m)) return;
     // Sprint for a sprint jump's run-up, and through it.
@@ -4602,7 +4652,17 @@ void walk_frame(const Me& m) {
                     set_sprint(m, false, now);
                     return;
                 }
-                const bool at_edge = m.falling || (past > -lead && (past > 35 || !floor_ahead(m, ux, uy, lead))) || (posts && past > -120 && good_moment(m, *posts, to.move, ux, uy));
+                // Still going back from the run-up: it jumped the way it was moving, and off the pillar (2026-12-29).
+                if (!m.falling && core::moving_away(m.velocity.x, m.velocity.y, ux, uy)) {
+                    stick_towards(bearing_to(m, aim));
+                    if (now - g_r.act_at > 6000) fail_move(m, "never reached the take-off");
+                    return;
+                }
+                // Up against the ledge itself, with floor right to its foot: no edge ever comes. It stood there until it
+                // gave up, three times over (Flying Waters, 2026-12-29).
+                const bool against = (to.standing || (to.climb && to.move == Move::Jump)) && past > -60 && held_still(m, now);
+                if (against) log::write("nav", std::format("{}: up against something {:.0f} cm past take-off", core::move_id(to.move), past));
+                const bool at_edge = against || m.falling || (past > -lead && (past > 35 || !floor_ahead(m, ux, uy, lead))) || (posts && past > -120 && good_moment(m, *posts, to.move, ux, uy));
                 // A run jump at a run. After sprint jumps the character still sped up past it, to 520 instead of 350 in half
                 // a metre, and flew by the landing (2026-12-28; why isn't known).
                 const bool too_fast = to.move == Move::Jump && !to.standing && speed(m) > g_grid.settings().limits.run_speed * 1.05;
@@ -4689,6 +4749,17 @@ void walk_frame(const Me& m) {
     const LinkInfo* li = link_info(to.link);
     Obj actor = li ? engine::resolve(li->actor) : Obj{};
     if (!li || !actor) {
+        // Got to sooner than the game loaded it, or than it was read again: it's read once a second for a while.
+        static int waiting = -1;
+        static uint64_t since = 0;
+        if (li && !li->far.empty()) {
+            if (waiting != li->link.id || now - since > 20000) waiting = li->link.id, since = now;
+            if (now - since < 6000) {
+                if (now - g_links_at > 1000) g_links_at = 0;
+                input::set_walk_stick(false);
+                return;
+            }
+        }
         fail_move(m, "the traversal point is gone");
         return;
     }
@@ -5494,6 +5565,10 @@ void route_frame(const Me& m) {
                     g_r.last_progress = now;
                     return;
                 }
+                if (g_r.wps[g_r.next].move == Move::Walk && start_nudges(m, to, now)) {
+                    nudge_frame(m, now);
+                    return;
+                }
             }
             // Look again around here, and keep away from where it stuck: 1.5 m round the point 75 cm
             // ahead, the whole gap and the player's own spot. With 75 cm the next route went one
@@ -5513,6 +5588,7 @@ void route_frame(const Me& m) {
             }
             start_plan(m, *target);
         }
+        if (nudge_frame(m, now)) return;
         if (g_r.next < g_r.wps.size()) walk_frame(m);
         else if (g_r.partial) input::set_walk_stick(true, 0, 0);  // the end of it: the target isn't this way
         else stick_towards(bearing_to(m, p3(*target)));

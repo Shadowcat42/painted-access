@@ -119,6 +119,13 @@ P3 nearest(const Slab& s, const P3& p);
 // the straight way as its movement is off it, so it comes back onto the line instead of drifting beside it.
 double push_to(const P3& feet, double vx, double vy, const P3& aim);
 
+// Backing up for a jump's run-up: far enough? `behind` cm behind the take-off and `aside` beside the jump's line, `off`
+// from the run-up's start. A short run-up is held to half its length: 30 cm of slack was all of it.
+bool run_up_reached(double behind, double aside, double off, double runup);
+
+// Moving away from where the jump goes: a press now jumps the wrong way.
+bool moving_away(double vx, double vy, double ux, double uy);
+
 // The game's dead zone works on each axis by itself: of a push 8 degrees beside straight ahead, the sideways part is
 // lost whole. What to push so that the character goes the way (x, y) points, as fast as a push that long straight
 // ahead goes. `dead`: the game's setting, 0..1.

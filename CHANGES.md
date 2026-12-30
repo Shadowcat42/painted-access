@@ -6,6 +6,8 @@ Player-facing changes, newest first.
 
 - Looking round ground the mod has already mapped is much quicker, so the scanner's order settles sooner as you walk about. New
   ground is a little quicker too.
+- Autowalk gets stuck less: it jumps when it's up against the ledge it should climb, gets itself out when wedged between rocks,
+  takes a proper run-up on small pillars, and tries another ledge when one won't be climbed.
 - The dodge and parry cue now covers attacks that hit through projectiles, flying slashes and the like: the Reaper Cultist's dark
   projectiles, the Lampmaster's lamps, bubbles, mortars, wind blades and more. That's 29 more attacks with cues, and more of
   the hits in 13 others. Most of these times come from the game's files and haven't been tried in a fight yet.

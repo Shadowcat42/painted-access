@@ -318,6 +318,13 @@ double push_to(const P3& feet, double vx, double vy, const P3& aim) {
     return want + std::clamp(off, -kMost, kMost);
 }
 
+bool run_up_reached(double behind, double aside, double off, double runup) {
+    const double slack = std::clamp(runup / 2, 10.0, 30.0);
+    return (behind >= runup - slack && aside <= 40) || off <= slack + 5;
+}
+
+bool moving_away(double vx, double vy, double ux, double uy) { return std::hypot(vx, vy) > 50 && vx * ux + vy * uy < 0; }
+
 Push through_dead_zone(double x, double y, double dead) {
     const double len = std::min(1.0, std::hypot(x, y));
     dead = std::clamp(dead, 0.0, 0.9);
