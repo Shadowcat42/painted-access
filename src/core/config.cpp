@@ -384,6 +384,11 @@ Config parse_config(std::string_view text) {
         lines.push_back({number, section, std::string(trim(s.substr(0, eq))), std::string(trim(s.substr(eq + 1)))});
     }
 
+    // A file from before the range could be set: it stays the 150 m it was then, not a new install's.
+    if (!lines.empty() && std::none_of(lines.begin(), lines.end(), [](const Line& l) { return l.section == "navigation" && normalise(l.key) == "scanrange"; })) {
+        c.nav.scan_range = kScanRangeMax;
+    }
+
     // The name preset first, wherever it appears, so per-button names override it.
     for (const auto& l : lines) {
         if (l.section != "controller" || normalise(l.key) != "buttonnames") continue;
@@ -433,6 +438,22 @@ Config parse_config(std::string_view text) {
             } else {
                 bad(l, "unknown setting");
             }
+        } else if (l.section == "soundvolumes") {
+            size_t i = 0;
+            while (i < kSoundCount && normalise(sound_ids[i]) != key) ++i;
+            if (i == kSoundCount) {
+                bad(l, "no such sound");
+                continue;
+            }
+            int v = 0;
+            try {
+                v = std::stoi(l.value);
+            } catch (...) {
+                bad(l, "not a number");
+                continue;
+            }
+            c.sound_volumes[i] = std::clamp(v, 0, kSoundVolumeMax);
+            if (v != c.sound_volumes[i]) bad(l, std::format("kept between 0 and {}", kSoundVolumeMax));
         } else if (l.section == "combat") {
             if (key == "damage") {
                 std::string v = l.value;
@@ -465,6 +486,7 @@ Config parse_config(std::string_view text) {
             else if (key == "ledgeguard") set_flag(n.ledge_guard);
             else if (key == "beacon") set_flag(n.beacon);
             else if (key == "cuevolume") set_number(n.cue_volume, 0, 100);
+            else if (key == "scanrange") set_number(n.scan_range, kScanRangeStep, kScanRangeMax);
             else if (key == "directions") {
                 std::string v = l.value;
                 for (auto& ch : v) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -591,6 +613,8 @@ Config parse_config(std::string_view text) {
 std::string default_config_text() { return config_text(default_config()); }
 
 std::string config_text(const Config& d) {
+    std::string volumes;
+    for (size_t i = 0; i < kSoundCount; ++i) volumes += std::format("{} = {}\n", sound_ids[i], d.sound_volumes[i]);
     const char* damage = d.damage == DamageMode::Total ? "total" : d.damage == DamageMode::Instant ? "instant" : "each";
     const auto flag = [](bool b) { return b ? "true" : "false"; };
     std::string s =
@@ -627,6 +651,10 @@ std::string config_text(const Config& d) {
         "# Two beeps when a cutscene starts, high then low, and low then high when you have control again.\n"
         "cutscene_sounds = " + flag(d.cutscene_sounds) + "\n"
         "\n"
+        "[sound_volumes]\n"
+        "# Each sound's own volume, 0 to 200 percent, on top of cue_volume below. The names are the files' in\n"
+        "# the sounds folder.\n" +
+        volumes + "\n"
         "[combat]\n"
         "# Damage numbers. each: when the target's health settles, every hit together, as the game\n"
         "# showed them (2, 2, 1). total: the same, added up (5). instant: each number the moment it\n"
@@ -645,6 +673,9 @@ std::string config_text(const Config& d) {
         "# Sound cues, navigation and battle, 0 to 100 (0 = none). They're files in the sounds\n"
         "# folder next to this file; swap any for your own (the readme.txt there says how).\n"
         "cue_volume = " + std::to_string(d.nav.cue_volume) + "\n"
+        "# How far the scanner lists things, in metres (25 to 150). Used flags, known exits, marks, what you've hidden and the\n"
+        "# world map's known entrances are listed at any distance.\n"
+        "scan_range = " + std::to_string(d.nav.scan_range) + "\n"
         "# How guide and the scanner say where things are. camera: relative to where the camera looks\n"
         "# (\"ahead left\"). compass: the level's compass points, as the game's compass shows them\n"
         "# (\"northwest\"); the snap camera command turns the camera to one.\n"

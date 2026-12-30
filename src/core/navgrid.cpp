@@ -441,6 +441,31 @@ bool tight_corner(const std::vector<Waypoint>& w, size_t i) {
     return cosang < 0.94;  // turning more than 20 degrees
 }
 
+bool milestone(const std::vector<Waypoint>& w, size_t i) {
+    if (i == 0 || i + 1 >= w.size()) return false;
+    if (w[i].move != Move::Walk) return true;
+    if (w[i + 1].move != Move::Walk) return false;  // a take-off: guide says the move there
+    constexpr double kReach = 300;
+    // The place kReach along the walk from here, one way or the other, or where the walk ends.
+    const auto along = [&](int step) {
+        P3 p = w[i].pos;
+        double left = kReach;
+        for (size_t k = i;;) {
+            if (step > 0 ? k + 1 >= w.size() || w[k + 1].move != Move::Walk : k == 0 || w[k].move != Move::Walk) return p;
+            k = step > 0 ? k + 1 : k - 1;
+            const P3& q = w[k].pos;
+            const double d = flat_distance(p, q);
+            if (d >= left) return P3{p.x + (q.x - p.x) * left / d, p.y + (q.y - p.y) * left / d, q.z};
+            left -= d;
+            p = q;
+        }
+    };
+    const P3 a = along(-1), &b = w[i].pos, c = along(1);
+    const double in = flat_distance(a, b), out = flat_distance(b, c);
+    if (in < 50 || out < 50) return false;
+    return ((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)) / (in * out) < 0.7;
+}
+
 std::optional<Blocked> blocked_by(const std::vector<Waypoint>& w, const std::vector<Block>& blocks, double radius, double height, double step,
                                   double back) {
     constexpr double kEvery = 20;

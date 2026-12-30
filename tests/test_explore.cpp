@@ -195,6 +195,7 @@ TEST_CASE("hidden things: one actor each, kept by level") {
     REQUIRE(back.all().size() == 2);
     REQUIRE(back.find("Village", a));
     CHECK(back.find("Village", a)->name == "Baby");
+    CHECK(h.text("known places").starts_with("# Painted Access known places:"));
     CHECK(back.find("Village", a)->z == 6);
     CHECK(back.remove("Village", a));
     CHECK_FALSE(back.remove("Village", a));

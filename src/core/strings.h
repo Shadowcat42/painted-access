@@ -363,7 +363,7 @@ inline constexpr std::string_view cat_navigation = "Navigation";
 inline constexpr std::string_view cat_assists = "Assists";
 inline constexpr std::string_view cat_pad_commands = "Controller commands";
 inline constexpr std::string_view cat_key_commands = "Keyboard commands";
-inline constexpr std::string_view cat_glossary = "Sound glossary";
+inline constexpr std::string_view cat_glossary = "Sound glossary and volumes";
 inline constexpr std::string_view cat_updates = "Updates";
 // The command categories' groups.
 inline constexpr std::string_view group_navigation = "Navigation";
@@ -387,7 +387,8 @@ inline constexpr std::string_view set_beacon = "Guide beacon";
 inline constexpr std::string_view set_directions = "Direction words";
 inline constexpr std::string_view directions_camera = "camera";
 inline constexpr std::string_view directions_compass = "compass";
-inline constexpr std::string_view set_cue_volume = "Sound cue volume";
+inline constexpr std::string_view set_cue_volume = "All sounds, volume";
+inline constexpr std::string_view set_scan_range = "Scanner range";
 inline constexpr std::string_view set_climb_guide = "Climbing wall guidance";
 inline constexpr std::string_view set_explore = "Explore sounds at start";
 inline constexpr std::string_view set_explore_pings = "Explore: pings";
@@ -497,7 +498,7 @@ inline std::string facing(std::string_view compass, bool fixed) {
 }
 
 // Scanner categories, in the order next category cycles through them.
-inline constexpr std::array<std::string_view, 9> categories = {"Everything", "People", "Objects", "Exits", "Enemies", "Story triggers", "Places", "Marks", "Hidden"};
+inline constexpr std::array<std::string_view, 9> categories = {"Everything", "People", "Objects", "Exits", "Enemies", "Story triggers", "Flags", "Marks", "Hidden"};
 inline std::string category(std::string_view name, size_t count) {
     return count ? std::format("{}, {}", name, count) : std::format("{}, none nearby", name);
 }
@@ -505,6 +506,8 @@ inline constexpr std::string_view boss = "boss";
 inline constexpr std::string_view unavailable = "unavailable";
 inline std::string exit_to(std::string_view area) { return std::format("Exit to {}", area); }
 inline constexpr std::string_view exit_unnamed = "Exit";
+inline constexpr std::string_view exit_start = "Entrance";  // a way out too, where a level has one at each end
+inline constexpr std::string_view exit_far = "Exit";
 // The world map's level entrances. Named once the game would name them (nav.cpp, entrance_named).
 inline std::string entrance_to(std::string_view level) { return std::format("{} entrance", level); }
 inline std::string exit_of(std::string_view level) { return std::format("{} exit", level); }
@@ -778,7 +781,7 @@ inline std::string now(std::string_view what) { return std::format("Now: {}", wh
 inline constexpr std::string_view ledge_guard_on = "Ledge guard on.";
 inline constexpr std::string_view ledge_guard_off = "Ledge guard off.";
 inline constexpr std::string_view cues_off = "Navigation sounds are off in the settings.";
-inline constexpr std::array<std::string_view, 41> cue_names = {
+inline constexpr std::array<std::string_view, 42> cue_names = {
     "edge warning", "warning for a drop that sends you back to a checkpoint", "jump coming up", "ladder, rope, grapple or climbing wall coming up",
     "beacon, towards the next turn", "arrived",
     "climbing wall: a way on from your handhold, one each, panned left or right and higher for up",
@@ -798,7 +801,8 @@ inline constexpr std::array<std::string_view, 41> cue_names = {
     "beach volleyball: four beats as the ball comes, the last as it comes into reach",
     "beach volleyball: a beat with you in place to strike it straight ahead",
     "explore, on the world map: rough ground, in place of a wall", "explore, on the world map: water, in place of a wall",
-    "a cutscene starts", "a cutscene is over and you have control again"};
+    "a cutscene starts", "a cutscene is over and you have control again",
+    "guide: waypoint reached, a turn or a jump or climb done"};
 
 // ---- Beach volleyball ----
 inline std::string volley_start(int mine, int theirs) { return std::format("Your raft {}, enemy raft {}", mine, theirs); }

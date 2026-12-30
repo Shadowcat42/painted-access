@@ -2108,7 +2108,9 @@ void survey_frame(const Me& m) {
     core::PlanRequest r;
     r.start = p3(m.feet);
     r.survey = true;
-    r.max_range = kSurveyRange;
+    // On a ready-made map only its size ends it, and then what it didn't reach isn't known. Ended by its range, a way that
+    // leaves that and comes back counted as no way at all: an enemy 63 m off (Ancient Sanctuary, 2026-12-30).
+    r.max_range = g_grid.ready() ? 1e6 : kSurveyRange;
     r.max_expansions = 60000;
     skip_bare(r);
     g_survey.start(g_grid, r);
@@ -2543,6 +2545,7 @@ struct Route {
     int stuck = 0;
     P3 stuck_at;  // where the last stall was: the count resets 2 m from it
     uint64_t step_jump_at = 0;  // held up at a step: jump pressed then, not yet known if it helped
+    bool step_jumped = false;   // that was tried where it's stuck now
     bool stuck_plan = false;    // the search under way is for a way out of where it's stuck
     P3 askew{1e18, 0, 0};       // the take-off given up on, for coming in too far off its line
     std::vector<P3> nudges;     // wedged: places to push towards, one after the other, the last one first
@@ -2889,8 +2892,11 @@ std::string crate_name(engine::Ref r) {
 // (2026-12-29).
 double widest_range() { return g_grid.ready() ? 100000 : 20000; }
 P3 g_wide_goal{1e18, 0, 0};
+bool can_widen(const Me& m) {
+    return g_plan_request.max_range < widest_range() && g_plan.clipped() && !wheel_under(m) && !raft_under(m);
+}
 bool widen_search(const Me& m) {
-    if (g_plan_request.max_range >= widest_range() || !g_plan.clipped() || wheel_under(m) || raft_under(m)) return false;
+    if (!can_widen(m)) return false;
     log::write("nav", std::format("nothing within {:.0f} m, {} expansions; looking up to {:.0f} m off", g_plan_request.max_range / 100, g_plan.expansions(), widest_range() / 100));
     g_wide_goal = g_plan_request.goal;
     g_plan_request.max_range = widest_range();
@@ -3494,12 +3500,15 @@ void plan_frame(const Me& m, const Vec3& target) {
         st = g_plan.run(probe);
         g_plan_queries += probe.queries;
         if (st == core::PlanStatus::Searching) return;
-        // Everywhere has been looked at, not cut short.
-        if (st == core::PlanStatus::Partial && !g_gave_up && look_past_crates(m)) return;
+        // Everywhere has been looked at, not cut short. With a ready-made map further off comes first: that's quicker than
+        // supposing the crates gone, which took 5 s before a way with none in it was found (Ancient Sanctuary, 2026-12-30).
+        const bool wider = g_grid.ready() && !m.falling && !m.custom && can_widen(m);
+        if (st == core::PlanStatus::Partial && !g_gave_up && !wider && look_past_crates(m)) return;
     }
     if (st == core::PlanStatus::Partial && !g_gave_up && !g_past.blocker.p && !m.falling && !m.custom && widen_search(m)) {
-        // Already where that route ends: wait for it here.
-        if (flat(m.feet, g_plan.best_spot()) < 150 && resume_search()) {
+        // Already where that route ends, or asked for although no way was known: wait for it here. That answered from the
+        // search before, the moment the wider one began (Ancient Sanctuary, 2026-12-30).
+        if ((flat(m.feet, g_plan.best_spot()) < 150 || !g_r.doubt.empty()) && resume_search()) {
             g_plan_feet = m.feet;
             return;
         }
@@ -3763,10 +3772,33 @@ void strip_corners(const Me& m) {
     }
 }
 
+bool beacon_allowed(const Me& m);
+
+// Guide: the sound for a turn or a move behind the player. One for several at once or close together, and none where
+// one has just sounded: a new route can lead round the same corner again. Autowalk needs none, but the jump assist does
+// its move within guide.
+void waypoint_passed(const Me& m, const core::Waypoint& p) {
+    static P3 last;
+    static uint64_t at = 0;
+    if (g_r.walking && !g_r.assist) return;
+    const uint64_t now = now_ms();
+    if (at && (now - at < 800 || (now - at < 10000 && flat(last, p.pos) < 300 && std::fabs(last.z - p.pos.z) < 200))) return;
+    if (!beacon_allowed(m)) return;
+    at = now;
+    last = p.pos;
+    log::write("nav", std::format("waypoint reached: {} {:.0f} {:.0f} {:.0f}", core::move_id(p.move), p.pos.x, p.pos.y, p.pos.z));
+    cue(audio::Cue::Waypoint);
+}
+
 void advance(const Me& m) {
     auto& w = g_r.wps;
     strip_corners(m);
-    if (past_corner(m)) ++g_r.next;
+    std::optional<core::Waypoint> passed;
+    const auto pass = [&] {
+        if (core::milestone(w, g_r.next)) passed = w[g_r.next];
+        ++g_r.next;
+    };
+    if (past_corner(m)) pass();
     const bool pinned = g_r.pinned.update(now_ms(), p3(m.feet));
     while (g_r.next < w.size()) {
         const auto& t = w[g_r.next];
@@ -3802,9 +3834,10 @@ void advance(const Me& m) {
         const bool runs_on = race::running() && g_r.next > 0 && g_r.next + 1 < w.size() && w[g_r.next + 1].move == Move::Walk &&
                              straight_on(w[g_r.next - 1].pos, t.pos, w[g_r.next + 1].pos);
         if (g_r.walking && (t.move == Move::Jump || t.move == Move::SprintJump) && !t.standing && !wheel_under(m) && !runs_on) g_r.brake_until = now_ms() + 700;
-        ++g_r.next;
+        pass();
         g_r.failures = 0;
     }
+    if (passed) waypoint_passed(m, *passed);
 }
 
 // Whether the game takes a jump press now, by what its own script asks (InpActEvt_JumpAction: CanJump and
@@ -5627,13 +5660,18 @@ void route_frame(const Me& m) {
         g_r.progress_at = p3(m.feet);
         g_r.last_progress = now;
     }
-    const bool held_up = now - g_r.last_progress > 4000 && !m.falling;
+    // The clock may have been set later in this frame than `now`, when a search just ended: taken as ages ago, autowalk gave
+    // up the moment it had its new route (Ancient Sanctuary, 2026-12-30).
+    const bool held_up = now > g_r.last_progress && now - g_r.last_progress > 4000 && !m.falling;
 
     if (g_r.walking) {
         const double remaining = g_r.next < g_r.wps.size() ? along_route(m, g_r.wps.size() - 1) : flat(m.feet, p3(*target));
         // Reaching waypoints doesn't reset the count: a detour's first ones can be within reach of
         // the stall spot, and the count stayed at 1 for 40 s (Lumière, 2026-12-14).
-        if (g_r.stuck > 0 && flat(m.feet, g_r.stuck_at) > 200) g_r.stuck = 0;
+        if (g_r.stuck > 0 && flat(m.feet, g_r.stuck_at) > 200) {
+            g_r.stuck = 0;
+            g_r.step_jumped = false;
+        }
         if (held_up && g_r.assist) {
             assist_failed(m, "no progress");
             return;
@@ -5649,17 +5687,19 @@ void route_frame(const Me& m) {
                 stop(strings::walk_stuck, speech::Kind::Event);
                 return;
             }
-            // The first time, if a step up is in the way, jump: how the player got up that rock.
-            if (g_r.stuck == 1 && g_cfg.nav.auto_moves && g_r.next < g_r.wps.size()) {
+            // If a step up is in the way, jump, once: how the player got up that rock. Not only the first time it's stuck:
+            // pushing sideways may be what brings it in front of the step (Ancient Sanctuary, 2026-12-30).
+            if (g_cfg.nav.auto_moves && g_r.next < g_r.wps.size()) {
                 const P3& to = g_r.wps[g_r.next].pos;
-                if (const auto up = step_ahead(m, to)) {
+                if (const auto up = g_r.step_jumped ? std::nullopt : step_ahead(m, to)) {
+                    g_r.step_jumped = true;
                     log::write("nav", std::format("held up at a step of {:.0f} cm: jump pressed", *up));
                     stick_towards(bearing_to(m, to));
                     press(Deed::Jump, jump_press_ms());
                     g_r.last_progress = g_r.step_jump_at = now;
                     return;
                 }
-                if (g_r.wps[g_r.next].move == Move::Walk && start_nudges(m, to, now)) {
+                if (g_r.stuck == 1 && g_r.wps[g_r.next].move == Move::Walk && start_nudges(m, to, now)) {
                     nudge_frame(m, now);
                     return;
                 }
@@ -6071,7 +6111,8 @@ void play_glossary_cue_inner(size_t index) {
         case 37: explore::play_wall_sample(core::HumDir::Ahead, core::Past::Rough); break;
         case 38: explore::play_wall_sample(core::HumDir::Ahead, core::Past::Water); break;
         case 39: audio::play(audio::Cue::ControlLost); break;
-        default: audio::play(audio::Cue::ControlBack); break;
+        case 40: audio::play(audio::Cue::ControlBack); break;
+        default: audio::play(audio::Cue::Waypoint); break;
     }
 }
 

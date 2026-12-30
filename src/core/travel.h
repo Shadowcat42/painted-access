@@ -9,10 +9,57 @@
 #include <string_view>
 #include <vector>
 
+#include "core/strings.h"
+
 namespace e33::core {
 
 // The far end of a level, by the arrival point its entrance leads to ("Level.SpawnPoint.SeaCliff.Exit").
 inline bool far_end(std::string_view spawn) { return spawn.ends_with(".Exit") || spawn.ends_with(".EndPath"); }
+
+// Which end of its level an exit is at, by the place on the world map it leads to ("...WorldMap.SeaCliffExit").
+enum class ExitEnd { Unknown, Start, Far };
+inline ExitEnd exit_end(std::string_view spawn) {
+    if (spawn.find(".WorldMap.") == std::string_view::npos) return ExitEnd::Unknown;
+    if (spawn.ends_with("Exit")) return ExitEnd::Far;
+    if (spawn.ends_with("Entry") || spawn.ends_with("Entrance")) return ExitEnd::Start;
+    return ExitEnd::Unknown;
+}
+
+struct LevelExit {
+    std::string id;     // its actor's name: numbers go by it, so they stay the same
+    std::string spawn;  // the arrival point it leads to
+    std::string area;   // the game's own name for where it leads; mostly none
+};
+
+// What to call each of a level's exits, so that no two sound alike: by the end of the level they're at, where the level
+// has both, and with a number where that isn't enough. An only exit is just "Exit".
+inline std::vector<std::string> exit_names(const std::vector<LevelExit>& all) {
+    bool start = false, far = false;
+    for (const auto& e : all) {
+        start = start || exit_end(e.spawn) == ExitEnd::Start;
+        far = far || exit_end(e.spawn) == ExitEnd::Far;
+    }
+    std::vector<std::string> names;
+    for (const auto& e : all) {
+        const ExitEnd end = start && far ? exit_end(e.spawn) : ExitEnd::Unknown;
+        // "Worldmap_MonocoMountain_Entry": a leftover, not a name.
+        names.push_back(end == ExitEnd::Start ? std::string(strings::exit_start)
+                        : end == ExitEnd::Far ? std::string(strings::exit_far)
+                        : e.area.empty() || e.area.find('_') != std::string::npos ? std::string(strings::exit_unnamed)
+                                                                                 : strings::exit_to(e.area));
+    }
+    std::vector<std::string> out = names;
+    for (size_t i = 0; i < all.size(); ++i) {
+        int same = 0, before = 0;
+        for (size_t k = 0; k < all.size(); ++k) {
+            if (names[k] != names[i]) continue;
+            ++same;
+            before += all[k].id < all[i].id;
+        }
+        if (same > 1) out[i] = strings::numbered(names[i], before + 1);
+    }
+    return out;
+}
 
 struct EntranceEnd {
     std::string level;

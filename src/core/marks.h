@@ -46,6 +46,7 @@ struct HiddenThing {
     std::string name;         // what it was called then
 };
 
+// The places the player knows (ui/places.cpp) are kept the same way.
 class HiddenThings {
 public:
     const std::vector<HiddenThing>& all() const { return things_; }
@@ -54,7 +55,7 @@ public:
     void add(HiddenThing t);  // again: replaces what was kept of it
     bool remove(std::string_view level, std::string_view id);
 
-    std::string text() const;
+    std::string text(std::string_view what = "hidden things") const;  // `what`: for the file's first line
     static HiddenThings parse(std::string_view text, int* bad = nullptr);
 
 private:

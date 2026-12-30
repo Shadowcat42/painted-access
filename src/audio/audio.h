@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <string_view>
 
+#include "core/sounds.h"
+
 namespace e33::audio {
 
 // Navigation: Edge .. Arrived, and ClimbHold (a way on from a climbing wall's handhold). Battle: the enemy's attack must be gradient
@@ -38,6 +40,8 @@ enum class Cue : uint8_t {
     WallRough, WallWater,
     // A cutscene takes the controls, and the player has them back.
     ControlLost, ControlBack,
+    // Guide: a turn or a move of the route done.
+    Waypoint,
     Count
 };
 inline constexpr size_t kCueCount = static_cast<size_t>(Cue::Count);
@@ -47,6 +51,7 @@ std::string_view cue_id(Cue c);  // the sound file's name, without the extension
 // player who never uses the cues never has it opened; if it can't open, play() does nothing.
 void init(const std::filesystem::path& mod_dir, double volume);
 void set_volume(double volume);  // 0..1, from the next cue on
+void set_volumes(const core::SoundVolumes& percent);  // each sound's own, on top of that
 
 // pan -1 (left) .. 1 (right); pitch is a frequency ratio (0.5 = an octave down, 0.25 two octaves);
 // gain 0..1 on top of the cue volume (pings quieter with distance).

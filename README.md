@@ -110,10 +110,10 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 | Hide or unhide the selected person or thing | hold X for half a second | Delete |
 | On the world map: travel to the selected entrance, with that assist on (press twice) | hold D-pad right for half a second | B |
 
-The scanner's categories are Everything, People, Objects, Exits, Enemies, Story triggers, Places, Marks and
+The scanner's categories are Everything, People, Objects, Exits, Enemies, Story triggers, Flags, Marks and
 Hidden. Hidden lists what you've hidden in this level; it stays out of the other categories and the explore sounds.
-Places are the expedition flags you've used, by the name of their area, the exits you've seen, and your
-marks. With explore sounds on, a fork plays a sound towards each way on that's in sight.
+Flags are the expedition flags you've used, by the name of their area. They, your marks and the exits you
+know are listed at any distance. With explore sounds on, a fork plays a sound towards each way on that's in sight.
 
 **In battle, and for reviewing menu pages**
 
@@ -142,7 +142,7 @@ take effect at once and are saved.
 - **Controller:** which button is the mod button, and how long to hold it.
 - **Combat:** damage numbers hit by hit, added up, or each one the moment it appears.
 - **Navigation:** whether autowalk does jumps and climbs itself, the ledge guard, the guide's
-  beacon, sound volume, directions by camera or by compass, help on climbing walls, and which
+  beacon, how far the scanner lists things (25 to 150 metres), directions by camera or by compass, help on climbing walls, and which
   explore sounds you hear.
 - **Assists**, all off at first:
   - Wider dodge and parry windows, as on Story difficulty.
@@ -158,7 +158,8 @@ take effect at once and are saved.
     and moving the camera takes over.
 - **Controller commands** and **Keyboard commands:** change any command. On the keyboard, Control, Alt and
   Shift can be part of it, and with them the arrows.
-- **Sound glossary:** plays each of the mod's sounds by name.
+- **Sound glossary and volumes:** plays each of the mod's sounds by name. Left and right make that one quieter or louder, from
+  off to 200 percent. The first entry is the volume for all of them.
 - **Updates:** turn the check at the start off, or check now.
 - **Help:** says all the commands.
 

@@ -1,4 +1,4 @@
-// Explore mode: sounds for the surroundings while walking about without guide (docs/navigation.md,
+// Explore mode: sounds for the surroundings while walking about (docs/navigation.md,
 // "Explore mode"). Two parts:
 //
 // - The wall hum: a looping hum for each of four directions (ahead, right, behind, left, relative
@@ -14,7 +14,7 @@
 //
 // - Pétanks and their bases, each on its own beat, so one can be driven to its base by ear.
 //
-// Quiet while guide or autowalk runs (they have their own sounds), in battle, in the mod's text
+// They go on with guide and autowalk, so loot passed on the way is heard. Quiet in battle, in the mod's text
 // prompt, while the game holds the controls (paused, a conversation) and in the air.
 #include <algorithm>
 #include <chrono>
@@ -443,7 +443,6 @@ void ways_frame(const route::Body& b, uint64_t now) {
 
 // Why explore is quiet now, or empty when it may sound. Logged when it changes.
 std::string explore_quiet_reason(const route::Body& b) {
-    if (route::active()) return "guide or autowalk is on";
     if (prompt::is_open()) return "text prompt";
     if (auto why = route::quiet_reason(b); !why.empty()) return why;
     if (b.airborne) return "in the air or a traversal move";

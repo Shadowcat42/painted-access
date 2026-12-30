@@ -81,6 +81,7 @@ void set_travel_path(const std::filesystem::path& path);  // the entrances the p
 void set_hidden_path(const std::filesystem::path& path);  // likewise, what the player hid
 void set_numbers_path(const std::filesystem::path& path);  // the numbers of people who share a name
 bool hidden_by_player(Obj actor);
+std::string lasting_id_of(Obj actor);  // the same in every session; empty for one made as the game runs
 // A BP_GPE_Rope_C: hanging or still rolled up, and the ends it can be used from as it is.
 struct RopeState {
     bool down = false, from_top = false, from_bottom = false;
@@ -356,13 +357,16 @@ void play_wall_sample(core::HumDir d, core::Past kind = core::Past::None);  // t
 // Named places: the expedition flags' areas, the level's exits seen, and "where am I". (places.cpp)
 namespace places {
 struct Place {
-    std::string id;    // stays the same while the level is loaded
+    std::string id;    // a flag's tag, or nav::lasting_id_of the exit
     std::string name;  // as the scanner says it
     engine::Vec3 at;
     engine::Ref actor;  // may have unloaded: `at` still holds
     bool flag = false;
 };
-const std::vector<Place>& known();  // seen this visit, still there or not
+const std::vector<Place>& known();  // seen now or in an earlier visit, loaded or not
+bool knows(const std::string& id);
+void learn_exit(Obj exit, const std::string& name, const engine::Vec3& at);  // the scanner told the player of it
+void set_known_path(const std::filesystem::path& path);  // where they're kept; read at once
 std::string flag_label(Obj flag);   // "Sanctuary Maze, expedition flag"; the name only once it's been used
 void where_am_i();
 void frame();  // every engine tick; runs at about 4 Hz

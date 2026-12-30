@@ -11,6 +11,8 @@
 #include <string_view>
 #include <vector>
 
+#include "core/sounds.h"
+
 namespace e33::core {
 
 // Controller buttons, PlayStation names. The XInput backend maps Xbox positions onto these.
@@ -74,12 +76,16 @@ enum class ClimbGuide : uint8_t { Both, Speech, Sounds, Off };
 // [navigation] explore_pings: everything on one beat, or one thing after another.
 enum class ExplorePings : uint8_t { Together, InTurn };
 
+// [navigation] scan_range, metres.
+inline constexpr int kScanRangeStep = 25, kScanRangeMax = 150;
+
 // [navigation]. Everything not yet tested in game starts off (see docs/navigation.md).
 // Player preferences only; how the map and routes work isn't a setting.
 struct NavConfig {
     bool auto_moves = true;   // auto-walk jumps, climbs and uses traversal points itself
     bool ledge_guard = true;  // also toggled by its command
     bool beacon = true;       // guide mode: a tick towards the next turn
+    int scan_range = 100;     // metres: how far the scanner lists things; 150 for a file from before it could be set
     int cue_volume = 80;      // percent; 0 = no sound cues (navigation and battle)
     DirectionWords directions = DirectionWords::Camera;
     ClimbGuide climb_guide = ClimbGuide::Both;
@@ -137,6 +143,7 @@ struct Config {
     bool repeat_skills = false;  // the skill, item and gradient wheels are read in full each time they open
     bool prompt_targets = true;  // an interaction prompt also says what it's for ("Square, Interact, Expedition flag")
     bool cutscene_sounds = true;  // two beeps when a cutscene takes the controls, and when they're back
+    SoundVolumes sound_volumes = default_sound_volumes();  // [sound_volumes], percent, by sound
     NavConfig nav;
     AssistConfig assists;
     bool update_check = true;    // [updates] check: look for a new version when the game starts

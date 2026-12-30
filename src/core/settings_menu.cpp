@@ -33,7 +33,7 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
     cats_.push_back({std::string(strings::cat_controller), {{Id::ModButton}, {Id::HoldMs}}});
     cats_.push_back({std::string(strings::cat_combat), {{Id::Damage}}});
     cats_.push_back({std::string(strings::cat_navigation),
-                     {{Id::AutoMoves}, {Id::LedgeGuard}, {Id::Beacon}, {Id::CueVolume}, {Id::Directions}, {Id::ClimbGuide},
+                     {{Id::AutoMoves}, {Id::LedgeGuard}, {Id::Beacon}, {Id::ScanRange}, {Id::Directions}, {Id::ClimbGuide},
                       {Id::Explore}, {Id::ExplorePings}, {Id::ExploreWalls}, {Id::ExploreThings}, {Id::ExplorePeople}, {Id::ExploreExits},
                       {Id::ExploreWays}, {Id::ExploreEnemies}, {Id::ExploreTraversal}, {Id::ExploreBreakables}}});
     cats_.push_back({std::string(strings::cat_assists), {{Id::WiderWindows}, {Id::PressCue}, {Id::PressLead}, {Id::StrikeReach}, {Id::StrikePing}, {Id::EnemiesStay}, {Id::Awareness}, {Id::JumpHelp}, {Id::MapTravel}, {Id::AutoAim}}});
@@ -61,8 +61,9 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
         }
         cats_.push_back(std::move(cat));
     }
-    // Every sound cue by name; Confirm plays it.
-    Category glossary{std::string(strings::cat_glossary), {}};
+    // The volume for all sounds, then every sound cue by name: Confirm plays it, left and right change its volume.
+    static_assert(glossary_sounds.size() == strings::cue_names.size());
+    Category glossary{std::string(strings::cat_glossary), {{Id::CueVolume}}, {}};
     for (size_t i = 0; i < strings::cue_names.size(); ++i) glossary.items.push_back({Id::GlossaryCue, Command::Count, i});
     cats_.push_back(std::move(glossary));
     cats_.push_back({std::string(strings::cat_updates), {{Id::UpdateCheck}, {Id::CheckNow}}});
@@ -89,6 +90,7 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::LedgeGuard: return std::string(strings::set_ledge_guard);
         case Id::Beacon: return std::string(strings::set_beacon);
         case Id::CueVolume: return std::string(strings::set_cue_volume);
+        case Id::ScanRange: return std::string(strings::set_scan_range);
         case Id::Directions: return std::string(strings::set_directions);
         case Id::ClimbGuide: return std::string(strings::set_climb_guide);
         case Id::Explore: return std::string(strings::set_explore);
@@ -128,7 +130,10 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::RepeatSkills: return onoff(cfg_.repeat_skills);
         case Id::PromptTargets: return onoff(cfg_.prompt_targets);
         case Id::CutsceneSounds: return onoff(cfg_.cutscene_sounds);
-        case Id::GlossaryCue: return {};
+        case Id::GlossaryCue: {
+            const int v = cfg_.sound_volumes[sound_index(glossary_sounds[it.cue])];
+            return v ? strings::percent(v) : std::string(strings::state_off);
+        }
         case Id::ButtonNames:
             return std::string(cfg_.names == ButtonNames::Xbox ? strings::names_xbox : strings::names_playstation);
         case Id::ModButton: return std::string(cfg_.button_name(cfg_.mod_button));
@@ -143,6 +148,7 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::CueVolume:
             if (cfg_.nav.cue_volume == 0) return std::string(strings::state_off);
             return strings::percent(cfg_.nav.cue_volume);
+        case Id::ScanRange: return strings::metres(cfg_.nav.scan_range);
         case Id::Directions:
             return std::string(cfg_.nav.directions == DirectionWords::Compass ? strings::directions_compass : strings::directions_camera);
         case Id::ClimbGuide: return std::string(strings::climb_guide_values[static_cast<size_t>(cfg_.nav.climb_guide)]);
@@ -312,7 +318,17 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
         case Id::RepeatSkills: cfg_.repeat_skills = !cfg_.repeat_skills; break;
         case Id::PromptTargets: cfg_.prompt_targets = !cfg_.prompt_targets; break;
         case Id::CutsceneSounds: cfg_.cutscene_sounds = !cfg_.cutscene_sounds; break;
-        case Id::GlossaryCue:
+        case Id::GlossaryCue: {
+            // Heard at each step, at the end of the scale too.
+            int& now = cfg_.sound_volumes[sound_index(glossary_sounds[it.cue])];
+            const int v = step(now, 0, kSoundVolumeMax, 10);
+            MenuReply r;
+            r.changed = v != now;
+            now = v;
+            r.speech = value(it);
+            r.play_cue = static_cast<int>(it.cue);
+            return r;
+        }
         case Id::CheckNow: return {};
         case Id::ButtonNames:
             apply_button_names(cfg_, cfg_.names == ButtonNames::Xbox ? ButtonNames::PlayStation : ButtonNames::Xbox);
@@ -371,6 +387,12 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
             const int v = step(cfg_.nav.cue_volume, 0, 100, 10);
             if (v == cfg_.nav.cue_volume) return {value(it)};
             cfg_.nav.cue_volume = v;
+            break;
+        }
+        case Id::ScanRange: {
+            const int v = step(cfg_.nav.scan_range, kScanRangeStep, kScanRangeMax, kScanRangeStep);
+            if (v == cfg_.nav.scan_range) return {value(it)};
+            cfg_.nav.scan_range = v;
             break;
         }
         // Bindings are set by pressing the input (Confirm), not by stepping through every button.

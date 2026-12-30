@@ -228,6 +228,7 @@ void apply_settings(const core::Config& c) {
     press_cue::set_config(c);
     nav::set_config(c);
     audio::set_volume(c.nav.cue_volume / 100.0);
+    audio::set_volumes(c.sound_volumes);
     std::ofstream out{g_ini_path, std::ios::binary | std::ios::trunc};
     out << core::config_text(c);
     if (!out) log::error("settings: could not write {}", g_ini_path.string());
@@ -592,6 +593,7 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     nav::set_hidden_path(ini_path.parent_path() / "paintedaccess_hidden.txt");
     nav::set_travel_path(ini_path.parent_path() / "paintedaccess_entrances.txt");
     nav::set_numbers_path(ini_path.parent_path() / "paintedaccess_numbers.txt");
+    places::set_known_path(ini_path.parent_path() / "paintedaccess_places.txt");
     route::set_spots_path(ini_path.parent_path() / "paintedaccess_spots.txt");
     engine::watch_function("BP_OnFocusReceived", kFocusReceived);
     engine::watch_function("BP_OnActivated", kActivated);

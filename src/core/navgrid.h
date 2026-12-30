@@ -316,6 +316,10 @@ struct Waypoint {
 // what the game walks up (Spring Meadows, before the second expedition flag, 2026-12-19).
 bool tight_corner(const std::vector<Waypoint>& route, size_t i);
 
+// A point of the route worth a sound once it's passed: a jump, climb, drop or other move done, or a turn of more than
+// 45 degrees, measured over 3 m either side so a bend in short pieces counts. Most points are neither. Not the last.
+bool milestone(const std::vector<Waypoint>& route, size_t i);
+
 // Whether the body can walk from one place straight to the other: ground all the way with nothing over a step in it,
 // up or down, and room for the body. For where guide points; the routes themselves are checked by the planner.
 bool straight_way(WorldOracle& o, const MoveLimits& l, const P3& from, const P3& to);

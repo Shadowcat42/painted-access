@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "core/sounds.h"
+
 namespace e33::audio {
 
 namespace {
@@ -148,51 +150,13 @@ core::Pcm tone_for(Cue c) {
         case Cue::BallHere: return tones({{330, 330, 35, 0}, {990, 990, 60, 0}}, 0.7);        // the knock, with a ring
         case Cue::ControlLost: return tones({{1047, 1047, 90, 30}, {523, 523, 120, 0}}, 0.45);   // two beeps, down an octave
         case Cue::ControlBack: return tones({{523, 523, 90, 30}, {1047, 1047, 120, 0}}, 0.45);   // and up
+        case Cue::Waypoint: return tones({{1175, 1175, 45, 10}, {880, 880, 45, 10}, {1175, 1175, 90, 0}}, 0.4);  // high, low, high
         default: return {};
     }
 }
 
-std::string_view cue_id(Cue c) {
-    switch (c) {
-        case Cue::Edge: return "edge";
-        case Cue::Jump: return "jump";
-        case Cue::Action: return "action";
-        case Cue::Beacon: return "beacon";
-        case Cue::Arrived: return "arrived";
-        case Cue::ClimbHold: return "climb_hold";
-        case Cue::Gradient: return "gradient";
-        case Cue::JumpCounter: return "jump_counter";
-        case Cue::QteWindow: return "qte_window";
-        case Cue::QtePerfect: return "qte_perfect";
-        case Cue::AimTone: return "aim_tone";
-        case Cue::AimOn: return "aim_on";
-        case Cue::Wall: return "wall";
-        case Cue::Loot: return "loot";
-        case Cue::Thing: return "thing";
-        case Cue::Person: return "person";
-        case Cue::Exit: return "exit";
-        case Cue::Breakable: return "breakable";
-        case Cue::Petank: return "petank";
-        case Cue::PetankBase: return "petank_base";
-        case Cue::Strike: return "strike";
-        case Cue::Defend: return "defend";
-        case Cue::DefendJump: return "defend_jump";
-        case Cue::Way: return "way";
-        case Cue::Balance: return "balance";
-        case Cue::WallRough: return "wall_rough";
-        case Cue::WallWater: return "wall_water";
-        case Cue::PlatformNear: return "platform_near";
-        case Cue::PlatformAway: return "platform_away";
-        case Cue::Boulder: return "boulder";
-        case Cue::BoulderPast: return "boulder_past";
-        case Cue::Ball: return "ball";
-        case Cue::FireBall: return "fireball";
-        case Cue::BallBeat: return "ball_beat";
-        case Cue::BallHere: return "ball_here";
-        case Cue::ControlLost: return "control_lost";
-        case Cue::ControlBack: return "control_back";
-        default: return "?";
-    }
-}
+static_assert(core::kSoundCount == kCueCount);
+
+std::string_view cue_id(Cue c) { return c < Cue::Count ? core::sound_ids[static_cast<size_t>(c)] : "?"; }
 
 }  // namespace e33::audio

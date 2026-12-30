@@ -9,7 +9,7 @@ Leave no silence at the start, or the sound comes late.
 WAV and FLAC start at once. MP3, M4A and AAC usually add 20 to 40 milliseconds of silence, which matters most for the dodge, parry and jump sounds.
 Mono is best for sounds that come from a direction. The mod does the panning and pitch changes itself.
 wall.wav, balance.wav and boulder.wav play in a loop, so their end has to run smoothly into their start. Use WAV or FLAC for them: the others can leave a gap.
-You can hear each sound in the mod's settings, under Sound glossary.
+You can hear each sound in the mod's settings, under Sound glossary and volumes, and set how loud each one is.
 If a sound can't be used, the mod plays its own version, and paintedaccess.log, in the folder above this one, says why.
 
 Finding your way
@@ -18,6 +18,7 @@ jump.wav: a jump coming up, or a jump spot nearby.
 action.wav: a ladder, rope, grapple or climbing wall coming up, or nearby.
 beacon.wav: the direction of the next turn, while guiding.
 arrived.wav: you've arrived.
+waypoint.wav: guide: a waypoint reached, that is a turn, or a jump, climb or other move done.
 balance.wav: on narrow ground, the side you're drifting to. Higher towards the edge.
 platform_near.wav: a moving platform has come within a jump.
 platform_away.wav: a moving platform is leaving.

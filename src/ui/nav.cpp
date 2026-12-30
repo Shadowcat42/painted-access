@@ -259,7 +259,7 @@ std::string offset_words(const Player& p, const Vec3& to) {
 // ---- Categories ----
 
 // Marks aren't actors: the player's own spots (explore mode), listed from the marks file.
-enum Category { kEverything = 0, kPeople, kObjects, kExits, kEnemies, kTriggers, kPlaces, kMarks, kHidden, kCategoryCount };
+enum Category { kEverything = 0, kPeople, kObjects, kExits, kEnemies, kTriggers, kFlags, kMarks, kHidden, kCategoryCount };
 static_assert(kCategoryCount == strings::categories.size());
 
 // Class name -> category, or -1. By name, not address: classes unload, and another can be made at
@@ -659,6 +659,21 @@ std::string level_name();
 core::NameNumbers g_numbers;  // for people who share a name
 std::filesystem::path g_numbers_path;
 
+// A level's exit. All of them are in the level's main part, so they're there to compare from the start.
+std::string exit_label(Obj exit) {
+    std::vector<core::LevelExit> all;
+    size_t at = 0;
+    for (Obj a : engine::actors_of_class(engine::player_pawn(), "BP_jRPG_MapTeleportPoint_C")) {
+        if (world_entrance(a)) continue;
+        if (a == exit) at = all.size();
+        all.push_back({engine::name(a), arrives_at(a), engine::text_prop(a, "DestinationAreaName").value_or("")});
+    }
+    if (all.empty()) return std::string(strings::exit_unnamed);
+    const std::string name = core::exit_names(all)[at];
+    log_name(engine::name(exit), name, "exit to " + all[at].spawn);
+    return name;
+}
+
 // `prompt`: with the words of the game's own prompt for it, when it has some.
 std::string label_for(Obj a, int cat, bool prompt = true) {
     core::MessageBuilder mb;
@@ -668,8 +683,7 @@ std::string label_for(Obj a, int cat, bool prompt = true) {
                 mb.add(entrance_label(a, engine::player_pawn()));
                 break;
             }
-            const std::string area = engine::text_prop(a, "DestinationAreaName").value_or("");
-            mb.add(area.empty() ? std::string(strings::exit_unnamed) : strings::exit_to(area));
+            mb.add(exit_label(a));
             break;
         }
         case kEnemies: {
@@ -857,7 +871,7 @@ bool save_marks() {
 Vec3 mark_pos(const core::Mark& m) { return {m.x, m.y, m.z}; }
 
 // ---- Hidden by the player ----
-// Listed in their own category only, as places are: where one was holds while its actor isn't loaded.
+// Listed in their own category only, as flags are: where one was holds while its actor isn't loaded.
 
 core::HiddenThings g_hidden;
 std::filesystem::path g_hidden_path;
@@ -879,7 +893,8 @@ bool save_hidden() {
 std::string g_selected_name;
 int g_selected_category = -1;
 
-constexpr double kScanRange = 15000;  // 150 m
+double g_scan_range = 15000;  // cm: [navigation] scan_range
+constexpr double kSmokeRange = 15000;  // an entrance's smoke is told this near
 constexpr double kFinishRange = 25000;  // the race's finish is 188 m from the one who starts it
 constexpr size_t kMaxItems = 50;
 
@@ -955,19 +970,21 @@ void number_people(const Player& p, const std::vector<Obj>& actors) {
 }
 
 void scan(const Player& p) {
-    if (g_category == kMarks || g_category == kPlaces) {
+    if (g_category == kMarks || g_category == kFlags) {
         g_items.clear();
         g_reachable = 0;
-        if (g_category == kPlaces) {
+        if (g_category == kFlags) {  // the used ones, by their areas' names
             for (const auto& pl : places::known()) {
-                Item it{pl.actor, kPlaces, pl.name, flat_distance(p.pos, pl.at)};
+                if (!pl.flag) continue;
+                Item it{pl.actor, kFlags, pl.name, flat_distance(p.pos, pl.at)};
                 it.place = pl.id;
                 g_items.push_back(std::move(it));
             }
-        }
-        for (size_t i : g_marks.in_level(level_name())) {
-            const auto& mk = g_marks.all()[i];
-            g_items.push_back({{}, g_category, mk.name, flat_distance(p.pos, mark_pos(mk)), static_cast<int>(i)});
+        } else {
+            for (size_t i : g_marks.in_level(level_name())) {
+                const auto& mk = g_marks.all()[i];
+                g_items.push_back({{}, kMarks, mk.name, flat_distance(p.pos, mark_pos(mk)), static_cast<int>(i)});
+            }
         }
         std::sort(g_items.begin(), g_items.end(), [](const Item& a, const Item& b) { return a.distance < b.distance; });
         return;
@@ -1003,6 +1020,7 @@ void scan(const Player& p) {
         census(p, world, world_actors(p, world, true));
     }
     for (Obj a : engine::actors_with_interface(p.pawn, "BPI_Interaction_C")) learn_usable(a);
+    std::set<std::string> loaded_exits;
     std::vector<nav::TargetShape> shut_cages;
     for (Obj a : actors) {
         if (category_of(a) != kObjects || !engine::is_a(a, "BP_PaintCage_C") || cage_locks_left(a) <= 0) continue;
@@ -1017,13 +1035,17 @@ void scan(const Player& p) {
         const int cat = category_of(a);
         if (cat < 0) continue;
         if (g_category == kEverything ? cat == kTriggers : cat != g_category) continue;
+        const std::string exit_id = cat == kExits ? hidden_id(a) : std::string();
         const auto tp = find_target_point(a, p.pos);
         if (!tp) continue;
+        if (!exit_id.empty()) loaded_exits.insert(exit_id);
         const double d = flat_distance(p.pos, tp->pos);
-        // Entrances the player knows of are on the game's map at any distance: listed under Exits.
+        // Under Exits, those the player knows are listed at any distance: a level's, and on the world map the entrances
+        // the game's map shows.
+        const bool known_exit = g_category == kExits && !exit_id.empty() && places::knows(exit_id);
         const bool entrance = cat == kExits && world_entrance(a);
         const bool finish = cat == kObjects && race::is_finish(a);
-        if (d > (finish ? kFinishRange : kScanRange) && !(entrance && g_category == kExits && entrance_named(a, p.pawn))) continue;
+        if (d > (finish ? kFinishRange : g_scan_range) && !known_exit && !(entrance && g_category == kExits && entrance_named(a, p.pawn))) continue;
         if (cat == kObjects && (breakable(a) || looted_chest(a) || waiting_chest(a) || spent_crystal(a))) continue;
         // Shot and crumbling: the game removes it some seconds later.
         if (cat == kObjects && engine::bool_prop(a, "IsDestroyed").value_or(false)) continue;
@@ -1058,7 +1080,7 @@ void scan(const Player& p) {
         std::string label = label_for(a, cat);
         if (tp->end) label = core::MessageBuilder().add(label).add(tp->end == 1 ? strings::top_end : strings::bottom_end).build();
         std::string note;
-        if (entrance) note = entrance_notes(a, p.pawn, d <= kScanRange);
+        if (entrance) note = entrance_notes(a, p.pawn, d <= kSmokeRange);
         else if (cage) note = strings::locks_left(cage_locks_left(a));
         else if (door) note = doors::state_word(a);
         else if (cat == kEnemies && petank::is(a)) note = petank::running(a) ? strings::petank_running : petank::on_base(a) ? strings::petank_on_base : std::string_view();
@@ -1106,6 +1128,26 @@ void scan(const Player& p) {
         }
         g_items.push_back({engine::ref(a), cat, std::move(label), d, -1, std::move(note),
                            cat == kEnemies ? engine::soft_path_prop(a, "EnemyGroupReference") : std::string(), rank, order});
+    }
+    // Known exits in a part of the level that isn't loaded.
+    if (g_category == kExits) {
+        for (const auto& pl : places::known()) {
+            if (pl.flag || g_hidden.find(level_name(), pl.id)) continue;
+            // The one selected has loaded or unloaded since: it stays selected.
+            if (loaded_exits.contains(pl.id) || engine::resolve(pl.actor)) {
+                if (g_selected_category == kExits && g_selected_place == pl.id && engine::resolve(pl.actor)) {
+                    g_selected = pl.actor;
+                    g_selected_place.clear();
+                }
+                continue;
+            }
+            if (g_selected_category == kExits && pl.actor.p && g_selected == pl.actor) g_selected_place = pl.id;
+            Item it{pl.actor, kExits, pl.name, flat_distance(p.pos, pl.at)};
+            it.place = pl.id;
+            it.rank = 1;
+            it.order = it.distance;
+            g_items.push_back(std::move(it));
+        }
     }
     std::sort(g_items.begin(), g_items.end(), [](const Item& a, const Item& b) { return std::tie(a.rank, a.order) < std::tie(b.rank, b.order); });
     // Enemies that stand together and fight together each carry the whole group's names: one entry,
@@ -1185,13 +1227,16 @@ void select(const Player& p, int index, bool with_category) {
     std::string text;
     if (with_category) {
         text = strings::category(strings::categories[static_cast<size_t>(g_category)], g_items.size());
-        if (g_category != kMarks && g_category != kPlaces && g_category != kHidden && route::surveyed() && g_reachable < g_items.size()) {
+        if (g_category != kMarks && g_category != kFlags && g_category != kHidden && route::surveyed() && g_reachable < g_items.size()) {
             text = core::MessageBuilder().add(text).add(strings::within_reach(g_reachable)).build();
         }
     }
     if (index >= 0 && index < static_cast<int>(g_items.size())) {
         const Item& it = g_items[static_cast<size_t>(index)];
         pick(it);
+        if (Obj a = it.category == kExits && it.place.empty() ? engine::resolve(it.ref) : Obj{}) {
+            if (const auto at = item_pos(p, it)) places::learn_exit(a, it.name, *at);
+        }
         core::MessageBuilder mb;
         mb.add(text);
         mb.add(describe_item(p, it));
@@ -1896,7 +1941,10 @@ void set_marks_path(const std::filesystem::path& path) {
     log::info("marks: {} read from {}{}", g_marks.all().size(), path.string(), bad ? std::format(", {} lines skipped", bad) : "");
 }
 
-void set_config(const core::Config& config) { g_travel_on = config.assists.map_travel; }
+void set_config(const core::Config& config) {
+    g_travel_on = config.assists.map_travel;
+    g_scan_range = config.nav.scan_range * 100.0;
+}
 
 void set_travel_path(const std::filesystem::path& path) {
     g_seen_path = path;
@@ -1929,6 +1977,8 @@ void set_numbers_path(const std::filesystem::path& path) {
     g_numbers = core::NameNumbers::parse(ss.str(), &bad);
     log::info("numbers: {} read from {}{}", g_numbers.size(), path.string(), bad ? std::format(", {} lines skipped", bad) : "");
 }
+
+std::string lasting_id_of(Obj a) { return hidden_id(a); }
 
 bool hidden_by_player(Obj a) {
     if (!a || g_hidden.all().empty()) return false;

@@ -4,6 +4,19 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- New setting: Scanner range, in Navigation, from 25 to 150 metres. It was always 150, and stays so when you update. New
+  installs start at 100. Marks, flags you've used, what you've hidden and the world map's known entrances are still listed from any distance.
+- Fixed: flags you've used could be missing from the scanner's list of them until you came near them again, after loading a game or entering a level.
+  The mod now remembers where they are, once it has been near each one with this version.
+- Exits you've seen in a level, or heard from the scanner, stay in Exits at any distance, also on later visits.
+- The scanner's Places category is now called Flags, and lists only the flags you've used. Exits and marks have categories of their own.
+- Where a level has more than one exit, they no longer all just say "Exit". They're "Entrance" and "Exit", or have a number
+  where the game doesn't tell.
+- Explore sounds keep playing while guide or autowalk is on, so you hear what you pass on the way.
+- New sound while guide is on: waypoint reached, three quick notes, when you're round a turn or have finished a jump, climb, drop
+  or other move on the route.
+- The sound glossary is now a mixer too. Left and right change how loud a sound is, from off to 200 percent, and play it. The
+  volume for all sounds has moved there from Navigation.
 - Two beeps when a cutscene starts, high then low, and two the other way when you have control again. Conversations, flags and
   menus don't play them. You can turn them off in Verbosity.
 - Looking round ground the mod has already mapped is much quicker, so the scanner's order settles sooner as you walk about. New
@@ -19,6 +32,10 @@ Player-facing changes, newest first.
 - Some things you have to shoot for a side quest were missing from the scanner, because the game builds them like its crates and
   barrels. They're listed under objects now, with "in sight" when you could hit one from where you stand. You can guide or
   autowalk to them, and explore sounds ping them. Ones you've emptied are left out.
+- Fixed: autowalk could give up at the very moment it had found another way. It also tries a jump over a low step the second time
+  it gets stuck, not only the first.
+- Fixed: guide or autowalk to something with "no way found" could say so again without the wider look it had just begun. On a
+  ready-made map the scanner also no longer says "no way found" when the way there only makes a long detour.
 - The scanner no longer lists two chests before the game has brought them out. Until then they wait where you can't get to them.
 - The dodge and parry cue now covers attacks that hit through projectiles, flying slashes and the like. That's 29 more attacks with
   cues, and more of the hits in 13 others. Most of these times come from the game's files and haven't been tried in a fight yet.

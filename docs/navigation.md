@@ -175,6 +175,7 @@ Only player preferences are settings; how the map and routes work isn't.
 | Key | Default | Meaning |
 |---|---|---|
 | `auto_moves` | `true` | auto-walk does the moves itself; `false`: it stops and tells you what to press |
+| `scan_range` | `100` (150 where the file has no such line: from before 2026-12-30) | how far the scanner lists things, metres, 25 to 150 (not marks, used flags, known exits, hidden things, the race's finish or the world map's known entrances) |
 | `ledge_guard` | `true` | ledge guard on at start (its command toggles it) |
 | `beacon` | `true` | the guide's direction tick |
 | `cue_volume` | `80` | 0–100, 0 = no navigation sounds |
@@ -1116,6 +1117,13 @@ Logged on opening: `[screen] world map: N places`, then each.
 - Explore mode (below) is untested in play.
 - Placeholder tones until real sounds are sourced.
 
+## Waypoint reached (2026-12-30, not played)
+
+`waypoint.wav`, guide only, as `advance` passes a point `core::milestone` picks: a move done, or a turn of more than 45 degrees over
+3 m either side. A route's points are mostly neither: in 1,077 logged routes 10,193 points, about 1,060 sounds, one in 44 m. Not at a
+take-off (guide names the move there) nor the end (`arrived.wav`). At most one in 0.8 s, and none within 3 m of the last for 10 s.
+Logged: `[nav] waypoint reached: <move> x y z`.
+
 ## Explore mode (2026-12-15)
 
 For walking about without guide: the player takes in the surroundings by ear, as a sighted player
@@ -1125,7 +1133,8 @@ maths, tested), marks in `src/ui/nav.cpp` and `src/core/marks.*`, the text promp
 and `src/core/text_entry.*`.
 
 Explore sounds are switched on and off with their command (hold Select, right stick down; or L).
-They're quiet while guide or autowalk runs, in battle, in the mark name prompt, while the game holds
+With guide and autowalk they go on (2026-12-30: loot passed on the way is heard). Guide's own cues for its moves are the same
+`jump.wav` and `action.wav`; its words tell them apart (the user's call). They're quiet in battle, in the mark name prompt, while the game holds
 the controls (the beacon's rule: paused, a conversation, window not in front) and in the air or a
 traversal move. The log says `[explore] quiet: <why>` or `sounding` when that changes.
 
@@ -1232,20 +1241,29 @@ at any distance. The next item after hiding is the one that followed.
 
 Settings (`[navigation]`): `explore` (on at start; off by default until tested), and one switch per
 kind: `explore_walls`, `explore_things` (loot and objects), `explore_people`, `explore_exits`,
-`explore_enemies`, `explore_traversal`, `explore_breakables`, `explore_ways`. The sound glossary has all nine new sounds.
+`explore_enemies`, `explore_traversal`, `explore_breakables`, `explore_ways`. The sound glossary has all nine new sounds, and
+since 2026-12-30 each sound's volume (`[sound_volumes]`, `core/sounds.h`; no cap, so a few can distort near 200: the user's call).
 
 Fixed in code, to tune after play: the 2 m wall range, the 20 m ping range, 12 things at once
 (6 in turn), the 0.6 s beat, the 80 ms gap and the pitch steps, the list gathered every 2 s.
 
-### Places (2026-12-23, not tried in the game yet)
+### Places (2026-12-23)
+
+The scanner's Flags category (called Places, with the known exits and marks in it too, until 2026-12-30: both have a category of
+their own) lists the used flags. Known exits are kept here as well, for Exits.
 
 `src/ui/places.cpp`, `core::NearestPlace`. The game names a level's areas only through its expedition
 flags: a flag's `SpawnPointTag` has a name in `SubAreas` of the level's row in the level table
 (`FL_jRPG_CustomFunctionLibrary.GetLevelDataDT`, the row whose `LevelAssetName` is the world's name).
 A flag is used once its tag is in the game instance's `UnlockedSpawnPoints` for the level. Its
 `Activated` is something else: whether the pole is shown. Only a used flag is named, since the player
-learns the name from its menu. Positions are kept for the visit, so they hold when a flag unloads; a flag
-that hasn't loaded yet isn't known, used or not.
+learns the name from its menu. Since 2026-12-30 (not played) positions are
+kept in `paintedaccess_places.txt`, over reloads and sessions: the game loads levels in parts, and used flags were missing for
+minutes (Stone Wave Cliffs, 2026-12-29: 3 of 6 at first). A used flag the mod hasn't been near since then still isn't known. A
+kept flag is listed only if the save being played has used it; exits are kept for all saves alike. An exit is known once in sight
+within 50 m or named by the scanner, and is then in Exits at any distance.
+Exits are named by `core::exit_names`: `DestinationSpawnPointTag` ends in Entry/Entrance or Exit: "Entrance" and "Exit" where a level has both ends (read from all
+65 level files), the rest are numbered by actor name. `[places] known from before: ...` in the log.
 
 "Near X" is said when another used flag becomes the nearest by 15 m, within 100 m, not for the first
 one after loading and not at the flag itself. The game doesn't mark where an area ends, so it's never
@@ -1283,7 +1301,7 @@ probably false.
 3. A chest in view pings; walk behind a wall and it stops (`in sight` count drops). Something behind
    you sounds lower. Check whether invisible walls block sight (a chest seen across an edge).
 4. People, an exit, a ladder or grapple: their own sounds.
-5. Guide or autowalk: explore goes quiet (`quiet: guide or autowalk is on`).
+5. Guide or autowalk: explore goes on.
 6. Drop a mark, type a name, Enter: "Marked <name>". Marks category lists it; where is it, guide,
    autowalk to it (facing on arrival). Rename, delete (twice). Leave the level and come back, and
    restart the game: still there.
@@ -1674,6 +1692,23 @@ logs: Ancient Sanctuary 994 of 999 floors, 12 of 12 ways, 36 of 36 spots; Esquie
   in separate parts. Taken to be the doors, not traced.
 - Held back as `*.map.held`: `Level_Small_EsquieRealCousin` (28% of its ground far from anything, 37 sprites' shapes not read) and
   `SmallLevel_SimonArea` (54%; its arena is 4 km below the entrance).
+
+**Ancient Sanctuary and Esquie's Nest in play** (`logs/paintedaccess-sanctuary-esquienest-2026-12-30.log`): no part came and went
+any more. Four faults, none of them the maps', fixed:
+
+- `held_up` took the clock set at the end of a search, a moment after the frame's `now`, for ages ago (unsigned), so autowalk
+  stopped as it got its route.
+- At 18266 36896 22585, a 39 cm step of gestral parts beside a rock, only the first stall tried a jump, and pushing sideways had
+  used that up. Now once per place, at any stall.
+- `widen_search` began the wide search and, with "no way" already said, the old answer was given in the same frame.
+- The survey's 160 m: the way to the Catapult Sakapatate 63 m off goes just past them, so `rules_out` said no way. `survey.exe`
+  repeats it to the place (15,033). At 300 m Spring Meadows had such a case, so on a ready-made map there's no range now, only 60,000
+  places; what's past those isn't known.
+
+Played again the same morning (`logs/paintedaccess-sanctuary-retest-2026-12-30.log`): the Catapult Sakapatate reached, past the step
+without a stall, no false "no way". The first search took 5.6 s, nearly 5 of them supposing 108 crates gone; on a ready-made map it
+now looks further off first (not played yet). It snags for 4 s at the mouth of the crawl at 14705 41948 22627, both times, and frees
+itself; left as it is.
 
 #### What a script can change, in all 65 levels (2026-12-29)
 

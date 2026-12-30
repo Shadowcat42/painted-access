@@ -6,17 +6,23 @@
 // used is the game's own list (UnlockedSpawnPoints), so it holds for earlier sessions too. The flag's
 // "Activated" is something else: whether its pole is shown.
 //
-// Exits count as places once they've been in sight. All of it is for this visit: a new level starts over.
+// Exits count as places once they've been in sight, or the scanner has named them. Where they are is kept in
+// paintedaccess_places.txt: the game loads a level in parts, so a used flag far off isn't there to ask, and after
+// every reload they were missing from the list until the player came near again (2026-12-30).
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <map>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
+#include "core/marks.h"
 #include "core/message.h"
 #include "core/nav_math.h"
 #include "core/places.h"
@@ -49,6 +55,9 @@ uint64_t now_ms() {
 
 engine::Ref g_world;
 std::vector<Place> g_places;
+core::HiddenThings g_kept;  // of every level
+std::filesystem::path g_kept_path;
+uint64_t g_restored = 0;
 core::NearestPlace g_nearest;
 uint64_t g_gathered = 0;
 uint64_t g_ways_asked = 0;  // "where am I" was answered without the ways on: they follow
@@ -115,7 +124,20 @@ const std::set<std::string>& used_tags(Obj pawn) {
 
 // ---- What's known ----
 
+// Writes down where a place is, if that's new.
+void remember(const Place& p) {
+    const std::string world = engine::name(engine::world());
+    if (world.empty() || p.id.empty()) return;
+    if (const auto* k = g_kept.find(world, p.id); k && std::hypot(k->x - p.at.x, k->y - p.at.y, k->z - p.at.z) < 100 && k->name == p.name) return;
+    g_kept.add({world, p.id, p.at.x, p.at.y, p.at.z, p.name});
+    std::ofstream out{g_kept_path, std::ios::binary | std::ios::trunc};
+    out << g_kept.text("known places");
+    out.flush();
+    if (!out) log::error("places: could not write {}", g_kept_path.string());
+}
+
 void keep(Place p) {
+    remember(p);
     const auto it = std::find_if(g_places.begin(), g_places.end(), [&](const Place& o) { return o.id == p.id; });
     if (it != g_places.end()) {
         *it = std::move(p);
@@ -123,6 +145,26 @@ void keep(Place p) {
     }
     log::write("places", std::format("new place: {} ({}) at {:.0f} {:.0f} {:.0f}", p.name, p.id, p.at.x, p.at.y, p.at.z));
     g_places.push_back(std::move(p));
+}
+
+// Places of this level known from before whose actors aren't loaded. A flag only if it's used in the save being played.
+void restore(Obj pawn) {
+    const Level& l = level(pawn);
+    if (!g_level_read) return;
+    const auto& used = used_tags(pawn);
+    for (const auto& k : g_kept.all()) {
+        if (k.level != l.asset || knows(k.id)) continue;
+        const auto area = l.areas.find(k.id);
+        const bool flag = area != l.areas.end();
+        if (flag && (!used.contains(k.id) || area->second.empty())) continue;
+        log::write("places", std::format("known from before: {} ({}) at {:.0f} {:.0f} {:.0f}", flag ? area->second : k.name, k.id, k.x, k.y, k.z));
+        g_places.push_back({k.id, flag ? area->second : k.name, {k.x, k.y, k.z}, {}, flag});
+    }
+}
+
+std::string exit_id(Obj a) {
+    const std::string id = nav::lasting_id_of(a);
+    return id.empty() ? engine::name(a) : id;
 }
 
 void gather(const route::Body& b) {
@@ -137,8 +179,15 @@ void gather(const route::Body& b) {
         keep({tag, name->second, *at, engine::ref(a), true});
     }
     for (Obj a : engine::actors_of_class(b.pawn, kExit)) {
-        const std::string id = engine::name(a);
-        if (std::any_of(g_places.begin(), g_places.end(), [&](const Place& p) { return p.id == id; })) continue;
+        const std::string id = exit_id(a);
+        if (const auto it = std::find_if(g_places.begin(), g_places.end(), [&](const Place& p) { return p.id == id; }); it != g_places.end()) {
+            it->actor = engine::ref(a);  // it may have loaded since
+            if (const auto p = nav::pingable(a, b.feet); p && p->name != it->name) {  // kept under an older name
+                it->name = p->name;
+                remember(*it);
+            }
+            continue;
+        }
         const auto p = nav::pingable(a, b.feet);
         if (!p || std::hypot(p->at.x - b.feet.x, p->at.y - b.feet.y) > kExitRange || !route::in_sight(b, p->at, a)) continue;
         keep({id, p->name, p->at, engine::ref(a), false});
@@ -219,6 +268,27 @@ std::optional<std::string> ways_words(const route::Body& b) {
 
 const std::vector<Place>& known() { return g_places; }
 
+bool knows(const std::string& id) {
+    return std::any_of(g_places.begin(), g_places.end(), [&](const Place& p) { return p.id == id; });
+}
+
+void learn_exit(Obj exit, const std::string& name, const Vec3& at) {
+    const auto b = route::body();
+    if (!b || route::on_world_map(b->controller) || !(engine::ref(engine::world()) == g_world)) return;
+    if (const std::string id = exit_id(exit); !knows(id)) keep({id, name, at, engine::ref(exit), false});
+}
+
+void set_known_path(const std::filesystem::path& path) {
+    g_kept_path = path;
+    std::ifstream in{path, std::ios::binary};
+    if (!in) return;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    int bad = 0;
+    g_kept = core::HiddenThings::parse(ss.str(), &bad);
+    log::info("places: {} read from {}{}", g_kept.all().size(), path.string(), bad ? std::format(", {} lines skipped", bad) : "");
+}
+
 std::string flag_label(Obj flag) {
     Obj pawn = engine::player_pawn();
     if (!pawn) return std::string(strings::expedition_flag);
@@ -266,11 +336,15 @@ void frame() {
         g_nearest.reset();
         g_level = {};
         g_level_read = false;
-        g_level_tried = g_gathered = g_ways_asked = 0;
+        g_level_tried = g_gathered = g_ways_asked = g_restored = 0;
     }
     if (battle::active()) return;
     const auto b = route::body();
     if (!b || route::on_world_map(b->controller)) return;
+    if (now - g_restored > 1000) {
+        g_restored = now;
+        restore(b->pawn);
+    }
     if (g_ways_asked) {
         route::want_ways();
         if (const auto ways = ways_words(*b)) {

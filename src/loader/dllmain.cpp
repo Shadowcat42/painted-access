@@ -189,6 +189,7 @@ DWORD WINAPI main_thread(LPVOID) {
 
     speech::init(dir);
     audio::init(dir, config.nav.cue_volume / 100.0);
+    audio::set_volumes(config.sound_volumes);
 
     // The update dialog is a window of this process: without this it passed for the game's window,
     // and the mod tried to attach before the engine had started (2026-12-21).

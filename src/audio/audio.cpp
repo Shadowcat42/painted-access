@@ -45,6 +45,7 @@ IXAudio2* g_xa = nullptr;
 IXAudio2MasteringVoice* g_master = nullptr;
 UINT32 g_out_channels = 2;
 float g_volume = 0.8f;
+core::SoundVolumes g_volumes = core::default_sound_volumes();
 std::array<CueVoices, kCueCount> g_cues;
 
 // Looping slots: their own voices, each started once and then only changed.
@@ -96,6 +97,11 @@ bool load_sound(const std::filesystem::path& dir, Cue c, Sound& out) {
     return from_file;
 }
 
+// How loud to play a sound: the volume for all, its own, and the gain asked for.
+float level(Cue c, float gain) {
+    return g_volume * static_cast<float>(g_volumes[static_cast<size_t>(c)]) / 100.0f * std::clamp(gain, 0.0f, 1.0f);
+}
+
 void set_pan(IXAudio2SourceVoice* v, UINT32 in_channels, float pan) {
     // Equal-power pan onto the front left and right speakers; any others stay silent.
     const float a = (std::clamp(pan, -1.0f, 1.0f) + 1) * static_cast<float>(std::numbers::pi) / 4;
@@ -127,6 +133,11 @@ void init(const std::filesystem::path& mod_dir, double volume) {
 void set_volume(double volume) {
     std::lock_guard lock(g_mutex);
     g_volume = static_cast<float>(std::clamp(volume, 0.0, 1.0));
+}
+
+void set_volumes(const core::SoundVolumes& percent) {
+    std::lock_guard lock(g_mutex);
+    g_volumes = percent;
 }
 
 namespace {
@@ -172,7 +183,7 @@ void play(Cue c, float pan, float pitch, float gain) {
     buf.pAudioData = reinterpret_cast<const BYTE*>(cv.sound.data.data());
     buf.Flags = XAUDIO2_END_OF_STREAM;
     v->SetFrequencyRatio(std::clamp(pitch, 0.1f, 4.0f));
-    v->SetVolume(g_volume * std::clamp(gain, 0.0f, 1.0f));
+    v->SetVolume(level(c, gain));
     set_pan(v, cv.sound.format.nChannels, pan);
     if (SUCCEEDED(v->SubmitSourceBuffer(&buf))) v->Start();
 }
@@ -190,7 +201,7 @@ void set_loop(size_t slot, Cue c, float gain, float pan, float pitch) {
     std::lock_guard lock(g_mutex);
     if (slot >= kLoopSlots || c >= Cue::Count) return;
     LoopVoice& l = g_loops[slot];
-    gain = std::clamp(gain, 0.0f, 1.0f) * g_volume;
+    gain = level(c, gain);
     if (gain <= 0) {
         // Kept running silent once started: stopping and restarting a voice every time a wall
         // comes and goes would click.

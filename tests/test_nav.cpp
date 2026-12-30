@@ -1031,6 +1031,33 @@ TEST_CASE("walks under a low ceiling only where the game crouches the player") {
 // The rock before Spring Meadows' second expedition flag (2026-12-19), with the mod's real route and
 // the rock's edge as rebuilt from the level (y, x of the edge, height of the step up): low enough to
 // walk up (45 cm) only between y 7912 and 7980.
+TEST_CASE("milestones: turns and finished moves, not every point") {
+    const auto at = [](double x, double y, Move move = Move::Walk) {
+        Waypoint p;
+        p.pos = {x, y, 0};
+        p.move = move;
+        return p;
+    };
+    const std::vector<Waypoint> turn{at(0, 0), at(500, 0), at(1000, 50), at(1000, 800), at(1000, 1500)};
+    CHECK_FALSE(milestone(turn, 0));
+    CHECK_FALSE(milestone(turn, 1));  // all but straight on
+    CHECK(milestone(turn, 2));
+    CHECK_FALSE(milestone(turn, 3));
+    CHECK_FALSE(milestone(turn, 4));  // the end: arriving has its own sound
+    // A right angle in three short bends of 30 degrees.
+    const std::vector<Waypoint> bend{at(0, 0), at(600, 0), at(687, 50), at(737, 137), at(737, 800)};
+    CHECK(milestone(bend, 2));
+    // A jump: not its take-off, which guide names, but its landing.
+    const std::vector<Waypoint> jump{at(0, 0), at(0, 500), at(400, 500, Move::Jump), at(900, 500), at(1500, 500)};
+    CHECK_FALSE(milestone(jump, 1));
+    CHECK(milestone(jump, 2));
+    CHECK_FALSE(milestone(jump, 3));
+    // Two points on one spot.
+    const std::vector<Waypoint> twice{at(0, 0), at(500, 0), at(500, 0), at(1000, 0)};
+    CHECK_FALSE(milestone(twice, 1));
+    CHECK_FALSE(milestone(twice, 2));
+}
+
 TEST_CASE("a tight corner on a step is walked as planned, not cut") {
     const auto at = [](double x, double y, double z) {
         Waypoint p;

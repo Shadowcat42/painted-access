@@ -126,8 +126,8 @@ bool HiddenThings::remove(std::string_view level, std::string_view id) {
     return std::erase_if(things_, [&](const HiddenThing& t) { return t.id == id && t.level == level; }) > 0;
 }
 
-std::string HiddenThings::text() const {
-    std::string s = "# Painted Access hidden things: level, id, x, y, z, name (tab-separated).\n";
+std::string HiddenThings::text(std::string_view what) const {
+    std::string s = std::format("# Painted Access {}: level, id, x, y, z, name (tab-separated).\n", what);
     for (const auto& t : things_) s += std::format("{}\t{}\t{:.0f}\t{:.0f}\t{:.0f}\t{}\n", t.level, t.id, t.x, t.y, t.z, t.name);
     return s;
 }

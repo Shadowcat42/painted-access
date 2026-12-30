@@ -285,6 +285,7 @@ begin
     DeleteIfThere(Folder + '\paintedaccess_entrances.txt', Failed);
     DeleteIfThere(Folder + '\paintedaccess_hidden.txt', Failed);
     DeleteIfThere(Folder + '\paintedaccess_numbers.txt', Failed);
+    DeleteIfThere(Folder + '\paintedaccess_places.txt', Failed);
     DeleteIfThere(Folder + '\paintedaccess_spots.txt', Failed);
     if DirExists(Folder + '\sounds') then DelTree(Folder + '\sounds', True, True, True);
   end;

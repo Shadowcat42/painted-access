@@ -55,7 +55,7 @@ TEST_CASE("settings menu: opening and moving through categories") {
 }
 
 TEST_CASE("settings menu: a switch flips and says its new value") {
-    auto m = in_category(4);  // Navigation: auto moves, ledge guard, beacon, cue volume, direction words, climbing wall guidance
+    auto m = in_category(4);  // Navigation: auto moves, ledge guard, beacon, scanner range, direction words, climbing wall guidance
     CHECK(m.press(MenuKey::Down).speech == "Ledge guard, on, 2 of 16");
     const auto r = m.press(MenuKey::Confirm);
     CHECK(r.changed);
@@ -88,8 +88,7 @@ TEST_CASE("settings menu: climbing wall guidance cycles both ways") {
 }
 
 TEST_CASE("settings menu: numbers step and stop at their limits") {
-    auto m = in_category(4);
-    for (int i = 0; i < 3; ++i) m.press(MenuKey::Down);  // cue volume, 80
+    auto m = in_category(8);  // the volume for all sounds, 80
     CHECK(m.press(MenuKey::Right).speech == "90 percent");
     CHECK(m.press(MenuKey::Right).speech == "100 percent");
     const auto top = m.press(MenuKey::Right);
@@ -97,8 +96,18 @@ TEST_CASE("settings menu: numbers step and stop at their limits") {
     CHECK(top.speech == "100 percent");
     for (int i = 0; i < 10; ++i) m.press(MenuKey::Left);
     CHECK(m.config().nav.cue_volume == 0);
-    CHECK(m.press(MenuKey::Up).speech == "Guide beacon, on, 3 of 16");
-    CHECK(m.press(MenuKey::Down).speech == "Sound cue volume, off, 4 of 16");
+    CHECK(m.press(MenuKey::Up).speech == "All sounds, volume, off, 1 of 43");
+}
+
+TEST_CASE("settings menu: scanner range") {
+    auto m = in_category(4);
+    for (int i = 0; i < 2; ++i) m.press(MenuKey::Down);
+    CHECK(m.press(MenuKey::Down).speech == "Scanner range, 100 metres, 4 of 16");
+    for (const char* v : {"125 metres", "150 metres"}) CHECK(m.press(MenuKey::Right).speech == v);
+    CHECK_FALSE(m.press(MenuKey::Right).changed);
+    CHECK(m.press(MenuKey::Left).speech == "125 metres");
+    for (int i = 0; i < 10; ++i) m.press(MenuKey::Left);
+    CHECK(m.config().nav.scan_range == 25);
 }
 
 TEST_CASE("settings menu: damage cycles both ways") {
@@ -271,7 +280,8 @@ TEST_CASE("settings menu: speech switches and the sound glossary") {
     g.open();
     for (int i = 0; i < 8; ++i) g.press(MenuKey::Down);
     const auto cat = g.press(MenuKey::Confirm);
-    CHECK(cat.speech == "Sound glossary, Edge warning, 1 of 41");
+    CHECK(cat.speech == "Sound glossary and volumes, All sounds, volume, 80 percent, 1 of 43");
+    CHECK(g.press(MenuKey::Down).speech == "Edge warning, 100 percent, 2 of 43");
     g.press(MenuKey::Down);
     const auto r = g.press(MenuKey::Confirm);
     CHECK(r.play_cue == 1);
@@ -279,6 +289,51 @@ TEST_CASE("settings menu: speech switches and the sound glossary") {
     CHECK(r.speech.empty());
 }
 
+
+TEST_CASE("settings menu: each sound has its own volume, heard as it changes") {
+    auto m = in_category(8);
+    m.press(MenuKey::Down);
+    const auto r = m.press(MenuKey::Left);  // the edge warning
+    CHECK(r.changed);
+    CHECK(r.speech == "90 percent");
+    CHECK(r.play_cue == 0);
+    CHECK(m.config().sound_volumes[sound_index("edge")] == 90);
+    CHECK(m.config().sound_volumes[sound_index("jump")] == 100);
+    // The second warning is the same sound, lower: one volume for both.
+    CHECK(m.press(MenuKey::Down).speech == "Warning for a drop that sends you back to a checkpoint, 90 percent, 3 of 43");
+    for (int i = 0; i < 20; ++i) m.press(MenuKey::Right);
+    CHECK(m.config().sound_volumes[sound_index("edge")] == 200);
+    const auto top = m.press(MenuKey::Right);
+    CHECK_FALSE(top.changed);
+    CHECK(top.play_cue == 1);
+    for (int i = 0; i < 25; ++i) m.press(MenuKey::Left);
+    CHECK(m.press(MenuKey::Left).speech == "off");
+}
+
+TEST_CASE("sounds: every glossary entry has one, and every one is in the glossary") {
+    for (const auto id : glossary_sounds) CHECK(sound_index(id) < kSoundCount);
+    for (const auto id : sound_ids) CHECK(std::find(glossary_sounds.begin(), glossary_sounds.end(), id) != glossary_sounds.end());
+}
+
+TEST_CASE("config text: scanner range and sound volumes") {
+    Config c = default_config();
+    CHECK(c.nav.scan_range == 100);
+    CHECK(parse_config(default_config_text()).nav.scan_range == 100);
+    CHECK(parse_config("").nav.scan_range == 100);
+    CHECK(parse_config("[navigation]\nbeacon = on\n").nav.scan_range == 150);  // from before it could be set
+    CHECK(parse_config("[navigation]\nscan_range = 75\n").nav.scan_range == 75);
+    c.nav.scan_range = 50;
+    c.sound_volumes[sound_index("climb_hold")] = 0;
+    c.sound_volumes[sound_index("control_back")] = 170;
+    const Config r = parse_config(config_text(c));
+    CHECK(r.problems.empty());
+    CHECK(r.nav.scan_range == 50);
+    CHECK(r.sound_volumes == c.sound_volumes);
+    const Config bad = parse_config("[sound_volumes]\nedge = 300\nnonsense = 5\nloot = loud\n");
+    CHECK(bad.problems.size() == 3);
+    CHECK(bad.sound_volumes[sound_index("edge")] == 200);
+    CHECK(bad.sound_volumes[sound_index("loot")] == 100);
+}
 
 TEST_CASE("settings menu: assists start off, awareness cycles both ways") {
     auto m = in_category(5);
