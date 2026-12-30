@@ -78,6 +78,11 @@ struct BodyCheck {
 };
 BodyCheck body_check(const MoveLimits& l, double crouched_half, double radius);
 
+// The most surfaces floors() looks past in one go: enough for the whole height of a column, 60 cm at a time. With 5, a room
+// under rocks and roofs was never found once the ground above it had been looked at, though the column counted as seen all
+// the way down (Spring Meadows, 2026-12-29).
+constexpr int kFloorLayers = 60;
+
 class WorldOracle {
 public:
     virtual ~WorldOracle() = default;
@@ -125,6 +130,10 @@ struct Link {
     bool shut = false;   // a closed door's way through: routes never take it, a survey looks past it
     bool unsure = false; // a rope far off that starts rolled up, and may have been let down since: only if other ways are far longer
 };
+
+// A rope answers within its trigger's 75 cm and the body's 35 (BP_GPE_Rope's interaction parameters). With 100, one whose
+// foot is behind a wall's face was 4 cm out of reach of the nearest square (Spring Meadows, 2026-12-29).
+constexpr double kRopeReach = 110;
 
 struct NavSettings {
     MoveLimits limits;

@@ -1069,8 +1069,16 @@ bool Planner::drop_ok(WorldOracle& o, const P3& a, const P3& b, double land_z, u
     // the player was walking on (Lumière, 2026-12-12).
     bool ok = o.clear({b.x, b.y, a.z + knee}, {b.x, b.y, land_z + L.step_height}) &&
                     o.clear({a.x, a.y, a.z + knee}, {b.x, b.y, b.z + knee}) &&
-                    o.clear({a.x, a.y, a.z + chest}, {b.x, b.y, b.z + chest}) &&
-                    o.sweep({a.x, a.y, a.z + hh + kLift}, {b.x, b.y, b.z + hh + kLift}, L.capsule_radius * 0.9, hh);
+                    o.clear({a.x, a.y, a.z + chest}, {b.x, b.y, b.z + chest});
+    if (ok && !o.sweep({a.x, a.y, a.z + hh + kLift}, {b.x, b.y, b.z + hh + kLift}, L.capsule_radius * 0.9, hh)) {
+        // Or from where floors() stands it: a step up, and aside where it fits. On rubble beside a pillar it scraped both, so
+        // the map led out of a ruined house and never in, and cut Spring Meadows in two (2026-12-29).
+        const double r = L.capsule_radius * 0.9;
+        const auto [lift, half] = body_check(L, 0, r);
+        const P3 sa = grid_->stand_at(grid_->cell_of(a.x), grid_->cell_of(a.y), a.z);
+        const P3 sb = grid_->stand_at(grid_->cell_of(b.x), grid_->cell_of(b.y), land_z);
+        ok = o.sweep({sa.x, sa.y, a.z + lift}, {sb.x, sb.y, a.z + lift}, r, half);
+    }
     // A long way down, the body has to fit too: a line slips through a seam between two floor pieces, and showed a 61 m
     // drop in the middle of the Glaise's arena (2026-12-28). From 4 m, not 30: a crack along an invisible wall led 27 m
     // down onto the sea bed of Stone Wave Cliffs (2026-12-29).

@@ -13,6 +13,9 @@ Player-facing changes, newest first.
 - Autowalk no longer takes far longer to find a route when the game has just dropped to its walking pace, as after a flag or a
   battle. It also stops giving up right after it has found another way, and looks for another way when it can't line up a sprint jump.
 - Fixed: routes could lead down through a crack too narrow to fall through.
+- Fixed: ground under several layers of rock or roof was sometimes never found, so a room or a chest down there couldn't be
+  reached. Routes also step down off rubble they can stand on, and use ropes from a little further off. In Spring Meadows that
+  opens the way from the first half to the second.
 - The dodge and parry cue now covers attacks that hit through projectiles, flying slashes and the like: the Reaper Cultist's dark
   projectiles, the Lampmaster's lamps, bubbles, mortars, wind blades and more. That's 29 more attacks with cues, and more of
   the hits in 13 others. Most of these times come from the game's files and haven't been tried in a fight yet.

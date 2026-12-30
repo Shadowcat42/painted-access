@@ -1635,6 +1635,32 @@ questions went to the game in place of 3,000 (`lean.exe`, `try.exe`). In play th
 one ran out of its 15 s twice (`logs/paintedaccess-yellowharvest-nochecks-2026-12-29.log`); with them it took 4.2 s. Autowalk went
 from the middle flag to the top one without being held up once, past both places where it had stuck.
 
+### Spring Meadows and Gestral Village (2026-12-29)
+
+The first two maps made for levels already played but never looked at offline. The check found the start of Spring Meadows cut off
+from the camp, one way only. Three faults, all in the mod's own rules too. Played the same evening: through the window and up the rope by autowalk.
+
+- `floors()` looked past five surfaces at most, 60 cm at a time inside something solid, while the column counted as seen the
+  whole 33 m down. Under rocks and roofs the room below was never found once the ground above had been looked at: 682 squares round
+  -15747 13425 (`hole4.exe`). Now `kFloorLayers` (60), the whole height.
+- `drop_ok` swept the body 15 cm above the ground it leaves, at the column's middle; `floors()` tests it a step up, and up to 20 cm
+  aside. On rubble by a pillar (-15625 13825 -110) it could stand but never step off, so the way through the window into the
+  ruined house led out only. When the first sweep fails it now tries from where the floor check stands.
+- Ropes answered within 100 cm; the trigger's 75 cm and the body's 35 make 110 (`kRopeReach`). In the house the foot of the rope
+  (-16085 12921 -110) is behind the wall's face, 104 cm from the nearest square.
+
+What's rightly not reached: the chests behind painted boulders (three in Spring Meadows, two in the village), and the village's chest
+at -3630 13826 1682, behind crates to be smashed. The mod looks there live once they're gone. Tools: `oneway.exe` (where one side
+leads to the other and not back), `edge2.exe` (a picture of what each side reaches), `fit.exe` (where a body fits, and what's in its way).
+
+**In play** (`logs/paintedaccess-springmeadows-village-2026-12-29.log`): long routes in 0.8 to 1.9 s, but one took 8.1 s on the
+rubble below the window. `BoxOverlapComponents` leaves out some parts: `Plane56`, a sheet over several patches, was found from one
+and missing from the next, so 133 squares were forgotten every few seconds; pieces of `BP_Spline_Fences` too. With all those
+squares forgotten the offline search asks 25,468 questions, not 5,281 (`forget.exe`). Whether the fence pieces are really there
+isn't known. Now a part not found is asked itself first (`Absent`); the log says how many were left out. Not played yet. Autowalk
+also slid back twice on that rubble (from about -16075 13975 -674 and -15875 14075 -441), cause not found; the log now gives the
+spot at every "made no progress".
+
 #### What a script can change, in all 65 levels (2026-12-29)
 
 Every asset (100,791) searched for the names that switch layers (`assetdump grep @<list>`; results and `sort_levels.py` in

@@ -523,6 +523,7 @@ struct Ready {
     std::unordered_map<uint64_t, std::vector<uint32_t>> in_patch;  // those to be found in each patch
     std::vector<State> state;
     std::vector<uint64_t> missed;                  // when each was first not found
+    std::vector<engine::Ref> part;                 // the game's own, once found
     std::unordered_map<uint64_t, uint64_t> due;    // patches looked at: when again
     std::set<std::pair<void*, uint64_t>> strangers;  // parts it doesn't know, by patch: seen to
 };
@@ -648,7 +649,7 @@ public:
             moving(core::floor_at(r.at(1), x, y, kRaftInset));
         }
         double z = top, upper = std::numeric_limits<double>::max();
-        for (int layer = 0; layer < 5 && z > bottom; ++layer) {
+        for (int layer = 0; layer < core::kFloorLayers && z > bottom; ++layer) {
             ++queries;
             const auto hit = [&] {
                 const Timed timed(kFloorLine);
@@ -1218,8 +1219,8 @@ void collect_links(const Me& m) {
         }
         const auto rope = nav::rope_state(a);
         const bool from_top = rope.from_top, from_bottom = rope.from_bottom;
-        if (from_bottom) add_link(out, a, Move::Rope, *bottom, *top);
-        if (from_top) add_link(out, a, Move::Rope, *top, *bottom);
+        if (from_bottom) add_link(out, a, Move::Rope, *bottom, *top, core::kRopeReach);
+        if (from_top) add_link(out, a, Move::Rope, *top, *bottom, core::kRopeReach);
         if (!from_bottom && !from_top) {
             static std::string said;  // once per rope, not every re-read
             if (said != engine::name(a)) {
@@ -2226,6 +2227,7 @@ bool ready_attach(const Me& m) {
     g_grid.forget_columns(without);
     g_ready.state.assign(g_ready.map->things.size(), Ready::State::Unknown);
     g_ready.missed.assign(g_ready.map->things.size(), 0);
+    g_ready.part.assign(g_ready.map->things.size(), {});
     g_ready.due.clear();
     g_ready.strangers.clear();
     for (auto& t : g_things) t.made.clear();
@@ -2235,6 +2237,64 @@ bool ready_attach(const Me& m) {
     log::write("nav", std::format("the ready-made map is in use: {} squares, {} looked at in the game instead", g_ready.map->column_count(), without.size()));
     return true;
 }
+
+// Whether this part of something still stops anything.
+bool part_solid(Obj c) {
+    Obj a = c ? engine::outer(c) : Obj{};
+    if (!a || !still_there({engine::ref(a), {}, breakable(a), {}})) return false;
+    engine::Call on(c, "GetCollisionEnabled");
+    if (!on || !on.invoke()) return false;
+    const int kind = static_cast<int>(on.number().value_or(0));  // 1 query only, 3 both
+    return kind == 1 || kind == 3;
+}
+
+// Whether something not found in a patch is there after all. The game's list of what lies in a box leaves out some big
+// flat sheets and pieces of fence: one sheet came and went every few seconds, and each time the ground round it was
+// looked at again (Spring Meadows, 2026-12-29). So it's asked itself, by way of the things found in its patches.
+class Absent {
+public:
+    Absent(const Me& m, uint64_t patch, const std::vector<Obj>& parts) : m_(m) { take(patch, parts); }
+
+    bool there(uint32_t i) {
+        if (part_solid(engine::resolve(g_ready.part[i]))) return true;
+        const auto& t = g_ready.map->things[i];
+        if (found(i, t)) return true;
+        for (uint64_t p : t.patches) {
+            if (looked_.contains(p) || looked_.size() > 4) continue;
+            const auto [x, y] = core::ReadyMap::patch_xy(p);
+            const double size = core::ReadyMap::kPatch;
+            take(p, engine::parts_in_box(m_.pawn, {(x + 0.5) * size, (y + 0.5) * size, m_.feet.z}, {size / 2 + 60, size / 2 + 60, 20000}));
+            if (found(i, t)) return true;
+        }
+        return false;
+    }
+
+private:
+    void take(uint64_t patch, const std::vector<Obj>& parts) {
+        looked_.insert(patch);
+        for (Obj c : parts) {
+            Obj a = engine::outer(c);
+            if (!a || a == m_.pawn || is_pawn(a) || !actors_.insert(a.p).second) continue;
+            const std::string actor = engine::name(a);
+            for (Obj x : engine::components_of(a, "PrimitiveComponent")) parts_.try_emplace(core::thing_id(actor, engine::name(x)), engine::ref(x));
+        }
+    }
+    bool found(uint32_t i, const core::ReadyMap::Thing& t) {
+        const auto it = parts_.find(t.id);
+        if (it == parts_.end()) return false;
+        Obj c = engine::resolve(it->second);
+        if (!part_solid(c)) return false;
+        const auto at = t.placed ? component_location(c) : std::nullopt;
+        if (at && std::hypot(at->x - t.at.x, at->y - t.at.y, at->z - t.at.z) > 30) return false;
+        g_ready.part[i] = it->second;
+        return true;
+    }
+
+    const Me& m_;
+    std::unordered_set<uint64_t> looked_;
+    std::unordered_set<void*> actors_;
+    std::unordered_map<uint64_t, engine::Ref> parts_;
+};
 
 // Compares one patch of it with what the game has there. Missing counts only close by, where the level is loaded, and
 // only twice in a row: things load a moment after their part of the level does.
@@ -2271,7 +2331,7 @@ void ready_frame(const Me& m) {
     std::unordered_set<uint32_t> seen;
     std::unordered_set<uint64_t> changed;
     std::string names;
-    size_t gone = 0, back = 0, fresh = 0;
+    size_t gone = 0, back = 0, fresh = 0, unlisted = 0;
     const auto name_it = [&](std::string_view how, const std::string& what) {
         if (names.size() < 400) names += std::format("{} {} {}", names.empty() ? "" : ",", how, what);
     };
@@ -2300,6 +2360,7 @@ void ready_frame(const Me& m) {
                 }
                 g_ready.state[i] = State::Here;
                 g_ready.missed[i] = 0;
+                g_ready.part[i] = engine::ref(c);
                 if (t.columns.empty()) continue;
                 const auto [k, first] = g_thing_at.try_emplace(a.p, g_things.size());
                 if (first) g_things.push_back({ref, {}, breakable(a), {}});
@@ -2332,11 +2393,18 @@ void ready_frame(const Me& m) {
     }
     if (close) {
         if (const auto it = g_ready.in_patch.find(patch); it != g_ready.in_patch.end()) {
+            std::optional<Absent> absent;
             for (uint32_t i : it->second) {
                 if (seen.contains(i) || g_ready.state[i] == State::Gone) continue;
+                if (part_solid(engine::resolve(g_ready.part[i]))) continue;
                 if (!g_ready.missed[i]) g_ready.missed[i] = now;
                 if (now - g_ready.missed[i] < kSureMs) {
                     g_ready.due[patch] = now + kSureMs;
+                    continue;
+                }
+                if (!absent) absent.emplace(m, patch, parts);
+                if (absent->there(i)) {
+                    ++unlisted;
                     continue;
                 }
                 g_ready.state[i] = State::Gone;
@@ -2349,6 +2417,7 @@ void ready_frame(const Me& m) {
     } else {
         g_ready.due[patch] = now;  // looked at from far off: again once it's close
     }
+    if (unlisted) log::write("nav", std::format("ready-made map: {} things there though the game's list left them out", unlisted));
     ++patches;
     const auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count();
     static int64_t worst = 3000;
@@ -5575,7 +5644,7 @@ void route_frame(const Me& m) {
             g_r.last_progress = now;
         } else if (held_up) {
             g_r.stuck_at = p3(m.feet);
-            log::write("nav", std::format("auto-walk made no progress; {:.0f} cm left (stuck {})", remaining, g_r.stuck + 1));
+            log::write("nav", std::format("auto-walk made no progress; {:.0f} cm left (stuck {}), at {:.0f} {:.0f} {:.0f}", remaining, g_r.stuck + 1, m.feet.x, m.feet.y, m.feet.z));
             if (++g_r.stuck >= 3) {
                 stop(strings::walk_stuck, speech::Kind::Event);
                 return;

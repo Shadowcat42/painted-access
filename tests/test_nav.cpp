@@ -1604,6 +1604,38 @@ TEST_CASE("a seam in the floor the body doesn't fit through is no shaft") {
     }
 }
 
+TEST_CASE("steps down off rubble it can stand on") {
+    // The sill of the ruined house in Spring Meadows: lumps lower than a step at the edge, and no height to jump in.
+    TestWorld w;
+    w.floors_at = [](double x, double) { return std::vector<double>{x < 150 ? 0.0 : -90.0}; };
+    w.solids = {{60, -9000, 15, 140, 9000, 40}, {-9000, -9000, 200, 9000, 9000, 300}};
+    NavGrid g;
+    Planner p;
+    REQUIRE(plan(w, g, p, {10, 10, 0}, {525, 10, -90}) == PlanStatus::Found);
+    CHECK(has_move(p.route(), Move::Drop));
+    // Lumps higher than a step are a wall.
+    w.solids[0].z1 = 80;
+    NavGrid h;
+    CHECK(plan(w, h, p, {10, 10, 0}, {525, 10, -90}) != PlanStatus::Found);
+}
+
+TEST_CASE("a rope answers from the nearest square its trigger reaches") {
+    for (const double off : {104.0, 115.0}) {
+        CAPTURE(off);
+        TestWorld w;  // the rope's foot behind the wall's face, the ground above it out of reach any other way
+        w.floors_at = [](double x, double) { return x < 150 ? std::vector<double>{0} : std::vector<double>{800}; };
+        NavGrid g;
+        Link l;
+        l.from = {125 + off, 25, 100};
+        l.to = {425, 25, 800};
+        l.move = Move::Rope;
+        l.radius = kRopeReach;
+        g.set_links({l});
+        Planner p;
+        CHECK((plan(w, g, p, {25, 25, 0}, {625, 25, 800}) == PlanStatus::Found) == (off < kRopeReach));
+    }
+}
+
 TEST_CASE("a survey stopped by its range rules out only what's well inside it") {
     TestWorld w;  // open ground everywhere: the survey stops at its range
     NavGrid g;
