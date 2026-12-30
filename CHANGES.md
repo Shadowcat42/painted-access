@@ -4,6 +4,8 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+- Added an optional cutscene description companion for people with the separate voice pack and UE4SS. No change to the standard install.
+
 ## 0.2.0 (2026-12-29)
 
 This release is mostly about playing on the keyboard. It also adds autoaim, reads the game's rebinding pages and setting
