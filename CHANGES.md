@@ -16,6 +16,8 @@ Player-facing changes, newest first.
 - Fixed: ground under several layers of rock or roof was sometimes never found, so a room or a chest down there couldn't be
   reached. Routes also step down off rubble they can stand on, and use ropes from a little further off. In Spring Meadows that
   opens the way from the first half to the second.
+- The scanner no longer lists two chests before the game has brought them out: The Small Bourgeon's, and one in Stone Wave Cliffs.
+  Until then they wait where you can't get to them.
 - The dodge and parry cue now covers attacks that hit through projectiles, flying slashes and the like: the Reaper Cultist's dark
   projectiles, the Lampmaster's lamps, bubbles, mortars, wind blades and more. That's 29 more attacks with cues, and more of
   the hits in 13 others. Most of these times come from the game's files and haven't been tried in a fight yet.

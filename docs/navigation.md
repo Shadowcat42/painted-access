@@ -1661,6 +1661,20 @@ isn't known. Now a part not found is asked itself first (`Absent`); the log says
 also slid back twice on that rubble (from about -16075 13975 -674 and -15875 14075 -441), cause not found; the log now gives the
 spot at every "made no progress".
 
+#### Thirty smaller levels (2026-12-29)
+
+`assets/levels/simple.txt` (folder, path) and `simple.sh`, four at a time. 28 installed, not played with their maps. Against the
+logs: Ancient Sanctuary 994 of 999 floors, 12 of 12 ways, 36 of 36 spots; Esquie's Nest 1254 of 1263, 10 of 10, 83 of 84; the camp
+83 of 84. Looked into:
+
+- Ancient Sanctuary: 13 of 41 things not reached; the lower area is behind the painted boulder at 19785 50343.
+- Esquie's Nest: the entrance side is cut off by `BP_NPC_EsquieGuardianGestral`'s CollisionBox, solid in the files.
+- The Small Bourgeon: the chest starts outside the play area (`LS_BourgeonReward` moves it).
+- `SmallLevel_DoorMaze_Blockout` (chroma doors, three chests) and `SmallLevel_Sirene_MusicHear` (a music door and a gatekeeper) come
+  in separate parts. Taken to be the doors, not traced.
+- Held back as `*.map.held`: `Level_Small_EsquieRealCousin` (28% of its ground far from anything, 37 sprites' shapes not read) and
+  `SmallLevel_SimonArea` (54%; its arena is 4 km below the entrance).
+
 #### What a script can change, in all 65 levels (2026-12-29)
 
 Every asset (100,791) searched for the names that switch layers (`assetdump grep @<list>`; results and `sort_levels.py` in
@@ -1900,6 +1914,13 @@ unless the target is inside; a survey reaches an exit and goes no further. Logge
 kept out of routes`. The user reports it works in game (2026-12-22). Not checked separately: whether
 the area has another gap to the outside (then the chest still gets a route). `ConditionToEnterLevel` isn't read: an exit that isn't open yet
 is kept out of too.
+
+## Chests kept out of the way (2026-12-29)
+
+The game doesn't mark a chest that waits for its scene. `assetdump grep BP_Chest_` over all assets: 15 scenes and a few scripts name
+one. Most only show or hide it (`bHidden`, already left out). Two move it to somewhere else: `LS_BourgeonReward` (The Small Bourgeon,
+from -9619 6039 100) and `IWS_SeaCliff_HexgaMoves` (Stone Wave Cliffs, from -29832 3283 -2183 to -31730 1803 -534).
+`waiting_chest` leaves those two out by name while they're within a metre of where they wait. Things other than chests weren't searched.
 
 ## Far targets, curbs and drops onto hollows (2026-12-12)
 

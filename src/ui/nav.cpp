@@ -366,6 +366,28 @@ bool looted_chest(Obj a) {
     return c && c.invoke() && c.boolean("InteractionState").value_or(false);
 }
 
+// A chest kept out of sight until a scene brings it in. The game doesn't mark these as hidden, nor in any other way: of all
+// the scenes and scripts that name a chest, two move one (docs/navigation.md, "Chests kept out of the way"). Left out only
+// while it's still at its waiting place, so it's there the moment the scene moves it.
+bool waiting_chest(Obj a) {
+    struct Waiting {
+        std::string_view name;
+        Vec3 at;
+    };
+    static const std::array<Waiting, 2> k{{
+        {"BP_Chest_Regular_C_UAID_C87F5451AA5EAEE201_1880833981", {-9619, 6039, 100}},     // The Small Bourgeon: LS_BourgeonReward
+        {"BP_Chest_Regular_C_UAID_C87F5451AA5E10E201_1741175969", {-29832, 3283, -2183}},  // Stone Wave Cliffs: IWS_SeaCliff_HexgaMoves
+    }};
+    const std::string name = engine::name(a);
+    const auto it = std::find_if(k.begin(), k.end(), [&](const Waiting& w) { return w.name == name; });
+    if (it == k.end()) return false;
+    const auto at = location_of(a);
+    if (!at || std::hypot(at->x - it->at.x, at->y - it->at.y, at->z - it->at.z) > 100) return false;
+    static std::set<std::string> logged;
+    if (logged.insert(name).second) log::write("nav", std::format("chest waiting for its scene, left out: {}", name));
+    return true;
+}
+
 // ---- The game's own names for people and enemies ----
 // The same for one placed actor in every session; empty for one the game makes as it runs.
 std::string hidden_id(Obj a) { return a ? core::lasting_id(engine::name(a), engine::name(engine::outer(engine::outer(a)))) : std::string(); }
@@ -980,7 +1002,7 @@ void scan(const Player& p) {
         const bool entrance = cat == kExits && world_entrance(a);
         const bool finish = cat == kObjects && race::is_finish(a);
         if (d > (finish ? kFinishRange : kScanRange) && !(entrance && g_category == kExits && entrance_named(a, p.pawn))) continue;
-        if (cat == kObjects && (breakable(a) || looted_chest(a))) continue;
+        if (cat == kObjects && (breakable(a) || looted_chest(a) || waiting_chest(a))) continue;
         // Shot and crumbling: the game removes it some seconds later.
         if (cat == kObjects && engine::bool_prop(a, "IsDestroyed").value_or(false)) continue;
         if (cat == kObjects && engine::is_a(a, "BP_Holds_C") && !entry_hold(a)) continue;
@@ -1910,7 +1932,7 @@ std::optional<Pingable> pingable(Obj a, const engine::Vec3& from, bool interacta
         for (const char* part : {"ShortJumper", "Ladder", "Climb", "Rope", "Grapple"}) {
             if (cls.find(part) != std::string::npos) return std::nullopt;
         }
-        if (looted_chest(a)) return std::nullopt;
+        if (looted_chest(a) || waiting_chest(a)) return std::nullopt;
     }
     if (cat == kObjects && engine::bool_prop(a, "IsBridgeEnabled").value_or(false)) return std::nullopt;  // nothing left to use
     if (cat == kObjects && doors::is_door(a) && (!doors::listed(a) || doors::state(a) == doors::State::Open)) return std::nullopt;
