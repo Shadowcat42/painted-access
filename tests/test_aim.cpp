@@ -80,6 +80,7 @@ TEST_CASE("world free-aim targets are named by what they are") {
     CHECK(world_target_word("BP_EnviroDestructible_Pottery_B_Var2_C") == "pot");
     CHECK(world_target_word("BP_EnviroDestructible_Toy_Block_Pile_D_C") == "toy blocks");
     CHECK(world_target_word("BP_BreakableLamp_Child_B_C") == "lamp");
+    CHECK(world_target_word("BP_EnviroDestructible_Crystal_A_C") == "crystal");
     CHECK(world_target_word("BP_MantaRay_Spline_C") == "manta ray");
     CHECK(world_target_word("BP_MovingEyeContorsionnist_C") == "eye");
     CHECK(world_target_word("BP_FreeAimTarget_Button_C") == "target");

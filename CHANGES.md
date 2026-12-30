@@ -14,14 +14,15 @@ Player-facing changes, newest first.
   battle. It also stops giving up right after it has found another way, and looks for another way when it can't line up a sprint jump.
 - Fixed: routes could lead down through a crack too narrow to fall through.
 - Fixed: ground under several layers of rock or roof was sometimes never found, so a room or a chest down there couldn't be
-  reached. Routes also step down off rubble they can stand on, and use ropes from a little further off. In Spring Meadows that
-  opens the way from the first half to the second.
-- The scanner no longer lists two chests before the game has brought them out: The Small Bourgeon's, and one in Stone Wave Cliffs.
-  Until then they wait where you can't get to them.
-- The dodge and parry cue now covers attacks that hit through projectiles, flying slashes and the like: the Reaper Cultist's dark
-  projectiles, the Lampmaster's lamps, bubbles, mortars, wind blades and more. That's 29 more attacks with cues, and more of
-  the hits in 13 others. Most of these times come from the game's files and haven't been tried in a fight yet.
-- Fixed: the cue came more than a second late in two of the Sakapatate boss's attacks.
+  reached. Routes also step down off rubble they can stand on, and use ropes from a little further off. In one early
+  area that opens the way from the first half to the second.
+- Some things you have to shoot for a side quest were missing from the scanner, because the game builds them like its crates and
+  barrels. They're listed under objects now, with "in sight" when you could hit one from where you stand. You can guide or
+  autowalk to them, and explore sounds ping them. Ones you've emptied are left out.
+- The scanner no longer lists two chests before the game has brought them out. Until then they wait where you can't get to them.
+- The dodge and parry cue now covers attacks that hit through projectiles, flying slashes and the like. That's 29 more attacks with
+  cues, and more of the hits in 13 others. Most of these times come from the game's files and haven't been tried in a fight yet.
+- Fixed: the cue came more than a second late in two of a boss's attacks.
 - Fixed: the dodge and parry cue no longer plays when a Greatsword Cultist cuts themself to cover their sword in blood. That
   damage is theirs, not yours.
 - The sounds for attacks that can only be parried or only be dodged are gone, also from the sound glossary. The game has no such

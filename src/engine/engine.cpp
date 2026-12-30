@@ -1150,6 +1150,20 @@ StructRef name_struct_map_find(Obj o, std::string_view prop, std::string_view ke
     return found;
 }
 
+std::optional<bool> name_bool_map_find(Obj o, std::string_view prop, std::string_view key) {
+    const Prop* p = typed_prop(o, prop, {"MapProperty"});
+    if (!p) return std::nullopt;
+    const auto m = map_layout(*p, prop);
+    if (!m || m->key.type != "NameProperty" || m->value.type != "BoolProperty") return std::nullopt;
+    std::optional<bool> found;
+    for_each_map_slot(at(o, p), m->stride, [&](const uint8_t* e) {
+        if (fname(rd<uint64_t>(e, 0)) != key) return true;
+        found = rd<uint8_t>(e, m->value_off) != 0;
+        return false;
+    });
+    return found;
+}
+
 std::vector<StructRef> struct_set_field(StructRef s, std::string_view field) {
     std::vector<StructRef> out;
     const Prop* p = struct_member(s, field, "SetProperty");

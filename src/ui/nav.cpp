@@ -266,6 +266,10 @@ static_assert(kCategoryCount == strings::categories.size());
 // a freed one's address.
 std::unordered_map<std::string, int> g_class_category;
 
+// The rock crystals the Hexga in Stone Wave Cliffs asks for: shot or struck, one leaves its loot behind. The game makes them
+// from its crates and barrels, but they stand alone, glow, and are what a quest is after. Of the 35 levels copied so far, only that one has them.
+bool rock_crystal(Obj a) { return engine::is_a(a, "BP_EnviroDestructible_Crystal_A_C"); }
+
 int category_of(Obj o) {
     const std::string cls = engine::class_name(o);
     if (auto it = g_class_category.find(cls); it != g_class_category.end()) return it->second;
@@ -296,6 +300,7 @@ int category_of(Obj o) {
     else if (petank::is_base(o)) cat = kObjects;
     // Paint cages: a plain Actor, so nothing above catches it. Their locks are interaction objects.
     else if (engine::is_a(o, "BP_PaintCage_C")) cat = kObjects;
+    else if (rock_crystal(o)) cat = kObjects;
     // Doors and gates that a switch or the story opens: plain Actors too.
     else if (doors::is_door(o)) cat = kObjects;
     else if (engine::is_a(o, "BP_Holds_C")) cat = kObjects;  // climbing walls: only their entry holds are listed (scan)
@@ -317,6 +322,7 @@ int category_of(Obj o) {
 // Smashable props (BP_EnviroDestructible_*, BP_Parent_BreakableLamp) carry the interaction interface
 // too; they stand in clusters round chests and would drown the rest.
 bool breakable(Obj a) {
+    if (rock_crystal(a)) return false;
     const std::string cls = engine::class_name(a);
     return cls.find("Destructible") != std::string::npos || cls.find("Breakable") != std::string::npos;
 }
@@ -364,6 +370,18 @@ bool looted_chest(Obj a) {
     if (engine::class_name(a).find("Chest") == std::string::npos) return false;
     engine::Call c(a, "GetObjectInteractionState");
     return c && c.invoke() && c.boolean("InteractionState").value_or(false);
+}
+
+// A crystal with nothing left in it: broken and crumbling, or standing again after a reload with its loot already taken (seen
+// 2026-12-28). The loot is a chest it leaves behind, whose "interacted" flag is kept under the crystal's ChestID.
+bool spent_crystal(Obj a) {
+    if (!rock_crystal(a)) return false;
+    if (engine::bool_prop(a, "IsDestroyed").value_or(false)) return true;
+    const auto id = engine::name_prop(a, "ChestID");
+    if (!id || !engine::name_bool_map_find(engine::obj_prop(current_world(), "OwningGameInstance"), "InteractedObjects", *id).value_or(false)) return false;
+    static std::set<std::string> logged;
+    if (logged.insert(engine::name(a)).second) log::write("nav", std::format("crystal already emptied, left out: {}", engine::name(a)));
+    return true;
 }
 
 // A chest kept out of sight until a scene brings it in. The game doesn't mark these as hidden, nor in any other way: of all
@@ -692,6 +710,10 @@ std::string label_for(Obj a, int cat, bool prompt = true) {
                 mb.add(strings::paint_cage);
                 break;
             }
+            if (rock_crystal(a)) {
+                mb.add(core::world_target_word(engine::class_name(a)));
+                break;
+            }
             if (petank::is_base(a)) {
                 mb.add(strings::petank_base);
                 mb.add(petank::base_lit(a) ? petank::colour(a) : strings::base_dark);
@@ -907,8 +929,8 @@ void scan_map(const Player& p) {
     std::sort(g_items.begin(), g_items.end(), [](const Item& a, const Item& b) { return a.distance < b.distance; });
 }
 
-// A cage's lock is shot, not walked up to: whether it can be from here.
-bool lock_in_sight(Obj a) { return a && engine::is_a(a, "BP_FreeAimTarget_Button_C") && cues::shot_clear(a); }
+// A cage's lock is shot, not walked up to, and a crystal can be: whether it can be from here.
+bool lock_in_sight(Obj a) { return a && (engine::is_a(a, "BP_FreeAimTarget_Button_C") || rock_crystal(a)) && cues::shot_clear(a); }
 
 size_t g_reachable = 0;  // of g_items
 
@@ -1002,7 +1024,7 @@ void scan(const Player& p) {
         const bool entrance = cat == kExits && world_entrance(a);
         const bool finish = cat == kObjects && race::is_finish(a);
         if (d > (finish ? kFinishRange : kScanRange) && !(entrance && g_category == kExits && entrance_named(a, p.pawn))) continue;
-        if (cat == kObjects && (breakable(a) || looted_chest(a) || waiting_chest(a))) continue;
+        if (cat == kObjects && (breakable(a) || looted_chest(a) || waiting_chest(a) || spent_crystal(a))) continue;
         // Shot and crumbling: the game removes it some seconds later.
         if (cat == kObjects && engine::bool_prop(a, "IsDestroyed").value_or(false)) continue;
         if (cat == kObjects && engine::is_a(a, "BP_Holds_C") && !entry_hold(a)) continue;
@@ -1068,6 +1090,12 @@ void scan(const Player& p) {
                 why = r.past == core::Past::None ? strings::no_way : route::past_words(r.past);
             } else if (feet_z) {
                 order = core::unsettled_order(d, tp->pos.z - *feet_z);
+            }
+            // No way up to it, but it can be shot from here.
+            if (rank > 0 && rock_crystal(a) && lock_in_sight(a)) {
+                rank = 0;
+                order = d;
+                why = {};
             }
             // The race puts the runner at its start: no way there on foot says nothing about it.
             if (finish && rank > 1) {
@@ -1932,7 +1960,7 @@ std::optional<Pingable> pingable(Obj a, const engine::Vec3& from, bool interacta
         for (const char* part : {"ShortJumper", "Ladder", "Climb", "Rope", "Grapple"}) {
             if (cls.find(part) != std::string::npos) return std::nullopt;
         }
-        if (looted_chest(a) || waiting_chest(a)) return std::nullopt;
+        if (looted_chest(a) || waiting_chest(a) || spent_crystal(a)) return std::nullopt;
     }
     if (cat == kObjects && engine::bool_prop(a, "IsBridgeEnabled").value_or(false)) return std::nullopt;  // nothing left to use
     if (cat == kObjects && doors::is_door(a) && (!doors::listed(a) || doors::state(a) == doors::State::Open)) return std::nullopt;

@@ -103,6 +103,8 @@ std::vector<StructRef> data_table_rows(Obj table);  // every row of a UDataTable
 std::vector<std::pair<std::string, std::string>> tag_text_map_field(StructRef s, std::string_view field);
 // An object's TMap property from names to structs: the struct for `key`, empty if it isn't there.
 StructRef name_struct_map_find(Obj o, std::string_view prop, std::string_view key);
+// The bool a TMap<FName, bool> property holds under a name; nothing if it isn't there.
+std::optional<bool> name_bool_map_find(Obj o, std::string_view prop, std::string_view key);
 std::vector<StructRef> struct_set_field(StructRef s, std::string_view field);  // a TSet of structs, in slot order
 std::vector<StructRef> struct_array_field(StructRef s, std::string_view field);  // a TArray of structs
 

@@ -1922,6 +1922,21 @@ one. Most only show or hide it (`bHidden`, already left out). Two move it to som
 from -9619 6039 100) and `IWS_SeaCliff_HexgaMoves` (Stone Wave Cliffs, from -29832 3283 -2183 to -31730 1803 -534).
 `waiting_chest` leaves those two out by name while they're within a metre of where they wait. Things other than chests weren't searched.
 
+## Rock crystals (2026-12-29)
+
+The Hexga in Stone Wave Cliffs wants three Rock Crystals. Two are `BP_EnviroDestructible_Crystal_A` (-40732 -78 -5578 and
+-43071 3443 -5120; both named after a barrel), the third is dropped by `BP_EnemyWorld_Rocher_HexgaQuest`. The crystals were left
+out with the crates and barrels, whose class they share, so only free aim named them. Now `rock_crystal` makes them objects.
+
+- Shot or struck, one spawns a chest at its place (`ChestSetup`), which carries the crystal's `ChestID` as its own ID.
+- After a reload the crystal stands again, empty (its `InteractedStateAfterShot` does nothing; both were back in the 2026-12-28 log
+  after all three were collected). `spent_crystal` looks up `ChestID` in the game instance's `InteractedObjects`, where looted chests are kept.
+- They can be walked up to (the planner reaches both on the exact copy). When no way is known, one in sight still counts as within reach.
+- Only this level has them among the 35 with an exact copy; the others weren't searched (`assetdump grep` doesn't find placed actors).
+
+To check in game: they're listed and named, guide gets there, "in sight" agrees with free aim, and in a save where they're collected
+the log says "crystal already emptied, left out".
+
 ## Far targets, curbs and drops onto hollows (2026-12-12)
 
 "No full route" to grapple points (Lumière, 2026-12-12 log): both targets were 90-96 m away, the
