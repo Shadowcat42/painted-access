@@ -150,7 +150,7 @@ core::Pcm tone_for(Cue c) {
         case Cue::BallHere: return tones({{330, 330, 35, 0}, {990, 990, 60, 0}}, 0.7);        // the knock, with a ring
         case Cue::ControlLost: return tones({{1047, 1047, 90, 30}, {523, 523, 120, 0}}, 0.45);   // two beeps, down an octave
         case Cue::ControlBack: return tones({{523, 523, 90, 30}, {1047, 1047, 120, 0}}, 0.45);   // and up
-        case Cue::Waypoint: return tones({{1175, 1175, 45, 10}, {880, 880, 45, 10}, {1175, 1175, 90, 0}}, 0.4);  // high, low, high
+        case Cue::Waypoint: return tones({{1175, 1175, 45, 15}, {1175, 1175, 45, 0}}, 0.3);  // two quick ticks, like QtePerfect but lower and softer
         default: return {};
     }
 }

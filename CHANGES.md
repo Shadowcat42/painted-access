@@ -13,8 +13,7 @@ Player-facing changes, newest first.
 - Where a level has more than one exit, they no longer all just say "Exit". They're "Entrance" and "Exit", or have a number
   where the game doesn't tell.
 - Explore sounds keep playing while guide or autowalk is on, so you hear what you pass on the way.
-- New sound while guide is on: waypoint reached, three quick notes, when you're round a turn or have finished a jump, climb, drop
-  or other move on the route.
+- New sound when you reach a waypoint while using guide.
 - The sound glossary is now a mixer too. Left and right change how loud a sound is, from off to 200 percent, and play it. The
   volume for all sounds has moved there from Navigation.
 - Two beeps when a cutscene starts, high then low, and two the other way when you have control again. Conversations, flags and
