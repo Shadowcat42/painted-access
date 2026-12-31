@@ -65,7 +65,7 @@ private:
     enum class Id : uint8_t {
         AnnounceLayer, ButtonNames, ModButton, HoldMs, Damage,
         AutoMoves, LedgeGuard, Beacon, CueVolume, ScanRange, Directions, ClimbGuide, PadCommand, KeyCommand,
-        Dialogue, Subtitles, RepeatSkills, PromptTargets, CutsceneSounds, GlossaryCue,
+        Dialogue, Subtitles, RepeatSkills, PromptTargets, CutsceneSounds, CharacterSwitch, GlossaryCue,
         Explore, ExplorePings, ExploreWalls, ExploreThings, ExplorePeople, ExploreExits, ExploreTraversal, ExploreEnemies, ExploreBreakables, ExploreWays,
         WiderWindows, PressCue, PressLead, StrikeReach, StrikePing, EnemiesStay, Awareness, JumpHelp, MapTravel, AutoAim,
         UpdateCheck, CheckNow, DownloadMaps

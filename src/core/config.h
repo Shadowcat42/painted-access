@@ -144,6 +144,7 @@ struct Config {
     bool repeat_skills = false;  // the skill, item and gradient wheels are read in full each time they open
     bool prompt_targets = true;  // an interaction prompt also says what it's for ("Square, Interact, Expedition flag")
     bool cutscene_sounds = true;  // two beeps when a cutscene takes the controls, and when they're back
+    bool character_switch = true;  // the name of who the player switches to while exploring
     SoundVolumes sound_volumes = default_sound_volumes();  // [sound_volumes], percent, by sound
     NavConfig nav;
     AssistConfig assists;

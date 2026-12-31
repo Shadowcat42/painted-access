@@ -29,7 +29,7 @@ std::string command_label(Command c) {
 SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
     cats_.push_back({std::string(strings::cat_speech),
                      {{Id::Dialogue}, {Id::Subtitles}, {Id::AnnounceLayer}, {Id::ButtonNames}}});
-    cats_.push_back({std::string(strings::cat_verbosity), {{Id::RepeatSkills}, {Id::PromptTargets}, {Id::CutsceneSounds}}});
+    cats_.push_back({std::string(strings::cat_verbosity), {{Id::RepeatSkills}, {Id::PromptTargets}, {Id::CutsceneSounds}, {Id::CharacterSwitch}}});
     cats_.push_back({std::string(strings::cat_controller), {{Id::ModButton}, {Id::HoldMs}}});
     cats_.push_back({std::string(strings::cat_combat), {{Id::Damage}}});
     cats_.push_back({std::string(strings::cat_navigation),
@@ -77,6 +77,7 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::RepeatSkills: return std::string(strings::set_repeat_skills);
         case Id::PromptTargets: return std::string(strings::set_prompt_targets);
         case Id::CutsceneSounds: return std::string(strings::set_cutscene_sounds);
+        case Id::CharacterSwitch: return std::string(strings::set_character_switch);
         case Id::GlossaryCue: {
             std::string s(strings::cue_names[it.cue]);
             if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
@@ -131,6 +132,7 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::RepeatSkills: return onoff(cfg_.repeat_skills);
         case Id::PromptTargets: return onoff(cfg_.prompt_targets);
         case Id::CutsceneSounds: return onoff(cfg_.cutscene_sounds);
+        case Id::CharacterSwitch: return onoff(cfg_.character_switch);
         case Id::GlossaryCue: {
             const int v = cfg_.sound_volumes[sound_index(glossary_sounds[it.cue])];
             return v ? strings::percent(v) : std::string(strings::state_off);
@@ -344,6 +346,7 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
         case Id::RepeatSkills: cfg_.repeat_skills = !cfg_.repeat_skills; break;
         case Id::PromptTargets: cfg_.prompt_targets = !cfg_.prompt_targets; break;
         case Id::CutsceneSounds: cfg_.cutscene_sounds = !cfg_.cutscene_sounds; break;
+        case Id::CharacterSwitch: cfg_.character_switch = !cfg_.character_switch; break;
         case Id::GlossaryCue: {
             // Heard at each step, at the end of the scale too.
             int& now = cfg_.sound_volumes[sound_index(glossary_sounds[it.cue])];

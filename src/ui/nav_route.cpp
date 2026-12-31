@@ -40,6 +40,7 @@
 #include "core/nav_math.h"
 #include "core/navgrid.h"
 #include "core/play_state.h"
+#include "core/places.h"
 #include "core/scout.h"
 #include "core/race.h"
 #include "core/riding.h"
@@ -7380,6 +7381,15 @@ bool in_sight(const Body& b, const engine::Vec3& to, Obj target, std::string* bl
         *blocker = std::format("{} at {:.0f} of {:.0f} cm, {:.0f} cm {} the aim, normal z {:.2f}",
                                hit->actor ? engine::name(hit->actor) : std::string("nothing named"), along, total,
                                std::fabs(hit->impact.z - aim.z), hit->impact.z < aim.z ? "below" : "above", hit->normal.z);
+    }
+    return false;
+}
+
+bool exit_in_sight(const Body& b, const engine::Vec3& foot, Obj exit, std::string* blocker) {
+    const auto shape = nav::target_shape(exit);
+    for (const double z : core::exit_sight_heights(foot.z, shape ? shape->centre.z : foot.z)) {
+        if (in_sight(b, {foot.x, foot.y, z}, exit, blocker)) return true;
+        blocker = nullptr;  // the log says what hid its foot
     }
     return false;
 }

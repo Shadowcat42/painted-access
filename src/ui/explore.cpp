@@ -265,7 +265,8 @@ void refresh(const route::Body& b) {
         std::string blocker;
         // A grapple is seen if the line gets within 3 m: its model stands out past the rock or
         // cliff edge it's set on (lines stopped 1.9-3 m short of it, Spring Meadows 2026-12-17).
-        if (route::in_sight(b, t.at, engine::resolve(t.actor), &blocker, t.range > kPingRange ? 300 : 75)) {
+        Obj a = engine::resolve(t.actor);
+        if (t.kind == Kind::Exit ? route::exit_in_sight(b, t.at, a, &blocker) : route::in_sight(b, t.at, a, &blocker, t.range > kPingRange ? 300 : 75)) {
             g_blocked.erase(t.id);
             g_things.push_back(std::move(t));
         } else if (g_blocked.insert(t.id).second) {

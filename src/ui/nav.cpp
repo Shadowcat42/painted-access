@@ -1224,6 +1224,13 @@ void scan(const Player& p) {
     }
     if (g_items.size() > kMaxItems) g_items.resize(kMaxItems);
     g_reachable = static_cast<size_t>(std::count_if(g_items.begin(), g_items.end(), [](const Item& i) { return i.rank == 0; }));
+    // Listed under Exits is known from then on, stepped to or not.
+    if (g_category != kExits) return;
+    for (const Item& it : g_items) {
+        Obj a = it.place.empty() ? engine::resolve(it.ref) : Obj{};
+        const auto tp = a ? find_target_point(a, p.pos) : std::nullopt;
+        if (tp) places::learn_exit(a, it.name, tp->pos);
+    }
 }
 
 int selected_index() {

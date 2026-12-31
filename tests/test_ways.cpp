@@ -201,3 +201,22 @@ TEST_CASE("places: near another one, with a margin") {
     CHECK(n.update({{"Maze", 9000}, {"Alley", 200}}).empty());  // standing at the flag, just used
     CHECK(n.current() == "Alley");
 }
+
+TEST_CASE("an exit is looked for above its foot too") {
+    const auto tall = exit_sight_heights(9400, 9797);  // Flying Waters' entrance
+    REQUIRE(tall.size() == 3);
+    CHECK(tall[0] == 9400);
+    CHECK(tall[1] == 9550);
+    CHECK(tall[2] == 9797);
+    CHECK(exit_sight_heights(0, 100).size() == 2);
+    CHECK(exit_sight_heights(0, 0).size() == 1);  // no box known
+}
+
+TEST_CASE("an exit is used by arriving in front of it or going into it") {
+    CHECK(exit_used(1260, 160, 397, 397, true));         // Flying Waters, 2026-12-30
+    CHECK(exit_used(1260, -160, 397, 397, true));
+    CHECK_FALSE(exit_used(1260, 160, 397, 397, false));  // later, it has to be seen
+    CHECK_FALSE(exit_used(2500, 0, 397, 397, true));     // arrived elsewhere
+    CHECK_FALSE(exit_used(500, 1500, 397, 397, true));   // on another floor
+    CHECK(exit_used(600, 0, 397, 397, false));           // going in
+}

@@ -39,6 +39,7 @@ inline constexpr std::string_view feature_battle = "battle reading";
 inline constexpr std::string_view feature_assists = "assists";
 inline constexpr std::string_view feature_boulders = "boulder sounds";
 inline constexpr std::string_view feature_cutscenes = "cutscene sounds";
+inline constexpr std::string_view feature_switching = "saying who you switch to";
 inline constexpr std::string_view feature_volley = "beach volleyball";
 inline constexpr std::string_view feature_race = "the race";
 inline constexpr std::string_view feature_press_cue = "the dodge and parry cue";
@@ -272,7 +273,7 @@ inline std::string charge(std::string_view kind, std::string_view count) { retur
 inline std::string rank_gauge(std::string_view rank, int percent) { return std::format("{}, {}%", rank, percent); }
 inline constexpr std::string_view no_mechanic = "No gauge";
 inline constexpr std::string_view nothing_to_spend = "Nothing to spend here";
-inline constexpr std::string_view no_look = "No description of this yet";  // a weapon, outfit or haircut new to the mod
+inline constexpr std::string_view no_look = "No description of this yet";  // a weapon, outfit, haircut or skill new to the mod
 inline std::string amount(std::string_view n, std::string_view what) { return std::format("{} {}", n, what); }
 // The character and Pictos pages show "12 / 30" beside the Lumina icon.
 inline std::string lumina_used(std::string_view used, std::string_view all) { return std::format("{} of {} Lumina Points used", used, all); }
@@ -301,7 +302,7 @@ inline constexpr std::array<std::string_view, 35> command_names = {
     "guide me", "autowalk", "facing", "snap camera to compass", "snap camera left", "snap camera right", "ledge guard", "objective", "help", "settings", "repeat last line", "reset speech",
     "next fighter", "previous fighter", "next detail", "previous detail", "character gauge",
     "explore sounds", "drop mark", "delete mark", "rename mark", "hide or unhide selected item",
-    "buttons on this screen", "what you have to spend", "HP", "AP", "where am I", "describe the weapon or outfit", "travel to the selected entrance",
+    "buttons on this screen", "what you have to spend", "HP", "AP", "where am I", "describe the weapon, outfit or skill", "travel to the selected entrance",
     "nearest unexplored spot"};
 
 inline constexpr std::string_view mod_layer = "mod";
@@ -377,6 +378,7 @@ inline constexpr std::string_view set_subtitles = "Read subtitles";
 inline constexpr std::string_view set_repeat_skills = "Read skills and items every time you open them";
 inline constexpr std::string_view set_prompt_targets = "Interaction prompts say what they're for";
 inline constexpr std::string_view set_cutscene_sounds = "Sounds when a cutscene starts and ends";
+inline constexpr std::string_view set_character_switch = "Say who you switch to while exploring";
 inline constexpr std::string_view nothing_to_repeat = "Nothing to repeat";
 inline constexpr std::string_view set_announce_layer = "Say mod when the mod button is held";
 inline constexpr std::string_view set_button_names = "Button names";

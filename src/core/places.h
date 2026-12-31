@@ -24,4 +24,21 @@ private:
     std::string current_;
 };
 
+// How high to look at an exit whose box stands on `foot` and has its middle at `centre`: its foot, eye level and
+// the middle. The foot alone was hidden by any rise in the ground (Flying Waters, 2026-12-30, 13 m off).
+inline std::vector<double> exit_sight_heights(double foot, double centre) {
+    std::vector<double> out{foot};
+    if (centre > foot + 200) out.push_back(foot + 150);
+    if (centre > foot + 50) out.push_back(centre);
+    return out;
+}
+
+// The player has just come in by an exit or is going out by it: `across` cm from its middle, `rise` cm between the
+// feet and its foot. Levels put arrivals 8 to 16 m in front of the exit they belong to (nine read from the game's files).
+inline bool exit_used(double across, double rise, double radius, double half_height, bool arriving) {
+    if (rise < 0) rise = -rise;
+    if (arriving && across <= 2000 && rise <= 1000) return true;
+    return across <= radius + 300 && rise <= half_height * 2 + 300;
+}
+
 }  // namespace e33::core

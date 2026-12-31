@@ -143,6 +143,13 @@ void on_title();  // the title screen came up: whatever was playing is gone
 void frame();
 }  // namespace cutscenes
 
+// Who the player has switched to while exploring. (switching.cpp)
+namespace switching {
+void set_config(const core::Config& config);
+void on_pressed();  // the game's switch character button
+void frame();
+}  // namespace switching
+
 // Gestral Beach volleyball: the balls by ear, the rafts' health, the countdown. (volley.cpp)
 namespace volley {
 void set_config(const core::Config& config);
@@ -310,6 +317,8 @@ std::optional<WallNear> wall_near(const Body& b, double world_yaw, double range)
 // it). Invisible walls are looked through. When it can't, `blocker` (if given) says what the line
 // hit and where, for the log.
 bool in_sight(const Body& b, const engine::Vec3& to, Obj target, std::string* blocker = nullptr, double near = 75);
+// The same for a level's exit or a world map entrance, whose foot is at `foot`: its foot, eye level or middle in view.
+bool exit_in_sight(const Body& b, const engine::Vec3& foot, Obj exit, std::string* blocker = nullptr);
 // The level's traversal points: ladders and ropes at each end, short-jump spots, climbing walls'
 // entry holds, where each is used from; grapple points at the grapple itself (its "Grapple" mesh),
 // and only while the player is nearer its throw area than its landing spot (its take-off side),

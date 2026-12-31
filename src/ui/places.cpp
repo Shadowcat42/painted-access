@@ -6,7 +6,7 @@
 // used is the game's own list (UnlockedSpawnPoints), so it holds for earlier sessions too. The flag's
 // "Activated" is something else: whether its pole is shown.
 //
-// Exits count as places once they've been in sight, or the scanner has named them. Where they are is kept in
+// Exits count as places once they've been in sight, used, or listed by the scanner. Where they are is kept in
 // data\places.txt: the game loads a level in parts, so a used flag far off isn't there to ask, and after
 // every reload they were missing from the list until the player came near again (2026-12-30).
 #include <algorithm>
@@ -43,6 +43,7 @@ constexpr const char* kExit = "BP_jRPG_MapTeleportPoint_C";
 constexpr uint64_t kTickMs = 250;
 constexpr uint64_t kGatherMs = 2000;
 constexpr double kExitRange = 5000;       // cm: how far off an exit is looked for
+constexpr uint64_t kArrivingMs = 5000;    // from the player's first moment in a level: the exit beside them is the one they came by
 constexpr double kLinkRange = 2000;       // ropes, ladders and doors, as explore's pings
 constexpr double kGrappleRange = 3000;
 constexpr double kWaysHold = 300;         // cm from where the ways on were worked out
@@ -58,6 +59,7 @@ std::vector<Place> g_places;
 core::HiddenThings g_kept;  // of every level
 std::filesystem::path g_kept_path;
 uint64_t g_restored = 0;
+uint64_t g_arrived = 0;  // when the player was first in this level
 core::NearestPlace g_nearest;
 uint64_t g_gathered = 0;
 uint64_t g_ways_asked = 0;  // "where am I" was answered without the ways on: they follow
@@ -189,9 +191,44 @@ void gather(const route::Body& b) {
             continue;
         }
         const auto p = nav::pingable(a, b.feet);
-        if (!p || std::hypot(p->at.x - b.feet.x, p->at.y - b.feet.y) > kExitRange || !route::in_sight(b, p->at, a)) continue;
+        if (!p || std::hypot(p->at.x - b.feet.x, p->at.y - b.feet.y) > kExitRange || !route::exit_in_sight(b, p->at, a)) continue;
         keep({id, p->name, p->at, engine::ref(a), false});
     }
+}
+
+// Going through an exit is finding it, whatever the sight check says of it. Looked for even while the controls are
+// held, as they are on arrival and on leaving.
+void used_exits(const route::Body& b) {
+    const uint64_t now = now_ms();
+    if (!g_arrived) g_arrived = now;
+    struct Unknown {
+        engine::Ref actor;
+        Vec3 foot;
+        double radius, half_height;
+    };
+    static std::vector<Unknown> unknown;
+    static uint64_t looked = 0;
+    static engine::Ref world;
+    if (!(world == g_world) || now - looked > kGatherMs) {
+        world = g_world;
+        looked = now;
+        unknown.clear();
+        for (Obj a : engine::actors_of_class(b.pawn, kExit)) {
+            if (knows(exit_id(a))) continue;
+            const auto at = nav::target_point(a, b.feet);
+            const auto shape = nav::target_shape(a);
+            if (at && shape) unknown.push_back({engine::ref(a), *at, shape->radius, shape->half_height});
+        }
+    }
+    const bool arriving = now - g_arrived < kArrivingMs;
+    std::erase_if(unknown, [&](const Unknown& u) {
+        if (!core::exit_used(std::hypot(u.foot.x - b.feet.x, u.foot.y - b.feet.y), u.foot.z - b.feet.z, u.radius, u.half_height, arriving)) return false;
+        Obj a = engine::resolve(u.actor);
+        if (!a) return true;
+        log::write("places", std::format("exit {}: {}", arriving ? "beside the arrival" : "being used", engine::name(a)));
+        if (const std::string id = exit_id(a); !knows(id)) keep({id, nav::usable_name(a), u.foot, u.actor, false});
+        return true;
+    });
 }
 
 double distance(const route::Body& b, const Vec3& at) { return std::hypot(at.x - b.feet.x, at.y - b.feet.y, at.z - b.feet.z); }
@@ -336,7 +373,7 @@ void frame() {
         g_nearest.reset();
         g_level = {};
         g_level_read = false;
-        g_level_tried = g_gathered = g_ways_asked = g_restored = 0;
+        g_level_tried = g_gathered = g_ways_asked = g_restored = g_arrived = 0;
     }
     if (battle::active()) return;
     const auto b = route::body();
@@ -345,6 +382,7 @@ void frame() {
         g_restored = now;
         restore(b->pawn);
     }
+    if (g_level_read) used_exits(*b);
     if (g_ways_asked) {
         route::want_ways();
         if (const auto ways = ways_words(*b)) {

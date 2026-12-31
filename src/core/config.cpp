@@ -434,8 +434,9 @@ Config parse_config(std::string_view text) {
                 bad(l, "unknown setting");
             }
         } else if (l.section == "verbosity") {
-            if (key == "repeatskills" || key == "prompttargets" || key == "cutscenesounds") {
-                if (auto v = parse_bool(l.value)) (key == "repeatskills" ? c.repeat_skills : key == "prompttargets" ? c.prompt_targets : c.cutscene_sounds) = *v;
+            if (key == "repeatskills" || key == "prompttargets" || key == "cutscenesounds" || key == "characterswitch") {
+                bool& to = key == "repeatskills" ? c.repeat_skills : key == "prompttargets" ? c.prompt_targets : key == "cutscenesounds" ? c.cutscene_sounds : c.character_switch;
+                if (auto v = parse_bool(l.value)) to = *v;
                 else bad(l, "use true or false");
             } else {
                 bad(l, "unknown setting");
@@ -652,6 +653,8 @@ std::string config_text(const Config& d) {
         "prompt_targets = " + flag(d.prompt_targets) + "\n"
         "# Two beeps when a cutscene starts, high then low, and low then high when you have control again.\n"
         "cutscene_sounds = " + flag(d.cutscene_sounds) + "\n"
+        "# Say the name of the character you switch to while exploring.\n"
+        "character_switch = " + flag(d.character_switch) + "\n"
         "\n"
         "[sound_volumes]\n"
         "# Each sound's own volume, 0 to 200 percent, on top of cue_volume below. The names are the files' in\n"

@@ -49,6 +49,7 @@ enum Event : int {
     kGradientGauge = 42, // the party's gradient gauge filled some, gained a charge or spent one
     kPartyToggle = 43,   // the game menu's first page: the button that adds or removes a party member
     kKeyRow = 44,        // the rebinding page: a row got focus (its key box isn't a CommonUI button)
+    kCharacterSwitch = 45,  // exploring: the switch character button
     kVolleyShot = 30,    // Gestral Beach volleyball: the enemy sent a ball
     kPreConstruct = 10,  // UserWidget::PreConstruct: chapter title cards, which no screen event announces
 };
@@ -162,6 +163,9 @@ void on_event(Obj self, int event_id) {
         case kPartyToggle:
             party::on_toggle_pressed();
             break;
+        case kCharacterSwitch:
+            switching::on_pressed();
+            break;
         case kKeyRow:
             keybinds::on_row_focus(self);
             break;
@@ -227,6 +231,7 @@ void apply_settings(const core::Config& c) {
     assists::set_config(c);
     volley::set_config(c);
     cutscenes::set_config(c);
+    switching::set_config(c);
     press_cue::set_config(c);
     nav::set_config(c);
     audio::set_volume(c.nav.cue_volume / 100.0);
@@ -548,6 +553,7 @@ void on_tick() {
     timed("assists", strings::feature_assists, [] { assists::frame(); });
     timed("boulders", strings::feature_boulders, [] { boulders::frame(); });
     timed("cutscenes", strings::feature_cutscenes, [] { cutscenes::frame(); });
+    timed("switching", strings::feature_switching, [] { switching::frame(); });
     timed("volley", strings::feature_volley, [] { volley::frame(); });
     timed("focus", strings::feature_focus, [] { tile_lists::frame(); });
     static auto last = std::chrono::steady_clock::time_point{};
@@ -598,6 +604,7 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     assists::set_config(config);
     volley::set_config(config);
     cutscenes::set_config(config);
+    switching::set_config(config);
     press_cue::set_config(config);
     nav::set_config(config);
     const auto saved = [&](std::string_view name, std::string_view old_name) {
@@ -656,6 +663,7 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     // Named after another button, but bound to the party's (its script adds or removes; seen in the log).
     engine::watch_function("WBP_GM_TeamOverview3D_Page_C.BndEvt__WBP_GM_TeamOverview_Page_WBP_GM_PromptGeneric_BackToExploration_1_K2Node_ComponentBoundEvent_0_OnPressed__DelegateSignature", kPartyToggle);
     engine::watch_function("WBP_Settings_MappingOptionEntry_C.OnAddedToFocusPath", kKeyRow);
+    engine::watch_function("BP_jRPG_Character_World_C.InpActEvt_CharacterSwitchAction_K2Node_EnhancedInputActionEvent_19", kCharacterSwitch);
     // The Lamp Trial: the ritual's sequence calls these once per flash (the Alpha has its own).
     engine::watch_function("Idle2LampEvent", kLampLit);
     engine::watch_function("FXLampPuzzle_EventKey", kLampLit);

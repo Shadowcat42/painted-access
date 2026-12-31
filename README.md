@@ -129,7 +129,7 @@ know are listed at any distance. With explore sounds on, a fork plays a sound to
 | Next or previous fighter, or section | right stick right or left | Ctrl+Right or Ctrl+Left |
 | Next or previous line | right stick down or up | Ctrl+Down or Ctrl+Up |
 | In menus: how much you have to spend (Chroma, points, materials) | X | `\` |
-| In menus, on a weapon, outfit or haircut: what it looks like | Square | Home |
+| In menus, on a weapon, outfit, haircut or skill: what it looks like | Square | Home |
 | In battle: the current character's HP | X | H |
 | In battle: their AP, and the party's gradient charges | Square | M |
 | In battle: their own gauge | Triangle | G |
@@ -145,7 +145,8 @@ take effect at once and are saved.
 
 - **Speech:** turn conversations or subtitles off, and choose PlayStation or Xbox button names.
 - **Verbosity:** whether your skills and items are read every time you open them in battle or once per battle, whether
-  interaction prompts say what they're for, and the beeps when a cutscene starts and ends.
+  interaction prompts say what they're for, the beeps when a cutscene starts and ends, and whether the name of the
+  character you switch to while exploring is said.
 - **Controller:** which button is the mod button, and how long to hold it.
 - **Combat:** damage numbers hit by hit, added up, or each one the moment it appears.
 - **Navigation:** whether autowalk does jumps and climbs itself, the ledge guard, the guide's

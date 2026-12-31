@@ -75,3 +75,31 @@ TEST_CASE("quiet gate: a short gap between two holds stays quiet") {
     CHECK(g.update(700, false));
     CHECK_FALSE(g.update(750, false));
 }
+
+TEST_CASE("own switch: the press and the change count in either order, once") {
+    OwnSwitch s(1000);
+    CHECK_FALSE(s.update(0, 1));  // who it is to begin with
+    s.pressed(100);
+    CHECK(s.update(110, 2));
+    CHECK_FALSE(s.update(120, 2));
+    // The change seen while the game was still busy with the press.
+    CHECK_FALSE(s.update(500, 3));
+    s.pressed(510);
+    CHECK(s.update(515, 3));
+    CHECK_FALSE(s.update(520, 3));
+    // Quick presses, one of each.
+    CHECK_FALSE(s.update(700, 6));
+    s.pressed(701);
+    CHECK(s.update(706, 6));
+    s.pressed(900);
+    CHECK(s.update(905, 1));
+}
+
+TEST_CASE("own switch: a change or a press alone says nothing") {
+    OwnSwitch s(1000);
+    CHECK_FALSE(s.update(0, 1));
+    CHECK_FALSE(s.update(5000, 2));  // a cutscene's
+    s.pressed(7000);                 // refused by the game
+    CHECK_FALSE(s.update(7005, 2));
+    CHECK_FALSE(s.update(9000, 3));  // a cutscene's again
+}

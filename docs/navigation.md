@@ -1197,6 +1197,9 @@ rumbles; Square throws only if the grapple was drawn on screen in the last 0.2 s
 (`WasRecentlyRendered(0.2)`). Jump spots show a ring effect (`FX_EnergyRing`); ropes an effect and
 their own idle loop sound (`SFX_CHAR_Common_Rope_Idle`). Something out of sight is logged once as
 `out of sight: <name> N m, blocked by <actor> at A of B cm, C cm below/above the aim, normal z`.
+Exits are looked for at their foot, at eye level and at the middle of their box (`core::exit_sight_heights`), and seen if one
+of the three is. Only the foot was tried until 2026-12-30, and a rise in the ground hid it: the saved logs have some 30 exits
+out of sight that way, against 7 heard. The log line is about the foot. The exits are heard in play since (2026-12-31).
 
 Grapples ping from anywhere in their throw area: within 30 m across, or the grapple's distance from
 the throw area's far edge plus 2 m if that's further (and the same for height, at least 10 m). A
@@ -1282,7 +1285,9 @@ learns the name from its menu. Since 2026-12-30 (not played) positions are
 kept in `data\places.txt`, over reloads and sessions: the game loads levels in parts, and used flags were missing for
 minutes (Stone Wave Cliffs, 2026-12-29: 3 of 6 at first). A used flag the mod hasn't been near since then still isn't known. A
 kept flag is listed only if the save being played has used it; exits are kept for all saves alike. An exit is known once in sight
-within 50 m or named by the scanner, and is then in Exits at any distance.
+within 50 m, listed under Exits by the scanner, or used: within 20 m in the first 5 s in a level, or its box within 3 m
+(`core::exit_used`; `[places] exit beside the arrival` / `being used` in the log). It's then in Exits at any distance. Until
+2026-12-30 only sight and being read out counted, so the entrance the player came in by could be missing.
 Exits are named by `core::exit_names`: `DestinationSpawnPointTag` ends in Entry/Entrance or Exit: "Entrance" and "Exit" where a level has both ends (read from all
 65 level files), the rest are numbered by actor name. `[places] known from before: ...` in the log.
 

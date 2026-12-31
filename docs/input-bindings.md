@@ -60,8 +60,8 @@ common can share a button:
 Scanner, guide, autowalk, camera, ledge guard, objective, explore and mark commands: World. Next /
 previous fighter and detail: Battle and Menu (one set for both, the user's call, 2026-12-22; in a
 menu without buffers they do nothing). HP, AP and character gauge: Battle. What you have to spend:
-Menu, on the same pages. Describe: Menu, with a weapon, outfit or haircut
-focused. The rest work everywhere. A press
+Menu, on the same pages. Describe: Menu, with a weapon, outfit, haircut or
+skill focused. The rest work everywhere. A press
 with nothing to do says nothing (also the user's call: those inputs are free for other commands
 there later); the log has "[input] nothing to do here for ...".
 
@@ -90,7 +90,7 @@ there later); the log has "[input] nothing to do here for ...".
 | AP, in battle: the same way, then the party's gradient charges | Square | M |
 | character gauge, in battle: the same way (Overcharge, Stains, Stance, Charges, Rank, Mask) | Triangle | G |
 | what you have to spend, on the menu pages with buffers: see below | X | `\` |
-| describe the focused weapon, outfit or haircut: what it looks like (`src/ui/looks.cpp`) | Square | Home |
+| describe the focused weapon, outfit, haircut or skill: what it looks like (`src/ui/looks.cpp`) | Square | Home |
 | explore sounds on/off (wall hum and pings; docs/navigation.md, Explore mode) | right stick down | L |
 | drop mark (then type its name; Enter saves, Escape cancels) | none | K |
 | delete the selected mark (press twice) | none | J |
@@ -158,7 +158,9 @@ already: one the game has seen go down must be seen let go. The modifiers themse
 
 In the mod's menus and text prompts the keyboard hook takes every key, and it runs before NVDA's. Caps Lock, Insert and whatever goes
 down with them are let through (`core::ReaderKeys`), there and past bound combinations and the jump assist's held key.
-While the menu waits for a key to bind, Insert is taken: it can be one. Ctrl and Shift alone stay the menu's.
+Ctrl and its combinations go through the menus too (`core::menu_lets_through`), for other programs' hotkeys such as OBS's; not
+with the keys the menu uses itself, not a combination bound to a command, nor anything while the menu waits for a key to bind.
+While the menu waits for a key to bind, Insert is taken: it can be one. Ctrl and Shift alone then stay the menu's.
 
 ## The player's own bindings
 

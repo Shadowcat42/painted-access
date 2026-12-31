@@ -2,6 +2,7 @@
 // navigation sounds may play.
 #pragma once
 #include <cstdint>
+#include <optional>
 
 #include "core/config.h"
 
@@ -76,6 +77,31 @@ private:
     QuietGate gate_;
     uint64_t free_ms_;
     bool lost_ = false;
+};
+
+// Whether a change of character is the player's own: it and their press of the switch button come close together.
+// Either can be seen first. The mod hears of the press once the game has finished with it, and may look at who the
+// character is in the middle of that.
+class OwnSwitch {
+public:
+    explicit OwnSwitch(uint64_t near_ms) : near_ms_(near_ms) {}
+    void pressed(uint64_t now) { pressed_ = now; }
+    // Who it is now; true once for each change of the player's own.
+    bool update(uint64_t now, int who) {
+        if (who_ && *who_ != who) changed_ = now;
+        who_ = who;
+        if (pressed_ && now - *pressed_ > near_ms_) pressed_.reset();
+        if (changed_ && now - *changed_ > near_ms_) changed_.reset();
+        if (!pressed_ || !changed_) return false;
+        pressed_.reset();
+        changed_.reset();
+        return true;
+    }
+
+private:
+    uint64_t near_ms_;
+    std::optional<int> who_;
+    std::optional<uint64_t> pressed_, changed_;
 };
 
 }  // namespace e33::core

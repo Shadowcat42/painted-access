@@ -73,6 +73,7 @@ add_library(e33core STATIC
     src/core/wav.cpp
     src/core/weapon_looks.cpp
     src/core/wardrobe_looks.cpp
+    src/core/skill_looks.cpp
 )
 target_include_directories(e33core PUBLIC src)
 
@@ -114,6 +115,7 @@ add_executable(e33core_tests
     tests/test_wav.cpp
     tests/test_weapon_looks.cpp
     tests/test_wardrobe_looks.cpp
+    tests/test_skill_looks.cpp
 )
 target_include_directories(e33core_tests PRIVATE third_party/doctest)
 target_link_libraries(e33core_tests PRIVATE e33core)
@@ -165,6 +167,7 @@ add_library(paintedaccess SHARED
     src/ui/boulders.cpp
     src/ui/volley.cpp
     src/ui/cutscenes.cpp
+    src/ui/switching.cpp
     src/ui/race.cpp
     src/ui/nav_route.cpp
     src/ui/ready_file.cpp

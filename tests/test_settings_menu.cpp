@@ -373,15 +373,18 @@ TEST_CASE("settings menu: assists start off, awareness cycles both ways") {
 
 TEST_CASE("settings menu: verbosity") {
     auto m = in_category(1);
-    CHECK(m.press(MenuKey::Up).speech == "Read skills and items every time you open them, off, 1 of 3");
+    CHECK(m.press(MenuKey::Up).speech == "Read skills and items every time you open them, off, 1 of 4");
     CHECK(m.press(MenuKey::Confirm).speech == "on");
     CHECK(m.config().repeat_skills);
-    CHECK(m.press(MenuKey::Down).speech == "Interaction prompts say what they're for, on, 2 of 3");
+    CHECK(m.press(MenuKey::Down).speech == "Interaction prompts say what they're for, on, 2 of 4");
     CHECK(m.press(MenuKey::Confirm).speech == "off");
     CHECK_FALSE(m.config().prompt_targets);
-    CHECK(m.press(MenuKey::Down).speech == "Sounds when a cutscene starts and ends, on, 3 of 3");
+    CHECK(m.press(MenuKey::Down).speech == "Sounds when a cutscene starts and ends, on, 3 of 4");
     CHECK(m.press(MenuKey::Confirm).speech == "off");
     CHECK_FALSE(m.config().cutscene_sounds);
+    CHECK(m.press(MenuKey::Down).speech == "Say who you switch to while exploring, on, 4 of 4");
+    CHECK(m.press(MenuKey::Confirm).speech == "off");
+    CHECK_FALSE(m.config().character_switch);
 }
 
 TEST_CASE("config text: assists read back the same") {
