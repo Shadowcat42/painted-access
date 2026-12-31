@@ -71,7 +71,8 @@ tools\publish-maps.ps1 -Publish   # uploads what changed
   mod couldn't use. It's uploaded after the maps it names.
 - The mod (`src/update/maps.cpp`, decisions in `src/core/map_list.cpp`) reads the list from
   `releases/download/maps/maps.txt`, compares it with `paintedaccess\maps`, and fetches what's missing or different: to a `.part` file,
-  put in place once its sum is right. One no longer listed is deleted. One made under rules this mod doesn't have is left alone
+  put in place once its sum is right (tried for 5 s, as a virus scanner may hold a new file; then once more after the rest, and
+  at the next start, without fetching it again). One no longer listed is deleted. One made under rules this mod doesn't have is left alone
   (`map_rules_fit`), so an older mod keeps the maps it can use.
 - `data\maps.txt` holds the answer: `wanted`, `asked` (the version it was given in), `when` (`before`: the game's window waits for
   them, or `playing`) and `complete` (all have come once). The installer writes it from its radio buttons, but not when the updater runs it silently. Without an answer, or after a no to an earlier version, the

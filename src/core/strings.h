@@ -977,13 +977,14 @@ inline std::string maps_downloading(size_t count, uint64_t bytes) {
     return std::format("Downloading {} map{}, {}", count, count == 1 ? "" : "s", megabytes(bytes));
 }
 inline std::string maps_percent(int value) { return std::format("downloading, {}", percent(value)); }  // the entry's state
-inline std::string maps_progress(int value, size_t done, size_t wanted) {
-    return std::format("Downloading maps, {}, {} of {} done", percent(value), done, wanted);
+// By size alone: the last dozen maps are tiny, and "97 percent, 57 of 68 done" sounded wrong (2026-12-30).
+inline std::string maps_progress(int value, uint64_t came, uint64_t all) {
+    return std::format("Downloading maps, {}, {} of {}", percent(value), ((came < all ? came : all) + 500'000) / 1'000'000, megabytes(all));
 }
 inline constexpr std::string_view maps_done = "Maps downloaded";
 inline constexpr std::string_view maps_up_to_date = "You have all the maps";
 inline std::string maps_failed(size_t count) {
-    return std::format("{} map{} couldn't be downloaded. The log says why.", count, count == 1 ? "" : "s");
+    return std::format("{} map{} couldn't be downloaded. The mod tries again when the game next starts.", count, count == 1 ? "" : "s");
 }
 inline constexpr std::string_view maps_no_list = "Couldn't check for maps. The log says why.";
 inline constexpr std::string_view maps_dev_build = "This is a development build, which doesn't download maps.";

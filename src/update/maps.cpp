@@ -37,7 +37,7 @@ std::atomic<bool> g_began{false};  // a download was begun before the game's win
 std::mutex g_say_mutex;            // the two below
 Say g_say;                         // null until speech works
 std::string g_unsaid;              // the last thing to say from before that
-std::atomic<size_t> g_here{0}, g_wanted{0};  // of the download going on
+std::atomic<size_t> g_here{0};  // of the download going on
 std::atomic<uint64_t> g_bytes{0}, g_all_bytes{0};
 
 std::string read_file(const std::filesystem::path& p) {
@@ -118,6 +118,17 @@ std::optional<core::MapPlan> look(int timeout_ms) {
     return plan;
 }
 
+// A virus scanner may hold a file open for a moment once it's written, and then it can't be renamed (error 32, one map of 68 in the
+// first real download, 2026-12-30). So it's tried for a while. 0 once it's in place, or the error.
+DWORD put_in_place(const std::filesystem::path& part, const std::filesystem::path& to) {
+    for (const auto t0 = GetTickCount64();; Sleep(100)) {
+        if (MoveFileExW(part.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) return 0;
+        const DWORD error = GetLastError();
+        const bool held = error == ERROR_SHARING_VIOLATION || error == ERROR_ACCESS_DENIED || error == ERROR_LOCK_VIOLATION;
+        if (!held || GetTickCount64() - t0 > 5000) return error;
+    }
+}
+
 bool fetch(const core::ListedMap& m) {
     const auto to = g_dir / L"maps" / m.file;
     auto part = to;
@@ -125,10 +136,17 @@ bool fetch(const core::ListedMap& m) {
     std::string got;
     std::string why;
     std::error_code ec;
-    if (const auto r = net::download(base_url() + "/" + m.file, part, got, kTimeoutMs, [](size_t n) { g_bytes += n; }); !r.ok) why = r.error;
-    else if (got != m.sha256) why = "it didn't match its checksum";
-    else if (!MoveFileExW(part.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) why = std::format("it could not be put in place (error {})", GetLastError());
-    if (why.empty()) return true;
+    if (std::filesystem::exists(part, ec)) got = net::sha256_of(part);  // whole, but it couldn't be put in place before
+    if (got != m.sha256) {
+        if (const auto r = net::download(base_url() + "/" + m.file, part, got, kTimeoutMs, [](size_t n) { g_bytes += n; }); !r.ok) why = r.error;
+        else if (got != m.sha256) why = "it didn't match its checksum";
+    }
+    if (why.empty()) {
+        const DWORD error = put_in_place(part, to);
+        if (!error) return true;
+        log::warn("maps: {} is here but could not be put in place (error {})", m.file, error);
+        return false;  // the part stays, for the next try
+    }
     log::warn("maps: {}: {}", m.file, why);
     std::filesystem::remove(part, ec);
     return false;
@@ -148,17 +166,17 @@ void run(bool asked) {
         std::filesystem::remove(g_dir / L"maps" / f, ec);
     }
     g_here = 0;
-    g_wanted = plan->fetch.size();
     g_bytes = 0;
     g_all_bytes = plan->bytes();
     uint64_t passed = 0;
     if (!plan->fetch.empty()) say(strings::maps_downloading(plan->fetch.size(), plan->bytes()));
-    size_t failed = 0, in_a_row = 0;
+    size_t in_a_row = 0;
+    std::vector<core::ListedMap> again;
     for (const auto& m : plan->fetch) {
         g_bytes = passed;  // whatever came of the one before
         passed += m.bytes;
         if (in_a_row == 3) {  // the connection is gone: no use waiting for each
-            ++failed;
+            again.push_back(m);
             continue;
         }
         if (fetch(m)) {
@@ -166,15 +184,26 @@ void run(bool asked) {
             in_a_row = 0;
             if (g_changed) g_changed();
         } else {
-            ++failed;
+            again.push_back(m);
             ++in_a_row;
         }
     }
+    g_bytes = passed;
+    // Those that failed once more, unless there's no connection.
+    size_t failed = 0;
+    for (const auto& m : again) {
+        if (in_a_row < 3 && fetch(m)) {
+            ++g_here;
+            if (g_changed) g_changed();
+        } else {
+            ++failed;
+        }
+    }
     log::info("maps: {} fetched, {} failed", g_here.load(), failed);
-    if (!failed) {
+    {
         const std::lock_guard lock(g_mutex);
-        if (!g_answer.complete) {
-            g_answer.complete = true;
+        if (g_answer.complete != (failed == 0)) {  // not complete: the next start fetches the rest, whatever the update check says
+            g_answer.complete = failed == 0;
             save();
         }
     }
@@ -233,7 +262,7 @@ bool ask(bool may_ask, int timeout_ms, const std::function<bool()>& claim) {
     d.percent = [] { return progress().value_or(0); };
     d.status = [] {
         const auto p = progress();
-        return p ? strings::maps_progress(*p, g_here, g_wanted) : std::string(strings::maps_checking);
+        return p ? strings::maps_progress(*p, g_bytes, g_all_bytes) : std::string(strings::maps_checking);
     };
     switch (dialog::maps(strings::maps_question(plan->bytes()), chosen, d)) {
         case dialog::MapChoice::Waited: log::info("maps: waited for"); break;
@@ -265,7 +294,7 @@ std::string fetch_now(Say to) {
     if (local_build()) return std::string(strings::maps_dev_build);
     if (g_busy.exchange(true)) {
         const auto p = progress();
-        return p ? strings::maps_progress(*p, g_here, g_wanted) : std::string(strings::maps_checking);
+        return p ? strings::maps_progress(*p, g_bytes, g_all_bytes) : std::string(strings::maps_checking);
     }
     answer(true, false);
     run_apart(true);
