@@ -69,4 +69,14 @@ private:
     std::array<bool, 256> through_{};
 };
 
+// Keys the mod's menus leave to other programs (a recorder's Ctrl+F9): Ctrl, and whatever goes down with it. `mods`: those
+// held. The menu keeps the keys it uses itself (arrows, Enter, Delete, Backspace), which would also move the game's menus,
+// a command's combination (`bound`), and everything while it waits for a key to bind.
+constexpr bool menu_lets_through(int vk, int mods, bool bound, bool capturing) {
+    if (capturing || bound) return false;
+    if (vk == 0x11 || vk == 0xA2 || vk == 0xA3) return true;
+    const bool menus_own = (vk >= 0x25 && vk <= 0x28) || vk == 0x0D || vk == 0x2E || vk == 0x08;
+    return (mods & kKeyCtrl) && !menus_own;
+}
+
 }  // namespace e33::core

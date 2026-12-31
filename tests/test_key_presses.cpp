@@ -80,3 +80,20 @@ TEST_CASE("the screen reader's keys go through the mod's menus") {
     CHECK(r.pass(caps, true, true));
     CHECK(r.pass(t, true, true));
 }
+
+TEST_CASE("other programs' Ctrl hotkeys go through the mod's menus") {
+    constexpr int f9 = 0x78, escape = 0x1B, shift = 0xA0, up = 0x26, enter = 0x0D, del = 0x2E, backspace = 0x08;
+    for (const int ctrl : {0x11, 0xA2, 0xA3}) {
+        CHECK(menu_lets_through(ctrl, 0, false, false));
+        CHECK(!menu_lets_through(ctrl, 0, false, true));
+    }
+    for (const int key : {f9, int{'R'}, int{'1'}, escape, shift}) {
+        CHECK(menu_lets_through(key, kKeyCtrl, false, false));
+        CHECK(menu_lets_through(key, kKeyCtrl | kKeyShift, false, false));
+        CHECK(!menu_lets_through(key, 0, false, false));          // the menu's
+        CHECK(!menu_lets_through(key, kKeyShift, false, false));
+        CHECK(!menu_lets_through(key, kKeyCtrl, true, false));    // a command's
+        CHECK(!menu_lets_through(key, kKeyCtrl, false, true));    // being bound
+    }
+    for (const int key : {up, enter, del, backspace}) CHECK(!menu_lets_through(key, kKeyCtrl, false, false));
+}

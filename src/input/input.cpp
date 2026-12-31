@@ -531,7 +531,8 @@ LRESULT CALLBACK keyboard_hook(int code, WPARAM wparam, LPARAM lparam) {
             else if (g_menu_on.load() && vk >= VK_LEFT && vk <= VK_DOWN) push_menu({false, Button{}, static_cast<int>(vk)});
             return 1;
         }
-        if (down && !passes && !reader && g_menu_on.load() && game_in_front()) {
+        if (down && !passes && !reader && g_menu_on.load() && game_in_front() &&
+            !core::menu_lets_through(static_cast<int>(vk), held_mods(), bound_combination(vk), g_key_capture.load())) {
             g_key_blocked[vk] = true;
             speech::note_input(true);
             push_menu({false, Button{}, static_cast<int>(vk), false, typed_char(k), held_mods()});
