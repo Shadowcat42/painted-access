@@ -4,6 +4,8 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+## 0.3.0 (2026-12-30)
+
 ### Ready-made maps
 
 You can now download maps of the game's levels, so guide and autowalk find routes much faster. These are optional, but highly recommended. The mod asks about them when the game starts, and you can also get them later: Download ready-made maps, in the Updates category of the mod's settings.
