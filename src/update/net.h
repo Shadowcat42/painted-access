@@ -4,6 +4,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -17,7 +18,11 @@ struct Result {
 
 // The whole body as bytes. `timeout_ms` bounds each step (resolve, connect, send, receive).
 Result get(std::string_view url, std::string& body, int timeout_ms);
-// Saves the body to `path` (overwritten), and its SHA-256 as lowercase hex in `sha256`.
-Result download(std::string_view url, const std::filesystem::path& path, std::string& sha256, int timeout_ms);
+// Saves the body to `path` (overwritten), and its SHA-256 as lowercase hex in `sha256`. `came` hears of each piece's size.
+Result download(std::string_view url, const std::filesystem::path& path, std::string& sha256, int timeout_ms,
+                const std::function<void(size_t)>& came = {});
+
+// A file's SHA-256 as lowercase hex, empty if it can't be read.
+std::string sha256_of(const std::filesystem::path& path);
 
 }  // namespace e33::update::net

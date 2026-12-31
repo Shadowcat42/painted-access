@@ -17,6 +17,8 @@
 #include "log.h"
 #include "speech/speech.h"
 #include "ui/ui.h"
+#include "ui/modules.h"
+#include "update/maps.h"
 #include "update/update.h"
 #include "version.h"
 
@@ -180,6 +182,7 @@ DWORD WINAPI main_thread(LPVOID) {
     log::init(dir / L"paintedaccess.log");
     log::info("Painted Access starting; mod folder {}", dir.string());
     const core::Config config = load_config(dir);
+    update::maps::init(dir, ui::route::maps_changed);
     // Before anything else: an update is offered before the game opens its window, and also on a
     // game build the mod doesn't know (that's when a mod update matters most).
     update::start(dir, config.update_check);
@@ -226,6 +229,7 @@ DWORD WINAPI main_thread(LPVOID) {
         speech::speak(strings::engine_failed, speech::Kind::Urgent);
     }
 
+    update::maps::start(config.update_check, [](const std::string& said) { speech::speak(said, speech::Kind::Event); });
     if (HANDLE t = CreateThread(nullptr, 0, watch_foreground, nullptr, 0, nullptr)) CloseHandle(t);
     bring_game_to_front();
 

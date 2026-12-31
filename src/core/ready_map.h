@@ -3,8 +3,11 @@
 // step and jump, and the solid things it was made from with the ground each one bears on. It lies under the map made in play
 // (NavGrid::set_ready): wherever the level turns out to differ, that ground is forgotten here and looked at in the game.
 
+#include <cmath>
 #include <cstdint>
+#include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -28,6 +31,33 @@ uint64_t fact_key(Fact kind, const P3& a, const P3& b, double r = 0, double h = 
 // Not for how a way is searched, walked or spoken, nor for a check asked in a new way (that's then asked in the game). Then make
 // the maps again. A test (test_ready.cpp) notices many such changes in navgrid.cpp, not all.
 constexpr uint32_t kMapRules = 1;
+
+// Which maps still hold after kMapRules was raised. Where a change can only touch some levels (a kind of thing only they have), name
+// those in kLevelRules with the new number, and only their maps are made again. Where it can touch any, raise kOldestMapRules too.
+struct LevelRules {
+    std::string_view level;
+    uint32_t since = 0;  // older maps of it are out of date
+};
+constexpr uint32_t kOldestMapRules = 1;
+inline constexpr std::span<const LevelRules> kLevelRules{};  // none yet
+// A map of this level made under these rules can be used. Not one from a newer mod either.
+inline bool map_rules_fit(std::string_view level, uint32_t rules, uint32_t oldest = kOldestMapRules, uint32_t newest = kMapRules,
+                          std::span<const LevelRules> raised = kLevelRules) {
+    for (const auto& r : raised) {
+        if (r.level == level && r.since > oldest) oldest = r.since;
+    }
+    return rules >= oldest && rules <= newest;
+}
+
+// A level the story rebuilds has a map for each state of it, in a file of its own: "<level>.<state>.map". Which state it's in is
+// told by the level's data layers, the parts the story switches on and off.
+struct MapState {
+    std::string_view level, name;
+    std::vector<std::string_view> on, off;  // these layers all active, and none of these
+};
+bool map_by_state(std::string_view level);  // this level's map depends on its state
+// The state the level is in, by which of its layers are active: null where none fits, and then it has no map.
+const MapState* map_state(std::string_view level, const std::function<bool(std::string_view layer)>& active);
 
 class ReadyMap {
 public:
@@ -63,10 +93,21 @@ public:
         bool unsure = false;  // Link::unsure
     };
     std::vector<Way> ways;
-    // The height of the level's empty edges (sea bed), left out of the map: 0 if it has none. Ground at it with no column
-    // here isn't worth a search.
-    double bare = 0;
-    bool left_out(uint64_t column_key, double z) const { return bare != 0 && z > bare - 1 && z < bare + 1 && !column(column_key); }
+    // The heights of the level's empty edges (sea bed) and of the huge level sheets that only stand for sea, cloud or cloth: ground
+    // left out of the map where nothing is near. Ground at one with no column here isn't worth a search.
+    std::vector<double> bare;
+    // Where the map ends though the ground goes on: the places its making stopped at, outside what's near anything. By column
+    // (add_border, settle).
+    void add_border(uint64_t column_key, double z) { border_.push_back({column_key, static_cast<float>(std::round(z))}); }
+    bool has_border() const { return !border_.empty(); }
+    bool left_out(uint64_t column_key, double z) const { return (is_bare(z, 1) && !column(column_key)) || on_border(column_key, z); }
+    bool on_border(uint64_t column_key, double z) const;
+    bool is_bare(double z, double within) const {
+        for (double b : bare) {
+            if (z > b - within && z < b + within) return true;
+        }
+        return false;
+    }
     static uint64_t patch_at(double x, double y);
     static std::pair<int, int> patch_xy(uint64_t patch) { return {static_cast<int32_t>(patch >> 32), static_cast<int32_t>(patch & 0xFFFFFFFF)}; }
 
@@ -79,6 +120,7 @@ public:
     void settle();
 
     const Column* column(uint64_t key) const;
+    const std::vector<Column>& columns() const { return columns_; }
     int edge(uint64_t a, uint64_t b, uint8_t kind) const;  // -1 not known
     const NavGrid::Try* tried(uint64_t a, uint64_t b, bool pillar) const;
     const float* fact(uint64_t key) const;
@@ -92,6 +134,7 @@ public:
 
 private:
     std::vector<Column> columns_;  // by key
+    std::vector<std::pair<uint64_t, float>> border_;  // by key
     std::unordered_map<uint64_t, uint32_t> at_;
     // A step in 8 bytes: both heights (20 bits each), how many columns over (6 and 6), kind, clear. By column, then value.
     std::vector<std::pair<uint64_t, uint64_t>> loose_;  // column, step: until settle()

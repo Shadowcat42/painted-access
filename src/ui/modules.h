@@ -11,6 +11,7 @@
 
 #include "core/config.h"
 #include "core/explore.h"
+#include "core/explored.h"
 #include "core/riding.h"
 #include "core/ways.h"
 #include "speech/speech.h"
@@ -234,7 +235,6 @@ void on_platform(Obj platform);  // a jellyfish set off or stopped: its invisibl
 std::string_view ride_name(Obj platform);  // a platform the player rides, by what it looks like
 void shut_at(const engine::Vec3& at);  // a way through there closed: walked ground no longer counts
 void log_where(std::string_view what);
-void set_spots_path(const std::filesystem::path& p);  // paintedaccess_spots.txt: places to log the real collision at
   // a log line: `what`, with where the player's feet are and whether in the air
 // Whether the player can walk to something from here, from the mod's survey of all the ground around.
 // Unknown until the survey has been there. Shut: only through a closed door.
@@ -256,6 +256,7 @@ void frame();
 void on_screen_activated(Obj screen, bool stops_walking);
 void on_fall_kill();
 void toggle_ledge_guard();
+void maps_changed();  // a ready-made map has arrived: the level's is looked for again if it has none (any thread)
 void play_glossary_cue(size_t index);  // a sound from the glossary (strings::cue_names order)
 // The yaw the game's movement follows, degrees. BP_jRPG_Character_World's Forward/RightMovementAction
 // move along GetAimingRotation's yaw, except while UseCachedAimingRotationForInputs is set: a camera
@@ -340,10 +341,17 @@ struct WaysOn {
     std::vector<One> ways;
 };
 void want_ways();
+// The ground of the latest survey, big or for the ways on, once for each: for the unexplored spots. It's read from the
+// survey over several ticks, so nullopt until that's done.
+std::optional<core::Explored::Look> take_ground();
+// A look like that from somewhere else: an unexplored spot. Only without a ready-made map, whose big survey is soon done, and
+// with no route on; look_from_free says whether one can begin.
+bool look_from_free();
+void look_from(const engine::Vec3& at);
 const WaysOn* ways_on();  // null until known, and once they no longer hold
 // Guide to a fixed point (a mark) rather than an actor. On arrival, autowalk turns the camera to
 // `face_yaw` if given.
-void start_point(engine::Vec3 at, std::string name, bool walk, std::optional<double> face_yaw);
+void start_point(engine::Vec3 at, std::string name, bool walk, std::optional<double> face_yaw, bool unexplored = false);
 }  // namespace route
 
 // Explore mode: the wall hum and the pings for things nearby, while walking freely. (explore.cpp)
@@ -371,6 +379,17 @@ std::string flag_label(Obj flag);   // "Sanctuary Maze, expedition flag"; the na
 void where_am_i();
 void frame();  // every engine tick; runs at about 4 Hz
 }  // namespace places
+
+// Where the player hasn't been yet in this level, kept for each save. (unexplored.cpp)
+namespace unexplored {
+void set_folder(const std::filesystem::path& folder);
+void frame();                                              // every engine tick; runs at about 4 Hz
+void walked(const engine::Vec3& feet);                     // the player walks here
+bool kept();                                               // false where no record is kept: the world map, the camp
+const std::vector<core::Explored::Spot>& spots();          // the hidden ones too
+bool explored(const engine::Vec3& spot);                    // no spot there any more: the player has been, or it was nothing
+std::optional<bool> hide(const engine::Vec3& at);          // the spot there, or no longer: which it is now
+}  // namespace unexplored
 
 // Boulders falling down a wall the player climbs: each one's lane and how soon it's there. (boulders.cpp)
 namespace boulders {
@@ -453,7 +472,7 @@ void speak();
 namespace rest_point {
 void on_activated(Obj screen);
 void before_focus();  // focus is about to be read: the title comes first
-void tick();          // says what changed (resting, healing)
+void tick();          // Expedition Status as it opens; what changed (resting, healing)
 std::string to_spend(Obj menu);  // "Chroma Elixirs 3 / 5"
 std::vector<review::Section> sections(Obj menu);
 }  // namespace rest_point
@@ -606,6 +625,7 @@ std::string for_pad(Deed d);                     // the same, named: also "left 
 std::string for_deed(Deed d);                    // for the device the game shows prompts for
 void tick();                                     // tells the input layer about them
 int interact_key();                              // the keyboard's virtual key for it; 0 if it's on none
+void watch_action(std::string_view action);      // input::watch_button for its button and key
 Obj input_subsystem();                           // EnhancedInputLocalPlayerSubsystem; none until the title screen has been up
 Obj live_action(std::string_view action);        // the input action, if a context that's on now has it
 std::string key_words(std::string_view engine_key);  // any key: "Square", "Space Bar"; empty for None

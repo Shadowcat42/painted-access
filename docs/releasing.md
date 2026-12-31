@@ -57,6 +57,32 @@ tools\build.ps1 -Version 0.2.0
 tools\package.ps1 -Version 0.2.0
 ```
 
+## The ready-made maps
+
+They're in a GitHub release of their own, tagged `maps`, so they change (or go away) without a new version of the mod, and one
+map can be replaced alone. Not published without the user's word.
+
+```powershell
+tools\publish-maps.ps1            # gathers and checks them in out-maps\, and says what would be uploaded
+tools\publish-maps.ps1 -Publish   # uploads what changed
+```
+
+- `maps.txt` in that release lists each: SHA-256, bytes, rules number, file name. `maps_tool list` writes it, and refuses a map the
+  mod couldn't use. It's uploaded after the maps it names.
+- The mod (`src/update/maps.cpp`, decisions in `src/core/map_list.cpp`) reads the list from
+  `releases/download/maps/maps.txt`, compares it with `paintedaccess\maps`, and fetches what's missing or different: to a `.part` file,
+  put in place once its sum is right. One no longer listed is deleted. One made under rules this mod doesn't have is left alone
+  (`map_rules_fit`), so an older mod keeps the maps it can use.
+- `data\maps.txt` holds the answer: `wanted`, `asked` (the version it was given in), `when` (`before`: the game's window waits for
+  them, or `playing`) and `complete` (all have come once). The installer writes it from its radio buttons, but not when the updater runs it silently. Without an answer, or after a no to an earlier version, the
+  mod asks before the game's window opens, in the same hold as the update check. With `check = false` it doesn't ask, and only
+  fetches until the maps have all come once. `maps_tool ask <address> <folder> <wait|cut|play|no>` presses that button in the mod's
+  own window, on a desktop nobody sees; without a button named, the window opens for you.
+- A map that arrives while its level is loaded is taken up if the level had none (`route::maps_changed`).
+- A local build (`0.0.0-dev`) never fetches: `dev/build.ps1 -Deploy` puts in the maps made here. To try it all the same, put an address in
+  `paintedaccess-maps-source.txt` in the mod's folder. Without the game: `maps_tool get <address> <folder>`.
+- A new kind of map file (`kMagic`) needs a higher rules number as well, or older mods would fetch files they can't read.
+
 ## How the updater works
 
 `src/update/` with its decisions in `src/core/update.cpp` (unit-tested):
@@ -66,7 +92,7 @@ tools\package.ps1 -Version 0.2.0
   game's first window waits for the answer, at most 5 seconds unless the dialog is open.
 - If a newer stable release is out (and not skipped), a Win32 dialog shows every newer release's
   notes. Update downloads the installer to `%TEMP%`, checks its SHA-256 against `SHA256SUMS.txt`,
-  records `installing = <version>` in `paintedaccess-update.txt`, starts a hidden PowerShell helper,
+  records `installing = <version>` in `data\update.txt`, starts a hidden PowerShell helper,
   and ends the game process. The helper waits for the game to exit, runs the installer elevated
   with `/VERYSILENT /DIR=<game folder> /LOG=paintedaccess-install.log`, deletes it, and starts the
   game again (through Steam when Steam started it).

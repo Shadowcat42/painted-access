@@ -185,6 +185,9 @@ whether every active buff (passives from pictos?) is actually shown on the HUD.
 - Caveat: this is from the class layouts. A text bound inside a nested widget wouldn't show
   there, but none of the nested health-bar widgets has an HP text either.
 
+- **Shields:** `WBP_CharacterHealthBar` shows an icon for each shield point and recolours the bar while there are any (read from its
+  script, 2026-12-30). So the target line says "Shield N" after the health, as the review lines do.
+
 ## Damage, break bar, statuses (2026-12-08, mime fight)
 
 - **Damage numbers:** WBP_HUD_DamageFeedback pops up from BP_jRPG_Character_Battle_Base

@@ -72,6 +72,8 @@ constexpr std::array<CommandDefault, kCommandCount> kCommands{{
     {"describe", Button::Square, "home", CommandContext::Menu},
     // The map_travel assist: to the selected entrance on the world map (nav.cpp).
     {"travel", Chord{Button::DpadRight, true}, "b", CommandContext::World},
+    // The nearest place in the level not walked to yet (unexplored.cpp).
+    {"unexplored", Chord{Button::DpadLeft, true}, "shift+n", CommandContext::World},
 }};
 
 // Ini ids. Xbox names are accepted as aliases for the same positions.

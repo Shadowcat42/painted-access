@@ -243,7 +243,7 @@ TEST_CASE("config text: what the menu writes reads back the same") {
     c.nav.directions = DirectionWords::Compass;
     c.pad[idx(Command::DropMark)] = Button::RStickDown;
     c.pad[idx(Command::Explore)].reset();  // right stick down's default
-    c.pad[idx(Command::Help)] = Chord(Button::DpadLeft, true);
+    c.pad[idx(Command::Help)] = Chord(Button::DpadUp, true);
     c.read_dialogue = false;
     c.keys[idx(Command::Settings)] = 'Y';
     const Config r = parse_config(config_text(c));
@@ -418,16 +418,32 @@ TEST_CASE("config text: assists read back the same") {
 
 TEST_CASE("settings menu: update check") {
     auto m = in_category(9);  // Updates
-    CHECK(m.press(MenuKey::Up).speech == "Check for updates when the game starts, on, 1 of 2");
+    CHECK(m.press(MenuKey::Up).speech == "Check for updates when the game starts, on, 1 of 3");
     const auto r = m.press(MenuKey::Confirm);
     CHECK(r.changed);
     CHECK_FALSE(r.check_updates);
     CHECK_FALSE(m.config().update_check);
-    CHECK(m.press(MenuKey::Down).speech == "Check for updates now, 2 of 2");
+    CHECK(m.press(MenuKey::Down).speech == "Check for updates now, 2 of 3");
     const auto now = m.press(MenuKey::Confirm);
     CHECK(now.check_updates);
     CHECK_FALSE(now.changed);
     CHECK_FALSE(m.press(MenuKey::Right).check_updates);  // only Confirm starts it
+    CHECK(m.press(MenuKey::Down).speech == "Download ready-made maps, 3 of 3");
+    CHECK_FALSE(m.press(MenuKey::Right).download_maps);
+    CHECK(m.press(MenuKey::Confirm).download_maps);
+    // The download's progress, on its entry.
+    CHECK(m.map_download(0, 1000).empty());
+    CHECK(m.map_download(9, 9000).empty());
+    CHECK(m.map_download(12, 9100) == "12 percent");
+    CHECK(m.map_download(25, 11000).empty());  // too soon
+    CHECK(m.map_download(41, 12200) == "41 percent");
+    m.press(MenuKey::Up);
+    CHECK(m.map_download(60, 20000).empty());
+    CHECK(m.press(MenuKey::Down).speech == "Download ready-made maps, downloading, 60 percent, 3 of 3");
+    CHECK(m.map_download(61, 30000).empty());
+    CHECK(m.map_download(std::nullopt, 40000).empty());
+    m.press(MenuKey::Up);
+    CHECK(m.press(MenuKey::Down).speech == "Download ready-made maps, 3 of 3");
     CHECK_FALSE(parse_config(config_text(m.config())).update_check);
     CHECK(parse_config("[updates]\ncheck = true\n").update_check);
 }

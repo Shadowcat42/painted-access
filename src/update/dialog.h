@@ -19,4 +19,16 @@ Choice show(const std::string& info, const std::string& changelog, std::function
 // A message box with an OK button. Returns when it's closed.
 void tell(const std::string& text);
 
+// The ready-made maps: wait for them, download while playing, or not now.
+enum class MapChoice { Waited, WhilePlaying, No };
+struct MapDownload {
+    std::function<void()> begin;            // starts it, away from this thread
+    std::function<bool()> busy;             // it's still going
+    std::function<int()> percent;
+    std::function<std::string()> status;
+};
+// With "Download, then start the game" the window shows the progress and closes itself at the end (Waited); a button leaves it
+// sooner (WhilePlaying). `at_once`: that was chosen before (the installer), so nothing is asked.
+MapChoice maps(const std::string& text, bool at_once, const MapDownload& download);
+
 }  // namespace e33::update::dialog

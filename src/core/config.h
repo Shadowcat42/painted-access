@@ -50,6 +50,7 @@ enum class Command : uint8_t {
     WhereAmI,
     Describe,
     Travel,
+    Unexplored,
     Count
 };
 

@@ -704,7 +704,7 @@ the Climbable channel, as in the game.
     (ALS sets 20; read from the movement component) that the body may stand over an edge, plus
     `takeoff_early` (30 cm: autowalk presses jump once the floor ends that close ahead; it was 45).
     The rocks: 500 cm by the centres, 420 cm edge to edge, 463 cm of reach.
-- **The probe** (`paintedaccess_spots.txt` in the mod's folder, lines "x y label"): once per game, each spot within
+- **The probe** (removed 2026-12-30, the ready-made maps' live comparison does this now; it read `paintedaccess_spots.txt` in the mod's folder, lines "x y label"): once per game, each spot within
   80 m gets the game's own collision logged, every surface down from 20 m above the feet, with what it
   belongs to and whether it's climbable. The copy's view of the same spots (`sim.exe 31`) and
   `spots_compare.py` check one against the other. A trace starting inside something hits it again every
@@ -832,7 +832,7 @@ z 960, 1260 and 1660. The map knew them as solid, so guide ended at the rock und
 ### Numbers for shared names (2026-12-25, not tried in the game yet)
 
 With the subtitles' names many people in Gestral Village are just "Gestral". Those who share a name get a number, "Gestral 3",
-which stays theirs in every session (`core::NameNumbers`, by `lasting_id`; `paintedaccess_numbers.txt`). They're given when
+which stays theirs in every session (`core::NameNumbers`, by `lasting_id`; `data\numbers.txt`). They're given when
 the scanner first lists a level, nearest first, and later ones get the next free number. Where the game has numbered names of its
 own ("Gestral Kid 1"), the mod's is said as "Gestral Kid, number 2". A name only counts as shared once two with it are there at the
 same time: camp keeps each character as several actors, one for each scene.
@@ -846,6 +846,22 @@ speaks from the script of `DialogueToPlay` (`engine::script_objects`: the engine
 mentions, at an offset taken from the engine's source and seen to work in Gestral Village). One speaker besides the party: that name,
 unless their own says more (`core::talker_name`). The log has `speakers of ...` for each conversation; "none found" for all
 means the offset is wrong, and the old names are used.
+
+**Not for spots with nobody there (2026-12-30, built, not tried in the game).** Bins, doors, paintings and crowds that start a
+conversation are children of `BP_NPC_Dialogue_Empty_C`, a talking character with no body. They went by whoever speaks once
+they're used, which was wrong (Lumière's furniture was "Gustave") or gave away what's found there (the bin, the hotel). Now each
+has a plain name of its own in `strings::talk_spots`, which also says whether it's a thing (Objects, and the thing sound) or
+people. It goes by the conversation (`DialogueToPlay`), as one class can serve two things: `BP_jRPG_NPC_Gate` is a gate in one
+level and a cake in another. Spots of the same name get numbers, as people do. They're only listed while `talks()` says so. The
+names come from the level data (what stands beside each, what's said), not from seeing them; Osquio's is a guess. The masks are
+not told apart: which is which is the puzzle. One not in the list goes by its class's name (`unnamed_spot`). Two have no reach
+(Tisseur, Esquie's poem): the game starts them itself, so they're never listed. All 199 talking classes were
+read from the game files: no class with a body has this parent. The plain `BP_NPC_Dialogue_Empty_C` itself is not taken for one
+unless its conversation is in the list: the Gestral Gambler is one, put where he stands, and still goes by the conversation. Gustave's data is `DA_Noah_DialogCharacter`; it now counts as the party's.
+
+Lumière's bin with something in it is the same model as the seven others (`SM_Bin_01`), but has a pale blue `SpotLight` in it,
+pointing up, 1 m of reach; no other bin has a light of its own. So it can be told apart by sight, and the user chose to keep
+"Trashcan" for it and "Trashcan Useless" for the others.
 
 ### People with nothing to say (2026-12-25, not tried in the game yet)
 
@@ -921,6 +937,11 @@ air while the stick is held (`FallingTraceSettings`, measured from the feet then
 (`climb_max`); auto-walk already jumps and holds the stick towards the ledge. From 01a's top it's
 a 1.5 m run jump up 63 cm onto 01e. The 3 cm margin on the jump-climb is thin: if it fails in
 play, that's where to look.
+
+**It did (2026-12-30).** By the plaza's chest a ledge of 260 cm was tried again and again. In the logs the feet go up 93-99 cm in a
+jump, not 113, and every climb over 250 failed (260, 264, 273); 01a's own was 249 from where it's taken. `climb_max` now counts 88%
+of the apex: 250 cm. It's asked as a way is searched, so the ready-made maps hold as they are (`kMapRules` unchanged). Offline
+(`assets/levels/leftover/ledge.cpp`) all 34 mapped levels, act 1 of Lumière too, reach the same places and things as before.
 
 **Fifth session:** the jump-climb onto 01a worked all three times (`mantle: jump pressed (1),
 249 cm up to go`, then on top). The run jump on to 01e didn't: at 350 cm/s, diagonally towards
@@ -1223,7 +1244,7 @@ settings menu. Marks are the scanner's last category, Marks (this level's, neare
 Everything), so next/previous item, where is it, guide and autowalk work on them. Autowalk arriving
 at a mark turns the camera to the yaw it was dropped with (`faced the mark: yaw N`). Rename mark (H)
 and delete mark (J, press twice within 2 s) act on the selected mark. Saved to
-`paintedaccess_marks.txt` in the mod's folder, one tab-separated line per mark (level, x, y, z, yaw,
+`data\marks.txt` in the mod's folder, one tab-separated line per mark (level, x, y, z, yaw,
 name), rewritten on each change; `[marks] added / renamed / deleted` in the log.
 
 **Hidden (2026-12-25, the user's idea; not tried in the game yet).** About 80 gestrals in their village can be talked to,
@@ -1237,7 +1258,7 @@ at any distance. The next item after hiding is the one that followed.
   makes as it runs (companions) is numbered anew each time and "can't be hidden"; nor can enemies, story triggers,
   places and marks.
 - Far off, its actor may not be loaded: where it was when hidden is used then (`Item::place`, "hidden:" and the id).
-- `paintedaccess_hidden.txt` in the mod's folder; `[hidden] hid / unhid` in the log.
+- `data\hidden.txt` in the mod's folder; `[hidden] hid / unhid` in the log.
 
 Settings (`[navigation]`): `explore` (on at start; off by default until tested), and one switch per
 kind: `explore_walls`, `explore_things` (loot and objects), `explore_people`, `explore_exits`,
@@ -1258,7 +1279,7 @@ flags: a flag's `SpawnPointTag` has a name in `SubAreas` of the level's row in t
 A flag is used once its tag is in the game instance's `UnlockedSpawnPoints` for the level. Its
 `Activated` is something else: whether the pole is shown. Only a used flag is named, since the player
 learns the name from its menu. Since 2026-12-30 (not played) positions are
-kept in `paintedaccess_places.txt`, over reloads and sessions: the game loads levels in parts, and used flags were missing for
+kept in `data\places.txt`, over reloads and sessions: the game loads levels in parts, and used flags were missing for
 minutes (Stone Wave Cliffs, 2026-12-29: 3 of 6 at first). A used flag the mod hasn't been near since then still isn't known. A
 kept flag is listed only if the save being played has used it; exits are kept for all saves alike. An exit is known once in sight
 within 50 m or named by the scanner, and is then in Exits at any distance.
@@ -1292,6 +1313,40 @@ Offline, against a player's written walkthrough of the Sanctuary Maze: the forks
 ground were found, except the shallow chest alcove in the Attack Lifesteal cave. The flower field's edge
 gives 5-6 ways, too many. The Manor gave no false forks; Flying Waters had a few narrow ways that are
 probably false.
+
+### Not explored yet (2026-12-30, played in the Sanctuary the same day)
+
+`src/core/explored.*` (tested), `src/ui/unexplored.cpp` (the record), `next_unexplored` in `nav.cpp` (the command), `ground_frame`
+in `nav_route.cpp` (reads the surveys). The command selects the nearest place in the level the player hasn't been to, like the
+objective command; where is it, guide, autowalk and hide then work on it. The user's design: works with no ready-made map.
+
+- **Kept:** a point for each 5 m square walked on foot, and the open spots; nothing else. About 5 KB for the Sanctuary walk. A file
+  per level in `paintedaccess\explored\slot N`, written every 15 s and on leaving. `N` is the save manager's `SelectedSlot` + 1. A new
+  game sets the game instance's `TimePlayed` to 0 and a new game plus raises `FinishedGameCount` (from the scripts): then the
+  record starts again (`playthrough.txt`, `core::Playthrough`), and the old one is kept as `slot N before`.
+- **Spots:** after each survey, the big one and the short one for the ways on (which now runs wherever the player walks), all ground
+  within 35 m on foot of walked ground is sorted into squares of 15 m, each joined piece of ground in one apart. One never walked
+  in is unexplored; those side by side are one spot. A jump, drop, climb or rope counts as 3 m, so the ground past it is seen.
+- **Left out:** pieces under 18 m2, ways seen to end within 12 m, ground within 12 m of an exit or 30 m of a hidden spot.
+- A look that doesn't reach a spot leaves it, so far ones last between sessions. One the player picked doesn't move.
+- **Painted boulders** seen within 20 m are spots too, until they're gone. Shut doors are looked past ("behind a closed door").
+- **Looked at again** (`Explored::to_check`, `spot_frame`), without a ready-made map only: the short look that finds a spot sees the start
+  of it, and the big survey that would see it to its end took 142 s in Lumière, finished once in ten minutes, and took 11 of 21 spots
+  off. So each spot within 80 m gets a short look from where it is, one at a time, every other turn at most, never with a route on,
+  and again only once some 20 m more are walked near it. Lumière's walk replayed without its map, short looks only: 18 spots before,
+  12 after, 11 with the map; 126 such looks, 60 ms each. Sanctuary 15 and 14, Esquie's Nest 3 and 3, Yellow Harvest 25 and 25. Not
+  played. Log: `[explored] a look from the spot at`.
+- **Hidden spots** are in the scanner's Hidden category, and the hide command there brings one back (the user hid one by a flag
+  and couldn't find it again, 2026-12-30).
+- **Done early:** a spot is explored once the player is in its ground, up to some metres short of it. Guide and autowalk to it then
+  end ("Spot explored", or "Arrived" within 3 m), and where is it, guide and autowalk say so of a selected one.
+- **Presses in a row** go on to the next nearest within 8 s, but after next or previous item or category, or the objective, the
+  nearest comes first again.
+- Not on the world map, not in the camp, not while riding. No count and no percentage: the user's call.
+- Offline (`assets/levels/leftover/play.cpp`: logged walks on the exact copies with this code): Sanctuary 12 spots, Esquie's Nest 4,
+  the same with and without its map; Yellow Harvest 24 without (part of the walk) and 28 with; Stone Wave Cliffs no spots out on
+  the sea bed without its map, short looks only (big ones took too long on the copy). A big look sorts in 40-280 ms, on its own thread.
+- Log: `[explored]`, and `[nav] unexplored: ...` with the nearest 12 at each press.
 
 ### Explore mode: test checklist
 
@@ -1711,9 +1766,10 @@ now looks further off first (not played yet). It snags for 4 s at the mouth of t
 itself; left as it is.
 
 **The rules number** (2026-12-30, format `PAMAP004`): a map says which rules its ground and steps were judged by (`kMapRules` in
-`src/core/ready_map.h`, now 1; the comment there says what raises it). A map with another number isn't used and the log says so
-("isn't used, it's out of date"); the ground is then looked at in the game, as in a level without one. Nothing is spoken yet: there's
-nowhere to get a newer one from. A test keeps the sum of a small made-up level's map, and fails when many of those rules change in
+`src/core/ready_map.h`, now 1; the comment there says what raises it). A map that no longer fits isn't used and the log says so
+("isn't used, it's out of date"); the ground is then looked at in the game, as in a level without one. Nothing is spoken.
+When a change can only touch some levels, `kLevelRules` names them with the new number and the other maps stay good
+(`map_rules_fit`); otherwise `kOldestMapRules` goes up as well and all are made again. How players get them: docs/releasing.md. A test keeps the sum of a small made-up level's map, and fails when many of those rules change in
 `navgrid.cpp`; what `Probe` asks the game isn't covered by it. In `assets/levels`: `stamp.exe` put the number on the maps made before
 (nothing else changed; the old files are in `maps-before-number`), and `again.sh <folders>` makes maps anew beside the ones in use
 and says whether they come out the same.
@@ -1722,6 +1778,13 @@ the same; the other nine were made by the same program in the same hour. The tes
 knee height at drops and steps, and the lift of a jump, but not one that took a tenth off how far the longest jumps go: with such a
 change, use `again.sh`.
 
+**The last levels** (2026-12-30; `states.sh states.txt` in `assets/levels`): 11 maps, 21.6 MB, checked offline, none played. Things
+reached of those listed: Old Lumière 50/59, Lumière act 3 82/99, the Manor 31/36 (its epilogue 21/37, 33 from all arrival points), Red
+Forest 11/11, Clea's Tower 8/8 and its entrance (nothing listed), and the beach by game: wipeout 2/3, onlyup 14/14, race 2/2, climb 1/2.
+The states are told apart by layers named in the level files; only Lumière act 1's have been seen in play. Without a map on purpose:
+the world map (riding moves differently, and the reader knows no rough ground or water), the raft game, and Lumière between acts 2 and
+3 and in the epilogue. Ground inside boxes that send the player back is left out from here on; Verso's Draft was made before that.
+
 **Twenty-two more levels** (2026-12-30; `new.sh act2.txt` in `assets/levels`, results in `new.txt`, time and most memory held for each
 step): 17 maps made and checked, 34 MB, kept as `*.map.held` and so not installed; none played. No map: The Barrier has no ground
 or arrival point (a cutscene). Four spread without end and were stopped: Visages (two untouched land heights, 5607.81 and 4619.53,
@@ -1729,6 +1792,59 @@ and `made` leaves out one), Sirene (from the last arrival point a drop at 31225 
 goes on for hundreds of metres; what it is isn't found yet), the first Monolith floor and the Monolith climb (cause not looked into).
 Reading a level from the packs takes 2 to 20 s and up to 5.6 GB, making the map 0 to 270 s and up to 1.1 GB. Two maps made from the packs
 again, the camp's and the village's, came out the same as the installed ones.
+
+**The four that spread** (same day): they stand over or among huge level sheets (a sea of cloth, the ground under a city; Sirene has
+seven and more, up to 6.9 million squares each) and wide uneven land with nothing on it. `FAR=<m>` for `made` (third word in `act2.txt`,
+80 for these four) leaves out ground further than that from anything known (arrivals, what the scanner lists, ways, exits), and the
+sheets (one thing or the land, over 25,000 m2 at one height) past 60 m. At 150 m the first Monolith floor reached no more than at 80 and
+took 28 MB instead of 3.6. Where the making stopped, the map says so (format `PAMAP005`: a border of places, and a list of bare heights
+in place of one): without it the search asked the game 2.3 million questions there on Visages, and with the floor simply taken out 9.9
+million, as every edge looked like one to jump from; with it 17,689. The old maps were converted (`stamp.exe`) and come out the same when
+made again; only the village's now also has its bare height, 0, which used to mean none. `check` also counts what's reached from all
+arrival points together: Visages 68 of 70, Sirene 60 of 79, first Monolith floor 44 of 46 (from one), Dark Shores 17 of 17, Frozen Heart
+72 of 78, the Reacher 53 of 80. None played.
+
+Zones that send the player back (`BP_DeadZone_C`) are in Forgotten Battlefield, Monoco's Station, Frozen Heart and Clea's Workshop, and
+`solid` now writes them ("fall" in points.tsv, not used by `made`). In play only a map's squares with ground in one are looked at in the
+game; the Workshop's, 800 m across and below the level, would have had its whole map refused.
+
+**Rides and the maps** (same day; the four levels' held maps are remade, the old ones in `before-rides`; none played): the map maker knew nothing of rides, and took
+their walls for permanent. The scripts put those up only while a ride moves (`SetInvisibleWallsActivated`, `ActivateInvisibleWalls`; off
+at BeginPlay and at each end). `solid` now leaves them out and writes `ride` points, whose ends `made` starts from and `check` rides
+between. Reached then: Reacher 79 of 80 from one start (80 with the painted boulder broken), was 53 from all; Sirene 74 of 79, was 60
+(left: four shooting targets, and an enemy 3.6 m off); Clea's Flying House 83 of 92, was 55; Verso's Draft 154 of 179 (was 145 of 193; its own grapple
+points, a child class, counted as things to reach and weren't read as ways: 14, read now). What's left there is mostly shooting targets.
+
+**Jumps thrown away** (same day): Sirene's map first came to 30 MB. `NavGrid::set_tried` drops every remembered try past 300,000, right
+for play, but `made` lost them halfway and stored each jump's raw answers instead (9 million). It keeps them all now
+(`keep_all_tries`): 12 MB, reaching the same. No other map kept so far shows it.
+
+**Lumiere, act 1 by day** (same day, held, not played): its layers are all off in the files, turned on by the story, so the state is
+written by hand in `exact/layers.txt` (`layers_on` reads it): 3.9 MB, 50 of 53 things reached, made with FAR 80. The file is named
+`.act1.map.held`: a level the story rebuilds has a map per state, `<level>.<state>.map`. `map_states` (`ready_map.cpp`) lists the states by
+the data layers that must be on and off, `choose_map` (`nav_route.cpp`) asks `DataLayerManager` for those active, every 2 s until one
+fits and every 10 s after, and logs them. Act 1: `DL_Lumiere_Act01_00SetDressing` on, `DL_Lumiere_Act03_00SetDressing` and
+`DL_Lumiere_ACT03_OperaClean` off, by the rules in the level's `BP_ConditionalDataLayersManager`; day and festival share the map (of
+the solid things 27957 are in both, 3160 only by day, 906 only at the festival). No state fits: no map. `WorldDataLayers`'
+`RepEffectiveActiveDataLayerNames` was no use: it has only what's on from the start. Played the same day
+(`logs/paintedaccess-lumiere-act1map-2026-12-30.log`): state "act1" at once, kept through the switch to the festival, slowest route
+340 ms. Act 3 not seen yet. Autowalk stuck twice (about 7 s) at 6159 -28329, between a flower pot and a crowd's invisible post: about
+65 cm between them, and the body check takes 0.9 of the capsule's radius, 63 cm across, where the body is 70. That's the rule for live
+ground too, not the map. Pushed free, it went back into the same gap; only the second time round did it take another way. The 1.5 m mark that keeps the next route away from a stall is set
+only when no push was started (`start_nudges` returns first, since 2026-12-29), so the first stall left none.
+**Fixed** the same day, not played: the first stall leaves a light mark (`kSlightPenalty`, worth a way round up to about 30 m longer),
+and once pushed free it plans again; the second leaves the full one (about 120 m). Marks cost, they don't shut: with no other way it
+tries the gap again and gives up at the third stall. They last until the level is left or mapped afresh. On the offline copy the route
+from the flower pot now goes round, 37 m instead of 29, as the one that worked in play.
+
+**Why 0.9** (looked up 2026-12-30): the floor check had it first, reason not written down (likely slack: a full-width capsule beside a
+wall touches it, and a touch counts as blocked). The step check took it over on 2026-12-15 so that both agree. It was to stay until a
+stall showed a gap of 63 to 70 cm slipping through, and then both be widened together. This stall is that case. Not done: every map
+would have to be made again.
+
+Same day, Ancient Sanctuary and Stone Wave Cliffs with maps in format 005 (`logs/paintedaccess-dungeon-maps-2026-12-30.log`): no
+differences found, no stall, slowest routes 1.4 s and 4.4 s (1070 m). The mime is at (151, -4543, 4878), 59 m
+east of Maelle, 25 m past Florian. His layer (`ACT01_NPCs_WalkInLumiere`) goes when the quest `TheExpeditionFestival` starts.
 
 #### What a script can change, in all 65 levels (2026-12-29)
 

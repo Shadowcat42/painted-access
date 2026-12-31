@@ -73,6 +73,7 @@ there later); the log has "[input] nothing to do here for ...".
 | guide me (spoken turns along the path; again to stop) | Square | Shift+`/` |
 | autowalk (again to stop) | Triangle | Ctrl+`/` |
 | where am I: level, nearest used flag, ways on in sight | D-pad left | `N` |
+| nearest unexplored spot, selected; again within 8 s: the next nearest | hold D-pad left | Shift+`N` |
 | facing (compass) | R3 | Insert |
 | snap camera to compass | right stick up | none |
 | snap camera left / right (next compass point) | right stick left / right | Alt+A / Alt+D |

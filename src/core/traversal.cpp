@@ -78,7 +78,10 @@ std::optional<double> stand_jump_reach(const MoveLimits& m, double dz) {
 }
 
 double climb_max(const MoveLimits& m) {
-    return std::max(m.mantle_max, m.air_mantle_max > 0 ? jump_apex(m) + m.air_mantle_max : 0.0);
+    // The feet go up 93 to 99 cm in play, never the 113 the numbers give (700 jumps in the logs to 2026-12-30). Every climb of
+    // over 250 cm failed (260, 264, 273), by a chest on Lumière's plaza again and again; one of 249 worked.
+    constexpr double kRises = 0.88;
+    return std::max(m.mantle_max, m.air_mantle_max > 0 ? kRises * jump_apex(m) + m.air_mantle_max : 0.0);
 }
 
 std::optional<double> jump_reach(const MoveLimits& m, double speed, double dz) {

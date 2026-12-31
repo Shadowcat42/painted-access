@@ -176,6 +176,8 @@ public:
     // note_facts, each check that is neither a floor nor a step is written down as it's made.
     void fill(ReadyMap& m) const;
     void note_facts(bool on) { noting_facts_ = on; }
+    // For making a map: every try kept, however many. In play they're all dropped past 300,000, for the memory.
+    void keep_all_tries() { all_tries_ = true; }
     // Something here changed or blocked the player: sample it afresh, and route around it a while.
     void forget_near(const P3& p, double radius);
     // The same for these columns only (column_at), and the steps and jumps that may have met what stood
@@ -183,7 +185,10 @@ public:
     void forget_columns(const std::vector<uint64_t>& columns);
     uint64_t column_at(const P3& p) const;
     P3 column_centre(uint64_t column) const;  // z is 0
-    void penalize(const P3& p, double radius);
+    // `cost` for every step within it. Crossing one of 1.5 m is about six steps: a way round is taken that's up to 120 m longer, or
+    // 30 m with kSlightPenalty.
+    static constexpr double kPenalty = 2000, kSlightPenalty = 500;
+    void penalize(const P3& p, double radius, double cost = kPenalty);
     double penalty_at(const P3& p) const;  // the extra cost of passing p (stuck spots, people)
     // Where people stand now (feet): routes planned after this go round them if there's a way,
     // and through them if not (a cost, not a wall: they move, and one may be the target).
@@ -259,7 +264,7 @@ private:
     };
     struct Penalty {
         P3 p;
-        double radius;
+        double radius, cost;
     };
     const Column* find_column(uint64_t key) const;
     NavSettings s_;
@@ -275,6 +280,7 @@ private:
     // routes are long: kept apart, and dropped at any change (there are few).
     std::unordered_map<uint64_t, std::vector<Edge>> edges_, lines_;
     size_t edge_count_ = 0;
+    bool all_tries_ = false;
     std::unordered_map<uint64_t, std::vector<Try>> tries_;  // by the column they start in
     size_t try_count_ = 0;
     std::unordered_set<uint64_t> emptied_;    // forgotten by forget_empty(): ground there now is new
@@ -528,6 +534,18 @@ public:
         double drop = 0;  // cm fallen on the way from there
     };
     std::vector<Spot> spots(std::vector<std::pair<int, int>>& joined) const;
+    // Everywhere a survey has been, for Explored::look: `count` of its buckets a call, from `bucket` on, so that a big one
+    // is read over several frames. False once that was all. The survey mustn't run on in between.
+    struct Ground {
+        uint64_t key = 0, from = 0;  // the place, and the one it was reached from
+        P3 at;
+        double cost = 0;  // as Reach::cost; over 1e7 behind a shut door
+        int ix = 0, iy = 0;
+        bool has_from = false;
+        bool walk = true;   // walked to from there
+        bool done = false;  // false: known, but the survey stopped before it got there
+    };
+    bool ground(size_t& bucket, size_t count, std::vector<Ground>& out) const;
 
 private:
     // A survey goes everywhere that's open before it looks past any shut door.

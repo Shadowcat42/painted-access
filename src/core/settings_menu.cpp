@@ -44,7 +44,7 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
     };
     const std::vector<Group> groups = {
         {strings::group_navigation,
-         {Command::NextItem, Command::PreviousItem, Command::NextCategory, Command::PreviousCategory, Command::WhereIsItem, Command::HideItem, Command::Travel, Command::WhereAmI,
+         {Command::NextItem, Command::PreviousItem, Command::NextCategory, Command::PreviousCategory, Command::WhereIsItem, Command::HideItem, Command::Travel, Command::WhereAmI, Command::Unexplored,
           Command::Guide, Command::AutoWalk, Command::Facing, Command::SnapCamera, Command::SnapCameraLeft,
           Command::SnapCameraRight, Command::LedgeGuard, Command::Objective}},
         {strings::group_explore, {Command::Explore, Command::DropMark, Command::DeleteMark, Command::RenameMark}},
@@ -66,7 +66,7 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
     Category glossary{std::string(strings::cat_glossary), {{Id::CueVolume}}, {}};
     for (size_t i = 0; i < strings::cue_names.size(); ++i) glossary.items.push_back({Id::GlossaryCue, Command::Count, i});
     cats_.push_back(std::move(glossary));
-    cats_.push_back({std::string(strings::cat_updates), {{Id::UpdateCheck}, {Id::CheckNow}}});
+    cats_.push_back({std::string(strings::cat_updates), {{Id::UpdateCheck}, {Id::CheckNow}, {Id::DownloadMaps}}});
 }
 
 std::string SettingsMenu::label(const Item& it) const {
@@ -115,6 +115,7 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::AutoAim: return std::string(strings::set_auto_aim);
         case Id::UpdateCheck: return std::string(strings::set_update_check);
         case Id::CheckNow: return std::string(strings::set_check_now);
+        case Id::DownloadMaps: return std::string(strings::set_download_maps);
         case Id::PadCommand:
         case Id::KeyCommand: return command_label(it.cmd);
     }
@@ -174,6 +175,7 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::Awareness: return std::string(strings::awareness_values[static_cast<size_t>(cfg_.assists.awareness)]);
         case Id::UpdateCheck: return onoff(cfg_.update_check);
         case Id::CheckNow: return {};
+        case Id::DownloadMaps: return download_ ? strings::maps_percent(*download_) : std::string();
         case Id::PadCommand: {
             const auto& b = cfg_.pad[static_cast<size_t>(it.cmd)];
             return b ? cfg_.chord_name(*b) : std::string(strings::unbound);
@@ -194,6 +196,25 @@ const SettingsMenu::Category& SettingsMenu::current() const {
 std::string SettingsMenu::describe_group(size_t i) const {
     const auto& g = cats_[cat_].groups;
     return MessageBuilder().add(g[i].name).add(strings::position(static_cast<int>(i), static_cast<int>(g.size()))).build();
+}
+
+std::string SettingsMenu::map_download(std::optional<int> percent, uint64_t now_ms) {
+    download_ = percent;
+    const bool here = in_category_ && (cats_[cat_].groups.empty() || in_group_) && current().items[item_].id == Id::DownloadMaps;
+    if (!here || !percent) {
+        download_said_ = -1;
+        return {};
+    }
+    const int tenth = *percent / 10;
+    if (download_said_ < 0) {  // just come to it: that said where it stands
+        download_said_ = tenth;
+        download_said_at_ = now_ms;
+        return {};
+    }
+    if (tenth <= download_said_ || now_ms - download_said_at_ < 3000) return {};
+    download_said_ = tenth;
+    download_said_at_ = now_ms;
+    return strings::percent(*percent);
 }
 
 std::string SettingsMenu::describe_item(size_t i) const {
@@ -292,6 +313,11 @@ MenuReply SettingsMenu::press(MenuKey k) {
                 r.check_updates = true;
                 return r;
             }
+            if (it.id == Id::DownloadMaps) {
+                MenuReply r;
+                r.download_maps = true;
+                return r;
+            }
             if (it.id == Id::PadCommand || it.id == Id::KeyCommand || it.id == Id::ModButton) return start_capture(it);
             return adjust(it, +1);
         case MenuKey::Clear:
@@ -329,7 +355,8 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
             r.play_cue = static_cast<int>(it.cue);
             return r;
         }
-        case Id::CheckNow: return {};
+        case Id::CheckNow:
+        case Id::DownloadMaps: return {};
         case Id::ButtonNames:
             apply_button_names(cfg_, cfg_.names == ButtonNames::Xbox ? ButtonNames::PlayStation : ButtonNames::Xbox);
             break;

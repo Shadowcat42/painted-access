@@ -71,15 +71,21 @@ Source: "{#BuildDir}\sounds\readme.txt"; DestDir: "{app}\{#BinDir}\paintedaccess
 Source: "{#BuildDir}\sounds.txt"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
 Source: "..\CHANGES.md"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
-Source: "..\LICENSE-EXCEPTION.md"; DestDir: "{app}\{#BinDir}\paintedaccess"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}\{#BinDir}\paintedaccess\licenses"; Flags: ignoreversion
+Source: "..\LICENSE-EXCEPTION.md"; DestDir: "{app}\{#BinDir}\paintedaccess\licenses"; Flags: ignoreversion
 Source: "..\third_party\prism\NOTICE"; DestDir: "{app}\{#BinDir}\paintedaccess\licenses\prism"; Flags: ignoreversion
 Source: "..\third_party\prism\LICENSES\*"; DestDir: "{app}\{#BinDir}\paintedaccess\licenses\prism"; Flags: ignoreversion recursesubdirs
 Source: "..\third_party\minhook\LICENSE.txt"; DestDir: "{app}\{#BinDir}\paintedaccess\licenses\minhook"; Flags: ignoreversion
 
+[InstallDelete]
+; Where they were up to 0.2.0.
+Type: files; Name: "{app}\{#BinDir}\paintedaccess\LICENSE"
+Type: files; Name: "{app}\{#BinDir}\paintedaccess\LICENSE-EXCEPTION.md"
+
 [Code]
 var
   UninstallButton: TNewButton;
+  MapsBefore, MapsPlaying, MapsNo: TNewRadioButton;  { one answer about the ready-made maps }
   Removed: Boolean;
   ChangedSounds: String;  { "|edge.wav|jump.wav|": the ones the player changed, set as installing starts }
 
@@ -206,9 +212,59 @@ begin
   UninstallButton.Enabled := IsOurDll(BinPath(WizardForm.DirEdit.Text) + '\version.dll');
 end;
 
+{ The player's answer about the ready-made maps (src/core/map_list.h). The mod downloads them itself, once the game runs. }
+function MapsFile(Dir: String): String;
+begin
+  Result := BinPath(Dir) + '\paintedaccess\data\maps.txt';
+end;
+
+{ Whether that file has this line, whatever its spacing. }
+function MapsLine(Dir, Wanted: String): Boolean;
+var
+  Lines: TArrayOfString;
+  Line: String;
+  I: Integer;
+begin
+  Result := False;
+  if not LoadStringsFromFile(MapsFile(Dir), Lines) then Exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do begin
+    Line := Lowercase(Lines[I]);
+    StringChangeEx(Line, ' ', '', True);
+    if Line = Wanted then Result := True;
+  end;
+end;
+
+{ An answer given before in this folder; otherwise the game waits for them. }
+procedure UpdateMapsChoice();
+var
+  Dir: String;
+begin
+  Dir := WizardForm.DirEdit.Text;
+  if MapsLine(Dir, 'wanted=no') then MapsNo.Checked := True
+  else if MapsLine(Dir, 'when=playing') then MapsPlaying.Checked := True
+  else MapsBefore.Checked := True;
+end;
+
+procedure SaveMapsAnswer(Dir: String);
+var
+  Text: String;
+begin
+  if MapsNo.Checked then
+    Text := 'wanted = no'
+  else begin
+    if MapsBefore.Checked then Text := 'when = before' else Text := 'when = playing';
+    Text := 'wanted = yes' + #13#10 + Text;
+    if MapsLine(Dir, 'complete=yes') then Text := Text + #13#10 + 'complete = yes';
+  end;
+  ForceDirectories(ExtractFileDir(MapsFile(Dir)));
+  if not SaveStringToFile(MapsFile(Dir), Text + #13#10 + 'asked = {#MyVersion}' + #13#10, False) then
+    Log('Could not save the answer about the maps.');
+end;
+
 procedure DirEditChange(Sender: TObject);
 begin
   UpdateUninstallButton();
+  UpdateMapsChoice();
 end;
 
 { Browse opens Windows' own folder picker: screen readers don't give the level or position in the
@@ -263,6 +319,12 @@ begin
   DeleteIfThere(Folder + '\prism.dll', Failed);
   DeleteIfThere(Folder + '\paintedaccess-update.txt', Failed);
   DeleteIfThere(Folder + '\paintedaccess-install.log', Failed);
+  DeleteIfThere(Folder + '\data\update.txt', Failed);
+  DeleteIfThere(Folder + '\data\maps.txt', Failed);
+  { The downloaded maps, and a download that broke off. }
+  DelTree(Folder + '\maps\*.map', False, True, False);
+  DelTree(Folder + '\maps\*.part', False, True, False);
+  RemoveDir(Folder + '\maps');
   RemoveOurSounds(Bin, FindChangedSounds(Bin), Failed);
   DeleteIfThere(Folder + '\sounds.txt', Failed);
   DeleteIfThere(Folder + '\README.md', Failed);
@@ -275,24 +337,43 @@ begin
     UpdateUninstallButton();
     Exit;
   end;
-  Question := 'Also delete your Painted Access settings, marks and log?';
+  Question := 'Also delete your Painted Access settings, marks, explored places and log?';
   if DirExists(Folder + '\sounds') then
-    Question := 'Also delete your Painted Access settings, marks and log, and the sounds you changed or added?';
+    Question := 'Also delete your Painted Access settings, marks, explored places and log, and the sounds you changed or added?';
   if MsgBox(Question, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
     DeleteIfThere(Folder + '\paintedaccess.ini', Failed);
     DeleteIfThere(Folder + '\paintedaccess.log', Failed);
+    { In the folder itself up to 0.2.0; the mod moves them into data when it next runs. }
     DeleteIfThere(Folder + '\paintedaccess_marks.txt', Failed);
     DeleteIfThere(Folder + '\paintedaccess_entrances.txt', Failed);
     DeleteIfThere(Folder + '\paintedaccess_hidden.txt', Failed);
     DeleteIfThere(Folder + '\paintedaccess_numbers.txt', Failed);
     DeleteIfThere(Folder + '\paintedaccess_places.txt', Failed);
-    DeleteIfThere(Folder + '\paintedaccess_spots.txt', Failed);
+    DeleteIfThere(Folder + '\data\marks.txt', Failed);
+    DeleteIfThere(Folder + '\data\entrances.txt', Failed);
+    DeleteIfThere(Folder + '\data\hidden.txt', Failed);
+    DeleteIfThere(Folder + '\data\numbers.txt', Failed);
+    DeleteIfThere(Folder + '\data\places.txt', Failed);
+    if DirExists(Folder + '\explored') then DelTree(Folder + '\explored', True, True, True);
     if DirExists(Folder + '\sounds') then DelTree(Folder + '\sounds', True, True, True);
   end;
-  RemoveDir(Folder);  { only if it's empty }
+  RemoveDir(Folder + '\data');  { only if it's empty, this and the next }
+  RemoveDir(Folder);
   MsgBox('Painted Access is removed.', mbInformation, MB_OK);
   Removed := True;
   WizardForm.Close;
+end;
+
+function AddMapsButton(Caption: String; Row: Integer): TNewRadioButton;
+begin
+  Result := TNewRadioButton.Create(WizardForm);
+  Result.Parent := WizardForm.SelectDirPage;
+  Result.Caption := Caption;
+  Result.Left := WizardForm.DirEdit.Left;
+  Result.Top := WizardForm.DirEdit.Top + WizardForm.DirEdit.Height + ScaleY(12 + 20 * Row);
+  Result.Width := WizardForm.SelectDirPage.Width - Result.Left;
+  Result.Height := ScaleY(17);
+  Result.TabOrder := WizardForm.DirBrowseButton.TabOrder + 1 + Row;
 end;
 
 procedure InitializeWizard();
@@ -310,6 +391,12 @@ begin
   UninstallButton.Width := WizardForm.BackButton.Width;
   UninstallButton.Height := WizardForm.BackButton.Height;
   UninstallButton.OnClick := @UninstallButtonClick;
+  { Why, and what the difference is: the mod's window explains it, and the readme. The captions have to do here. }
+  MapsBefore := AddMapsButton('Download ready-made &maps before the game first starts (about 120 MB)', 0);
+  MapsPlaying := AddMapsButton('Download the maps while you &play', 1);
+  MapsNo := AddMapsButton('Don''t &download maps', 2);
+  UpdateMapsChoice();
+
   WizardForm.DirEdit.OnChange := @DirEditChange;
   WizardForm.DirBrowseButton.OnClick := @BrowseClick;
   UpdateUninstallButton();
@@ -353,6 +440,8 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   { Before any file is copied, while the list from the last install is still there. }
   if CurStep = ssInstall then ChangedSounds := FindChangedSounds(BinPath(WizardDirValue));
+  { The in-game updater installs silently: nobody has seen the question then. }
+  if (CurStep = ssPostInstall) and not WizardSilent then SaveMapsAnswer(WizardDirValue);
   if (CurStep = ssDone) and not WizardSilent then
     MsgBox('Painted Access {#MyVersion} is installed. Have fun!', mbInformation, MB_OK);
 end;

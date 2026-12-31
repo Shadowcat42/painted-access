@@ -58,13 +58,15 @@ It asks for administrator rights, as Steam's games folder usually needs them.
 
 The installer is one window. The game folder is filled in when Steam knows where the game is;
 otherwise type it, or choose Browse. It's the folder that holds the `Sandfall` folder, for example
-`C:\Program Files (x86)\Steam\steamapps\common\Expedition 33`. Then choose Install.
+`C:\Program Files (x86)\Steam\steamapps\common\Expedition 33`. Three radio buttons say
+whether the mod downloads [ready-made maps](#ready-made-maps) (about 120 MB). Then choose Install.
 
 To install by hand instead, unzip `PaintedAccess-<version>.zip` into
 `Sandfall\Binaries\Win64\` in the game folder.
 
 `version.dll` goes next to the game's exe, because Windows looks for it there. Everything else is in
-the `paintedaccess` folder beside it: your settings, marks, hidden items and log, the sounds, and this readme.
+the `paintedaccess` folder beside it: your settings and log, the sounds, the ready-made maps, and this readme. Its `data` folder holds what the mod
+remembers, such as your marks and hidden items.
 
 When you start the game, you should hear "Painted Access" with its version number, then "loaded."
 
@@ -101,6 +103,7 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 | Walk me to it (again to stop) | Triangle | Ctrl+`/` |
 | Current objective, and select the way to it | D-pad right | F8 |
 | Where am I: the nearest place with a name, and the ways on from here | D-pad left | N |
+| Nearest spot you haven't explored yet; again for the next nearest | hold D-pad left | Shift+N |
 | Which way am I facing | R3 | Insert |
 | Turn the camera to the nearest compass point | right stick up | none |
 | Turn the camera to the next compass point, left or right | right stick left or right | Alt+A or Alt+D |
@@ -109,6 +112,10 @@ The mod uses PlayStation button names. To hear Xbox names, open the mod's settin
 | Make, rename or delete a mark | none | K, H or J |
 | Hide or unhide the selected person or thing | hold X for half a second | Delete |
 | On the world map: travel to the selected entrance, with that assist on (press twice) | hold D-pad right for half a second | B |
+
+The game's own Expedition Status (Triangle, or Q) is read too: health, Chroma Elixirs, area and objective.
+While it's up, hold the same button to heal the party with an elixir, or tap it to close the panel. It closes
+by itself after 10 seconds.
 
 The scanner's categories are Everything, People, Objects, Exits, Enemies, Story triggers, Flags, Marks and
 Hidden. Hidden lists what you've hidden in this level; it stays out of the other categories and the explore sounds.
@@ -181,7 +188,7 @@ copy of your sounds: unzipping over them replaces them.
 - Some screens and features were built from the game's data and haven't been met in play yet.
 - Routes sometimes fail or stop short, above all where there's a lot of climbing. If one does, a
   [bug report](https://github.com/Shadowcat42/painted-access/issues) with the log helps a lot.
-- The scanner takes a while to work out what you can walk to: often half a minute, and up to a few minutes in big
+- Without a [ready-made map](#ready-made-maps), the scanner takes a while to work out what you can walk to: often half a minute, and up to a few minutes in big
   areas. It starts again when you've moved on. Until it's done, the order is partly a guess, and something you can't
   get to may not say "no way found" yet. In a new place, standing still for a bit helps. You can use the scanner meanwhile.
 - The sound shortly before a hit (an assist) doesn't know every attack, so silence doesn't mean
@@ -204,10 +211,26 @@ skipped that version or turned the check off.
 
 The check at the start holds the game for at most about 5 seconds (30 after Check for updates now).
 
+## Ready-made maps
+
+With a map of the level, guide and autowalk find routes much faster. The installer offers to download the maps (about
+120 MB), and if you haven't been asked, the mod asks once when the game starts. If you say no, it asks again
+only after an update.
+
+You can wait for the maps before the game starts, in a window with a progress bar, or download them while you play. If you
+play right away, each map works as soon as it has arrived, also for the area you're in. The mod says when they're all there.
+
+You can also start it yourself: Download ready-made maps, in the Updates category of the mod's settings menu.
+That entry also says how far a download is.
+
+After that, the mod fetches only the maps that are new or changed, when the game starts and the update check is on.
+Everything works without the maps too, only slower. The maps come from this project's GitHub page, and like the update check,
+asking for them sends nothing about you or your game.
+
 ## Uninstalling
 
 Run the installer again and choose Uninstall. It asks whether to delete your settings, marks,
-log and changed sounds too. By hand: delete `version.dll` and the `paintedaccess` folder from
+log and changed sounds too. The ready-made maps are removed either way. By hand: delete `version.dll` and the `paintedaccess` folder from
 `Sandfall\Binaries\Win64\`. The folder holds your settings and sounds, so copy out any you want to
 keep. The installer never replaces a `version.dll` from another mod without asking, nor removes it.
 
@@ -255,8 +278,8 @@ Clair Obscur: Expedition 33 is by Sandfall Interactive, published by Kepler Inte
 
 ## License
 
-Painted Access is free software under the [GNU General Public License, version 3](LICENSE), with
-[an additional permission](LICENSE-EXCEPTION.md) to combine it with the game. You may use, change
+Painted Access is free software under the [GNU General Public License, version 3](https://github.com/Shadowcat42/painted-access/blob/main/LICENSE), with
+[an additional permission](https://github.com/Shadowcat42/painted-access/blob/main/LICENSE-EXCEPTION.md) to combine it with the game. You may use, change
 and share it; if you share your own version, share its source under the same license too.
 
 The source is at https://github.com/Shadowcat42/painted-access. Bundled libraries keep their own

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <ostream>
+#include <string_view>
 
 #include "core/navgrid.h"
 #include "core/ready_map.h"
@@ -210,7 +212,7 @@ TEST_CASE("ready map: the rules it was made under") {
     m.rules = 0;
     uint64_t sum;
     std::memcpy(&sum, m.pack().data() + 8, 8);
-    CHECK(sum == 6826770889280949158u);
+    CHECK(sum == 14698023548309208113u);
 }
 
 TEST_CASE("ready map: whom it was made for, and names") {
@@ -235,7 +237,11 @@ TEST_CASE("ready map: ways the game has unloaded, and the empty edges") {
     ReadyMap m = make({});
     m.ways.push_back({"BP_GPE_Rope_C_1", Move::Rope, {1, 2, 3}, {4, 5, 600}, 100, true});
     m.ways.push_back({"BP_GrapplePoint_C_2", Move::Grapple, {-1, 2, 3}, {4, -5, 6}, 438, false});
-    m.bare = -5020;
+    m.bare = {-5020, 2010};
+    m.add_border(NavGrid(settings()).column_at({-300, 75, 0}), 340.4);
+    m.add_border(NavGrid(settings()).column_at({-300, 75, 0}), -200);
+    m.add_border(NavGrid(settings()).column_at({100, 0, 0}), 120);
+    m.settle();
     const auto r = ReadyMap::read(m.pack());
     REQUIRE(r);
     REQUIRE(r->ways.size() == 2);
@@ -248,6 +254,11 @@ TEST_CASE("ready map: ways the game has unloaded, and the empty edges") {
     NavGrid g(settings());
     const uint64_t known = g.column_at({0, 0, 0}), unknown = g.column_at({900000, 0, 0});
     CHECK(r->left_out(unknown, -5020.4));
+    CHECK(r->left_out(unknown, 2010));
+    CHECK(r->left_out(g.column_at({-300, 75, 0}), 340));  // where it ends though the ground goes on
+    CHECK(r->left_out(g.column_at({-300, 75, 0}), -200));
+    CHECK_FALSE(r->left_out(g.column_at({-300, 75, 0}), 100));
+    CHECK_FALSE(r->left_out(g.column_at({-250, 75, 0}), 340));
     CHECK_FALSE(r->left_out(unknown, -5000));  // ground of its own out there: looked at
     CHECK_FALSE(r->left_out(known, -5020));
     CHECK_FALSE(make({}).left_out(unknown, 0));
@@ -265,4 +276,28 @@ TEST_CASE("a rope that may be rolled up is only taken when other ways are far lo
     const double walked = std::hypot(900.0, 1200.0);
     CHECK(cost(true) >= walked * 0.95);
     CHECK(cost(true) < 10000);  // walked, not the rope
+}
+
+TEST_CASE("Ready map: a level the story rebuilds has one for each state") {
+    const auto state_of = [](std::string_view level, std::vector<std::string_view> on) {
+        const auto* s = map_state(level, [&](std::string_view l) { return std::find(on.begin(), on.end(), l) != on.end(); });
+        return s ? s->name : std::string_view("none");
+    };
+    const auto state = [&](std::vector<std::string_view> on) { return state_of("Level_Lumiere_Main_V2", std::move(on)); };
+    CHECK(map_by_state("Level_Lumiere_Main_V2"));
+    CHECK_FALSE(map_by_state("Level_SeaCliff_Main_V2"));
+    CHECK(state({"DL_Lumiere_Act01_00SetDressing", "DL_Lumiere_ACT01_NPCs_WalkInLumiere"}) == "act1");         // by day
+    CHECK(state({"DL_Lumiere_Act01_00SetDressing", "DL_Lumiere_Act01_ExpFestival_SetDressing"}) == "act1");    // the festival
+    CHECK(state({"DL_Lumiere_Act01_00SetDressing", "DL_Lumiere_Act03_00SetDressing", "DL_Lumiere_ACT03_OperaBroken"}) == "none");
+    CHECK(state({"DL_Lumiere_Act01_00SetDressing", "DL_Lumiere_ACT03_OperaClean"}) == "none");
+    CHECK(state({"DL_Lumiere_LumiereQuests"}) == "none");  // nothing switched on yet
+    CHECK(state({}) == "none");
+    CHECK(state({"DL_Lumiere_Act01_00SetDressing", "DL_Lumiere_Act03_00SetDressing", "DL_Lumiere_ACT03_Enemies", "DL_Lumiere_ACT03_OperaBroken"}) == "act3");
+    CHECK(state({"DL_Lumiere_Act01_00SetDressing", "DL_Lumiere_Act03_00SetDressing", "DL_Lumiere_ACT03_Enemies", "DL_Lumiere_ACT03_OperaClean"}) == "act3");
+    CHECK(state_of("Manor_Main_WP", {"DL_Manor_ToDeactivateInEpilogueAct3", "DL_Manor_CuratorTuto"}) == "normal");
+    CHECK(state_of("Manor_Main_WP", {"DL_Manor_ToActivateInEpilogueAct3"}) == "epilogue");
+    CHECK(state_of("Level_GestralBeach_Day", {"DL_GestralWipeout"}) == "wipeout");
+    CHECK(state_of("Level_GestralBeach_Day", {"DL_GestralRace"}) == "race");
+    CHECK(state_of("Level_GestralBeach_Day", {"DL_GestralVolleyBall_V2"}) == "none");
+    CHECK_FALSE(map_by_state("Level_OldLumiere_Main"));  // one map for all of its states
 }

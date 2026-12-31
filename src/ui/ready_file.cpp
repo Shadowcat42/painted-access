@@ -19,16 +19,17 @@ unsigned g_asked = 0;  // which reading is the current one
 std::unique_ptr<core::ReadyMap> g_read;
 }  // namespace
 
-void read_ready_file(const std::string& level) {
+void read_ready_file(const std::string& level, std::string_view state) {
     unsigned mine = 0;
     {
         const std::lock_guard lock(g_lock);
         mine = ++g_asked;
         g_read.reset();
     }
+    if (level.empty()) return;
     wchar_t exe[1024]{};
     GetModuleFileNameW(nullptr, exe, 1023);
-    const auto path = std::filesystem::path(exe).parent_path() / "paintedaccess" / "maps" / (level + ".map");
+    const auto path = std::filesystem::path(exe).parent_path() / "paintedaccess" / "maps" / (level + (state.empty() ? "" : "." + std::string(state)) + ".map");
     std::error_code none;
     if (!std::filesystem::exists(path, none)) return;
     std::thread([path, level, mine] {
@@ -46,7 +47,7 @@ void read_ready_file(const std::string& level) {
                 log::write("nav", std::format("the ready-made map of {} can't be used: damaged, in another format, or of another level", level));
                 return;
             }
-            if (m->rules != core::kMapRules) {
+            if (!core::map_rules_fit(level, m->rules)) {
                 log::write("nav", std::format("the ready-made map of {} isn't used, it's out of date: made under rules {}, this mod has {}", level, m->rules, core::kMapRules));
                 return;
             }

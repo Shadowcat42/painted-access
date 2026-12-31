@@ -1,6 +1,7 @@
 /build/
 /logs/
 /out/
+/out-maps/
 *.user
 .vs/
 # Generated per game build; large. Regenerate with Dumper-7 (see AGENTS.md).

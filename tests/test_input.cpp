@@ -1,4 +1,5 @@
 #include <ostream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,7 @@
 #include "core/level_north.h"
 #include "core/nav_math.h"
 #include "core/pad_filter.h"
+#include "core/strings.h"
 
 using namespace e33::core;
 
@@ -59,6 +61,8 @@ TEST_CASE("defaults: Share is the mod button, PlayStation names") {
     CHECK(c.commands_for_button(Button::DpadUp) == std::vector{Command::LedgeGuard});
     CHECK(c.commands_for_button(Button::DpadLeft) == std::vector{Command::WhereAmI});
     CHECK(c.commands_for_key('N') == std::vector{Command::WhereAmI});
+    CHECK(c.commands_for_button({Button::DpadLeft, true}) == std::vector{Command::Unexplored});
+    CHECK(c.commands_for_key('N' | kKeyShift) == std::vector{Command::Unexplored});
     CHECK(c.commands_for_button(Button::DpadRight) == std::vector{Command::Objective});
     CHECK(c.commands_for_button(Button::DpadDown) == std::vector{Command::ScreenButtons});
     CHECK(c.commands_for_button(Button::Circle) == std::vector{Command::RepeatLast});
@@ -236,9 +240,10 @@ TEST_CASE("held bindings in the ini") {
     const Config d = default_config();
     CHECK(d.commands_for_button({Button::Cross, true}) == std::vector{Command::HideItem});
     CHECK(d.chord_name({Button::Cross, true}) == "hold X");
-    const Config c = parse_config("[controller_commands]\nhelp = hold dpad_left\nfacing = Hold A\nguide = hold elbow\n");
-    CHECK(c.pad[static_cast<size_t>(Command::Help)] == Chord(Button::DpadLeft, true));
+    const Config c = parse_config("[controller_commands]\nhelp = hold dpad_up\nfacing = Hold A\nguide = hold elbow\n");
+    CHECK(c.pad[static_cast<size_t>(Command::Help)] == Chord(Button::DpadUp, true));
     CHECK(c.pad[static_cast<size_t>(Command::WhereAmI)] == Button::DpadLeft);
+    CHECK(c.pad[static_cast<size_t>(Command::Unexplored)] == Chord(Button::DpadLeft, true));
     CHECK(c.pad[static_cast<size_t>(Command::Facing)] == Chord(Button::Cross, true));
     CHECK_FALSE(c.pad[static_cast<size_t>(Command::HideItem)]);  // the same hold twice: the first keeps it
     CHECK(c.problems.size() == 2);
@@ -382,7 +387,24 @@ TEST_CASE("readable names") {
     CHECK(readable_name("BP_JRPG_NPC_Dialog_NPC_Lumiere_Benoit_C") == "Lumiere Benoit");
     CHECK(readable_name("BP_JrpgNPCDialog_Mime_LumiereAct1_C") == "Mime Lumiere Act1");
     CHECK(readable_name("BP_NPC_Dialogue_Empty_Gardens_GustaveFlower_C") == "Gardens Gustave Flower");
+    CHECK(readable_name("BP_NPC_Dialogue_Empty3_Furniture_C") == "Furniture");
+    CHECK(readable_name("BP_NPC_Dialogue_Empty_Trashcan_C") == "Trashcan");
+    CHECK(readable_name("BP_NPC_Dialogue_Empty_Trashcan_Useless_C") == "Trashcan Useless");
     CHECK(readable_name("BP_Character_Camp_Maelle_CivilianIntroSkin_C") == "Maelle Civilian Intro Skin");
+}
+
+TEST_CASE("spots with nobody there: one plain name each, and the gambler isn't one") {
+    std::set<std::string_view> seen;
+    for (const auto& s : e33::strings::talk_spots) {
+        CAPTURE(s.conversation);
+        CHECK(seen.insert(s.conversation).second);
+        CHECK(s.conversation.ends_with("_C"));
+        CHECK(!s.name.empty());
+        // The masks and canvases must not say which is which.
+        if (s.conversation.find("_Mask_") != std::string_view::npos) CHECK(s.name == "Mask");
+        if (s.conversation.find("AlphaCanvas") != std::string_view::npos) CHECK(s.name == "Canvas");
+    }
+    CHECK(!seen.contains("BP_Dialogue_GV_GestralGambler_C"));
 }
 
 TEST_CASE("commands share an input only if no context has both") {

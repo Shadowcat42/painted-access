@@ -10,7 +10,7 @@ namespace e33::core {
 
 namespace {
 
-constexpr char kMagic[8] = {'P', 'A', 'M', 'A', 'P', '0', '0', '4'};
+constexpr char kMagic[8] = {'P', 'A', 'M', 'A', 'P', '0', '0', '5'};
 constexpr int kReach = 31;  // columns a step may go in one direction
 
 struct KeyParts {
@@ -187,6 +187,40 @@ const ReadyMap::Column* beside(const std::unordered_map<uint64_t, uint32_t>& at,
 
 }  // namespace
 
+namespace {
+// From each level's own switching rules (BP_ConditionalDataLayersManager), 2026-12-30. A level not here has one map for all
+// its states: what the story changes in it is little, or in one place, and the comparison with the game finds it.
+// Lumiere: act 1's day and its festival share one map, all but the decorations being the same. Act 3 has the ruined city's
+// scenery too, with walls that come with its enemies; the opera, rebuilt near the end, is left to the comparison. The short
+// visit between the two (that scenery without the enemies) and the epilogue have none.
+// The Manor: other doors, walls and furniture in the interlude late in the story, and the usual ones again after it.
+// The beach: each game's course is a layer of its own, by the entrance used. The raft game needs no map.
+const std::vector<MapState>& map_states() {
+    static const std::vector<MapState> all{
+        {"Level_Lumiere_Main_V2", "act1", {"DL_Lumiere_Act01_00SetDressing"}, {"DL_Lumiere_Act03_00SetDressing", "DL_Lumiere_ACT03_OperaClean"}},
+        {"Level_Lumiere_Main_V2", "act3", {"DL_Lumiere_Act03_00SetDressing", "DL_Lumiere_ACT03_Enemies"}, {}},
+        {"Manor_Main_WP", "normal", {"DL_Manor_ToDeactivateInEpilogueAct3"}, {"DL_Manor_ToActivateInEpilogueAct3"}},
+        {"Manor_Main_WP", "epilogue", {"DL_Manor_ToActivateInEpilogueAct3"}, {}},
+        {"Level_GestralBeach_Day", "wipeout", {"DL_GestralWipeout"}, {}},
+        {"Level_GestralBeach_Day", "onlyup", {"DL_GestralOnlyUp"}, {}},
+        {"Level_GestralBeach_Day", "race", {"DL_GestralRace"}, {}},
+        {"Level_GestralBeach_Day", "climb", {"DL_GestralClimb"}, {}},
+    };
+    return all;
+}
+}  // namespace
+
+bool map_by_state(std::string_view level) {
+    return std::any_of(map_states().begin(), map_states().end(), [&](const MapState& s) { return s.level == level; });
+}
+
+const MapState* map_state(std::string_view level, const std::function<bool(std::string_view layer)>& active) {
+    for (const MapState& s : map_states()) {
+        if (s.level == level && std::all_of(s.on.begin(), s.on.end(), active) && std::none_of(s.off.begin(), s.off.end(), active)) return &s;
+    }
+    return nullptr;
+}
+
 uint64_t thing_id(std::string_view actor, std::string_view part) {
     uint64_t h = 1469598103934665603ull;
     const auto eat = [&](std::string_view s) {
@@ -229,6 +263,8 @@ void ReadyMap::add_edge(uint64_t a, uint64_t b, uint8_t kind, bool clear) {
 }
 
 void ReadyMap::settle() {
+    std::sort(border_.begin(), border_.end());
+    border_.erase(std::unique(border_.begin(), border_.end()), border_.end());
     std::sort(columns_.begin(), columns_.end(), [](const Column& a, const Column& b) { return a.key < b.key; });
     at_.clear();
     at_.reserve(columns_.size());
@@ -271,6 +307,13 @@ const NavGrid::Try* ReadyMap::tried(uint64_t a, uint64_t b, bool pillar) const {
     return it == tries_.end() || try_order(*it) != std::tuple(a, b, pillar) ? nullptr : &*it;
 }
 
+bool ReadyMap::on_border(uint64_t key, double z) const {
+    for (auto it = std::lower_bound(border_.begin(), border_.end(), key, [](const auto& b, uint64_t k) { return b.first < k; }); it != border_.end() && it->first == key; ++it) {
+        if (std::fabs(it->second - z) <= 2) return true;
+    }
+    return false;
+}
+
 const float* ReadyMap::fact(uint64_t key) const {
     const auto it = std::lower_bound(facts_.begin(), facts_.end(), key, [](const auto& f, uint64_t k) { return f.first < k; });
     return it == facts_.end() || it->first != key ? nullptr : &it->second;
@@ -282,7 +325,18 @@ std::string ReadyMap::pack() const {
     head.text(level);
     for (const double* d : numbers(limits)) head.raw(*d);
     head.byte(limits.can_jump), head.byte(limits.gravity_while_jumping), head.byte(limits.falls_reset);
-    head.raw(bare);
+    head.number(bare.size());
+    for (double b : bare) head.raw(b);
+    head.number(border_.size());
+    {
+        int lx = 0, ly = 0;
+        double lz = 0;
+        for (const auto& [k, z] : border_) {
+            const auto [x, y] = patch_xy(k);
+            head.whole(x - lx), head.whole(y - ly), head.length(z - lz);
+            lx = x, ly = y, lz = std::round(z);
+        }
+    }
     head.number(columns_.size());
     head.number(ways.size());
     for (const Way& w : ways) {
@@ -399,7 +453,15 @@ std::optional<ReadyMap> ReadyMap::read(std::string_view bytes) {
     m.level = head.text();
     for (double* d : numbers(m.limits)) *d = head.raw<double>();
     m.limits.can_jump = head.byte(), m.limits.gravity_while_jumping = head.byte(), m.limits.falls_reset = head.byte();
-    m.bare = head.raw<double>();
+    for (uint64_t n = head.number(); n && head.ok; --n) m.bare.push_back(head.raw<double>());
+    {
+        int x = 0, y = 0;
+        double z = 0;
+        for (uint64_t n = head.number(); n && head.ok; --n) {
+            x += static_cast<int>(head.whole()), y += static_cast<int>(head.whole()), z += head.length();
+            m.border_.push_back({pair_key(x, y), static_cast<float>(z)});
+        }
+    }
     const uint64_t columns = head.number();
     if (!head.ok || columns > in[kPlace].s.size()) return std::nullopt;
     for (uint64_t n = head.number(); n && head.ok; --n) {

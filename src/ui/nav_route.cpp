@@ -519,6 +519,8 @@ struct Ready {
     std::shared_ptr<core::ReadyMap> map;
     bool on = false;       // it lies under the walking map
     bool refused = false;  // made for another body, or not to be used here
+    std::string story;       // the level's state it's for (core::MapState), where it has several
+    uint64_t story_at = 0;   // when that was last looked at
     std::unordered_map<uint64_t, uint32_t> by_id;                 // into map->things
     std::unordered_map<uint64_t, std::vector<uint32_t>> in_patch;  // those to be found in each patch
     std::vector<State> state;
@@ -528,6 +530,8 @@ struct Ready {
     std::set<std::pair<void*, uint64_t>> strangers;  // parts it doesn't know, by patch: seen to
 };
 Ready g_ready;
+std::atomic<bool> g_maps_changed{false};  // one was downloaded
+uint64_t g_maps_seen = 0;                 // when that was last seen to
 
 void note_thing(const engine::Hit& h, double x, double y) {
     if (!h.actor) return;
@@ -1372,6 +1376,53 @@ int g_plan_queries = 0;
 int g_narrow_count = 0;
 std::string g_narrow_examples;
 
+// The level's data layers (parts the story turns on and off) that are active now, by name. WorldDataLayers' own list
+// (RepEffectiveActiveDataLayerNames) only has those on from the start.
+std::vector<std::string> active_layers(const Me& m) {
+    std::vector<std::string> out;
+    engine::Call get = engine::Call::on_class("WorldPartitionBlueprintLibrary", "GetDataLayerManager");
+    if (!get || !get.obj_arg("WorldContextObject", m.pawn).invoke()) return out;
+    Obj manager = get.obj();
+    if (!manager) return out;
+    engine::Call all(manager, "GetDataLayerInstances"), state(manager, "GetDataLayerInstanceEffectiveRuntimeState");
+    if (!all || !state || !all.invoke()) return out;
+    for (Obj layer : all.obj_array("ReturnValue")) {
+        Obj asset = engine::obj_prop(layer, "DataLayerAsset");
+        if (!asset || !state.obj_arg("InDataLayerInstance", layer).invoke()) continue;
+        if (state.number().value_or(0) == 2) out.push_back(engine::name(asset));  // Activated
+    }
+    return out;
+}
+
+// A level the story rebuilds has a map per state: the one for how it is now, none where none was made for that. Looked at
+// again now and then, as the story can switch it while the player's in it.
+void choose_map(const Me& m, uint64_t now) {
+    if (g_ready.story_at && now - g_ready.story_at < (g_ready.story.empty() ? 2000 : 10000)) return;
+    const bool first = g_ready.story_at == 0;
+    g_ready.story_at = now;
+    const std::string level = engine::name(engine::world());
+    if (!core::map_by_state(level)) return;
+    const auto on = active_layers(m);
+    const auto* state = core::map_state(level, [&](std::string_view layer) { return std::find(on.begin(), on.end(), layer) != on.end(); });
+    const std::string story = state ? std::string(state->name) : std::string();
+    if (first || story != g_ready.story) {
+        std::string names;
+        for (const auto& n : on) names += " " + n;
+        log::write("nav", std::format("{} is in state \"{}\" for its ready-made map; active layers:{}", level, story.empty() ? "none" : story, names.empty() ? " none" : names));
+    }
+    if (story == g_ready.story) return;
+    if (!g_ready.story.empty()) {  // it was another's: nothing of that holds
+        g_grid.clear();
+        g_other.grid.clear();
+        g_scout.map().clear();
+        g_ready = {};
+        g_ready.story_at = now;
+        g_map_cleared = true;
+    }
+    g_ready.story = story;
+    read_ready_file(story.empty() ? std::string() : level, story);
+}
+
 // A new level: a new map. Links are re-read every 10 s (doors and lifts can move them).
 void keep_map(const Me& m) {
     Obj w = engine::world();
@@ -1385,10 +1436,20 @@ void keep_map(const Me& m) {
         g_ready = {};
         g_link_ids.clear();
         g_links_seen.clear();
-        read_ready_file(engine::name(w));
+        const std::string level = engine::name(w);
+        read_ready_file(core::map_by_state(level) ? std::string() : level);  // by its state: choose_map
         g_map_cleared = true;
         g_links_at = 0;
+        g_maps_changed = false;
     }
+    // One downloaded meanwhile may be this level's. Only where it has none: one in use stays until the level is loaded again.
+    if (!g_ready.map && now - g_maps_seen > 5000 && g_maps_changed.exchange(false)) {
+        g_maps_seen = now;
+        const std::string level = engine::name(w);
+        if (!core::map_by_state(level)) read_ready_file(level);
+        else if (!g_ready.story.empty()) read_ready_file(level, g_ready.story);
+    }
+    choose_map(m, now);
     if (now - g_links_at > 10000) {
         g_links_at = now;
         collect_links(m);
@@ -1444,8 +1505,8 @@ uint64_t g_survey_at = 0;
 // The empty edges the ready-made map leaves out: no way leads over them, and a search that finds none went on across the
 // whole sea bed, square by square (Stone Wave Cliffs, 2026-12-29). Unless that's where the player or the goal is.
 void skip_bare(core::PlanRequest& r) {
-    if (!g_ready.on || g_ready.map->bare == 0) return;
-    const auto on_it = [&](const P3& p) { return std::fabs(p.z - g_ready.map->bare) < 300 && !g_ready.map->column(g_grid.column_at(p)); };
+    if (!g_ready.on || (g_ready.map->bare.empty() && !g_ready.map->has_border())) return;
+    const auto on_it = [&](const P3& p) { return (g_ready.map->has_border() || g_ready.map->is_bare(p.z, 300)) && !g_ready.map->column(g_grid.column_at(p)); };
     if (on_it(r.start) || (!r.survey && on_it(r.goal))) return;
     r.leave_out = [map = g_ready.map](const P3& p) { return map->left_out(g_grid.column_at(p), p.z); };
 }
@@ -1584,6 +1645,96 @@ void log_ways(const WaysOn& w, uint64_t took) {
 
 bool ways_surveying() { return g_ways_stage == WaysStage::Survey; }
 
+// ---- For the unexplored spots (unexplored.cpp) ----
+std::string held_why(const Me& m);
+// A finished survey's ground is read in parts, since a big one has 60,000 places and the scanner still asks the big one.
+uint64_t g_known_serial = 0;           // counts the big surveys finished
+std::shared_ptr<WaysJob> g_ground_next;  // the latest short one, not read yet
+std::shared_ptr<WaysJob> g_spot_ground;  // the one from an unexplored spot (spot_frame)
+struct GroundRead {
+    std::shared_ptr<WaysJob> job;  // the short one being read, or null: the big one
+    uint64_t serial = 0;
+    size_t bucket = 0;
+    core::Explored::Look look;
+};
+std::optional<GroundRead> g_ground_read;
+std::optional<core::Explored::Look> g_ground;
+
+void ground_frame(const Me& m) {
+    static uint64_t read = 0;  // the last big one
+    if (!g_ground_read) {
+        if (g_ground || m.riding) return;
+        const bool big = g_has_known && g_known_serial != read && sound(g_known);
+        if (!big && !g_ground_next && !g_spot_ground) return;
+        GroundRead r;
+        if (big) read = r.serial = g_known_serial;
+        else r.job = std::exchange(g_ground_next ? g_ground_next : g_spot_ground, nullptr);
+        const core::Planner& p = big ? g_known : r.job->survey;
+        r.look.start = p.from();
+        // Of a ready-made map its size alone ends it (survey_frame), and the places it didn't get to are known.
+        r.look.range = big ? (g_grid.ready() ? 1e6 : kSurveyRange) : 3500;
+        r.look.cost = big ? 1e18 : 3600;
+        r.look.cell = g_grid.settings().cell;
+        for (const auto& e : g_grid.exits()) r.look.exits.push_back(e.centre);
+        r.look.ground.reserve(big ? 70000 : 10000);
+        g_ground_read = std::move(r);
+    }
+    GroundRead& r = *g_ground_read;
+    if (!r.job && (!g_has_known || r.serial != g_known_serial)) {  // another has taken its place
+        g_ground_read.reset();
+        return;
+    }
+    if ((r.job ? r.job->survey : g_known).ground(r.bucket, 4000, r.look.ground)) return;
+    g_ground = std::move(r.look);
+    g_ground_read.reset();
+}
+
+// The short look from an unexplored spot. Without a ready-made map the big survey takes minutes and begins again as the player
+// walks on: one finished in ten minutes of Lumière, and took 11 spots of 21 off as seen to their end (2026-12-30).
+core::Planner g_spot_survey;
+bool g_spot_looking = false;
+uint64_t g_spot_began = 0;
+
+void drop_spot_look() {
+    g_spot_looking = false;
+    g_spot_survey = {};
+    g_spot_ground.reset();
+}
+
+// True if it used this turn's time on the map: every other turn at most.
+bool spot_frame(const Me& m, uint64_t now) {
+    static bool last = false;
+    if (!g_spot_looking || (last = !last)) return false;
+    engine::Tracer t = map_tracer(m);
+    if (!t) return false;
+    Probe probe(t, g_grid.settings().limits, Clock::now() + survey_budget());
+    const auto st = g_spot_survey.run(probe);
+    if (st == core::PlanStatus::Searching) return true;
+    g_spot_looking = false;
+    const P3 at = g_spot_survey.from();
+    const bool seen = st != core::PlanStatus::Failed && !g_spot_survey.start_guessed();
+    log::write("explored", std::format("a look from the spot at {:.0f} {:.0f} {:.0f}: {} places in {} ms{}", at.x, at.y, at.z, g_spot_survey.expansions(),
+                                       now - g_spot_began, seen ? "" : ", no floor there"));
+    if (seen) {
+        g_spot_ground = std::make_shared<WaysJob>();
+        g_spot_ground->survey = std::move(g_spot_survey);
+    }
+    g_spot_survey = {};
+    return true;
+}
+
+// The short look round, from the player or from a spot.
+core::PlanRequest short_look(const P3& from) {
+    core::PlanRequest r;
+    r.start = from;
+    r.survey = true;
+    r.ground_only = true;
+    r.max_range = 3500;
+    r.max_cost = 3600;
+    r.max_expansions = 20000;
+    return r;
+}
+
 // True if it used this turn's time on the map.
 bool ways_frame(const Me& m, uint64_t now) {
     if (g_ways_stage == WaysStage::Sort) {
@@ -1626,6 +1777,7 @@ bool ways_frame(const Me& m, uint64_t now) {
         g_ways_survey = {};
         g_ways_rounds = 0;
         sort_ways();
+        g_ground_next = g_ways_job;
         return true;
     }
     if (now - g_ways_wanted > 1000 || m.falling || m.custom || on_world_map(m.controller)) return false;
@@ -1633,14 +1785,7 @@ bool ways_frame(const Me& m, uint64_t now) {
     if (!g_ways && now - g_ways_began < 500) return false;
     g_ways_from = m.feet;
     g_ways_began = now;
-    core::PlanRequest r;
-    r.start = p3(m.feet);
-    r.survey = true;
-    r.ground_only = true;
-    r.max_range = 3500;
-    r.max_cost = 3600;
-    r.max_expansions = 20000;
-    g_ways_survey.start(g_grid, r);
+    g_ways_survey.start(g_grid, short_look(p3(m.feet)));
     g_ways_stage = WaysStage::Survey;
     return false;
 }
@@ -1694,7 +1839,7 @@ bool course_frame(const Me& m, uint64_t now) {
 // From a battle's start until the player is back from its arena and free to move (fight_frame).
 bool g_fighting = false;
 
-bool survey_running() { return (g_surveying || ways_surveying() || g_course_mapping) && !g_planning && !g_fighting && !battle::active(); }
+bool survey_running() { return (g_surveying || ways_surveying() || g_spot_looking || g_course_mapping) && !g_planning && !g_fighting && !battle::active(); }
 
 // ---- What's in the way, on the world map ----
 // Rough ground and water are solid to someone on foot, like any wall, so a place past them was only "no way found".
@@ -1959,7 +2104,7 @@ bool quick_frame(const Me& m, uint64_t now) {
 }
 
 #ifdef PA_DEV
-// Test builds: the live map to paintedaccess\\dev_map_<level>.bin, every two minutes at most, to check copies of levels
+// Test builds: the live map to paintedaccess\\dev\\dev_map_<level>.bin, every two minutes at most, to check copies of levels
 // made from the game's files against. The level's name, the map (NavGrid::raw), then each thing it met and where.
 void dump_map() {
     static uint64_t at = 0;
@@ -1977,7 +2122,9 @@ void dump_map() {
     }
     wchar_t exe[1024]{};
     GetModuleFileNameW(nullptr, exe, 1023);
-    const auto path = std::filesystem::path(exe).parent_path() / "paintedaccess" / ("dev_map_" + level + ".bin");
+    const auto path = std::filesystem::path(exe).parent_path() / "paintedaccess" / "dev" / ("dev_map_" + level + ".bin");
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
     log::write("nav", std::format("the map written out: {} columns, {} bytes, gathered in {} ms", g_grid.column_count(), out.size(),
                                   std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count()));
     std::thread([path, out = std::move(out)] {
@@ -1996,6 +2143,10 @@ void survey_frame(const Me& m) {
         warp.reset();
         g_surveying = g_has_known = g_known_holds = g_course_mapping = false;
         g_survey = g_known = {};
+        g_ground_next.reset();
+        g_ground_read.reset();
+        g_ground.reset();
+        drop_spot_look();
         drop_ways();
         g_been.clear();
         g_path.clear();
@@ -2029,6 +2180,7 @@ void survey_frame(const Me& m) {
         g_surveying = g_known_holds = false;
         if (g_course_mapping) g_course_mapping = false, g_course_line = {};
         if (ways_surveying()) drop_ways();
+        if (g_spot_looking) drop_spot_look();
     }
     if (g_planning) return;  // the route comes first
     // The game ticks every 5 ms or so: every other tick is left alone.
@@ -2039,6 +2191,10 @@ void survey_frame(const Me& m) {
             ran = now;
             return;
         }
+    }
+    if (turn && (g_has_known || g_surveying) && !g_map_cleared && !g_links_changed && spot_frame(m, now)) {
+        ran = now;
+        return;
     }
     // Two turns of three while it's at it.
     static int quick = 0;
@@ -2079,6 +2235,7 @@ void survey_frame(const Me& m) {
         g_survey = {};
         g_known_links = std::move(g_survey_links);
         g_has_known = g_known_holds = true;
+        ++g_known_serial;
         log::write("nav", std::format("survey from {:.0f} {:.0f} {:.0f}: {} places in {} ms, {}; {} steps of walked ground, {} things", g_known.from().x,
                                       g_known.from().y, g_known.from().z, g_known.expansions(), now - g_survey_at,
                                       g_known.exhausted() ? "all there is" : "stopped at its limit", g_grid.trail_size(), g_things.size()));
@@ -2216,14 +2373,14 @@ bool ready_attach(const Me& m) {
             for (double y = c.y - r; y <= c.y + r; y += 50) without.push_back(g_grid.column_at({x, y, 0}));
         }
     };
-    for (const auto& f : g_falls) {
-        const double r = std::hypot(f.extent.x, f.extent.y);
-        if (r > 15000) {
-            g_ready.refused = true;
-            log::write("nav", "the ready-made map isn't used: a zone that sends the player back covers too much of the level");
-            return false;
+    // Of a zone that sends the player back, only the squares with ground in it: one far below a whole level, 800 m across, has
+    // none (2026-12-30).
+    if (!g_falls.empty()) {
+        for (const auto& c : g_ready.map->columns()) {
+            const auto [i, j] = core::ReadyMap::patch_xy(c.key);
+            const double x = g_grid.centre(i), y = g_grid.centre(j);
+            if (std::any_of(c.floors.begin(), c.floors.end(), [&](const core::Floor& f) { return in_fall(x, y, f.z); })) without.push_back(c.key);
         }
-        add(f.centre, r + 100);
     }
     for (const auto& z : g_crouch) add(z.centre, std::hypot(z.extent.x, z.extent.y) + 100);
     g_grid.set_ready(g_ready.map.get());
@@ -2458,6 +2615,7 @@ void trail_frame(const Me& m) {
     }
     P3 feet = p3(m.feet);
     walked_to(m.feet);
+    if (!m.riding && held_why(m).empty()) unexplored::walked(m.feet);
     // Kept by the middle of narrow ground: walked along its edge once, routes led along the edge ever after, and each
     // walk a little further out (Wipeout, 2026-12-25).
     if (const auto mid = to_middle()) feet = {feet.x + mid->first, feet.y + mid->second, feet.z};
@@ -2505,6 +2663,7 @@ struct Route {
     std::string doubt;
     engine::Ref target;
     std::optional<Vec3> point;         // a fixed spot (a mark) instead of an actor
+    bool unexplored = false;           // the point is an unexplored spot (unexplored.cpp)
     std::optional<double> face_yaw;    // autowalk's facing on arrival (a mark's saved camera yaw)
     std::string name;
     std::vector<core::Waypoint> wps;
@@ -2551,6 +2710,7 @@ struct Route {
     P3 askew{1e18, 0, 0};       // the take-off given up on, for coming in too far off its line
     std::vector<P3> nudges;     // wedged: places to push towards, one after the other, the last one first
     uint64_t nudge_until = 0;
+    bool anew = false;         // once pushed free, another route: the last one led into where it was wedged
     uint64_t still_since = 0, still_asked = 0;  // held_still()
     uint64_t step_said = 0;    // when guide last said to jump up a step
     uint64_t now_said = 0;     // ...and when it last named the move the player is at
@@ -5482,6 +5642,16 @@ void route_frame(const Me& m) {
         stop(strings::target_gone, speech::Kind::Event);
         return;
     }
+    // An unexplored spot counts as explored once the player is in its ground, which can be metres short of it: guide led
+    // on to one already done (Sanctuary, 2026-12-30). Walking to within 2.5 m takes it off too: that's arriving.
+    if (g_r.unexplored && !m.falling && !m.custom && unexplored::explored(*target)) {
+        const double off = flat(m.feet, p3(*target));
+        const bool there = off < 300 && std::fabs(target->z - m.feet.z) < 200;
+        log::write("nav", std::format("{} is explored, {:.0f} cm off: the route ends", g_r.name, off));
+        stop(there ? std::string(strings::arrived(g_r.name)) : std::string(strings::unexplored_done), speech::Kind::Event);
+        cue(audio::Cue::Arrived);
+        return;
+    }
     const uint64_t now = now_ms();
     // Arrived: within 2 m across, and at the target's level. Measured from the feet: from the body's
     // middle with 3 m of slack, standing under a chest on a ledge 3.4 m up counted as arriving
@@ -5688,6 +5858,17 @@ void route_frame(const Me& m) {
                 stop(strings::walk_stuck, speech::Kind::Event);
                 return;
             }
+            // Look again around here, and keep away from where it stuck: 1.5 m round the point 75 cm
+            // ahead, the whole gap and the player's own spot. With 75 cm the next route went one
+            // cell past the mark's edge, through the same gap (a crate at the Lumière festival,
+            // 2026-12-14: three stalls before a route went the other way round).
+            const auto keep_away = [&](double cost) {
+                g_grid.forget_near(p3(m.feet), 300);
+                if (g_r.next >= g_r.wps.size()) return;
+                const auto& t = g_r.wps[g_r.next].pos;
+                const double d = std::max(1.0, flat(m.feet, t));
+                g_grid.penalize({m.feet.x + (t.x - m.feet.x) / d * 75, m.feet.y + (t.y - m.feet.y) / d * 75, m.feet.z}, 150, cost);
+            };
             // If a step up is in the way, jump, once: how the player got up that rock. Not only the first time it's stuck:
             // pushing sideways may be what brings it in front of the step (Ancient Sanctuary, 2026-12-30).
             if (g_cfg.nav.auto_moves && g_r.next < g_r.wps.size()) {
@@ -5701,20 +5882,16 @@ void route_frame(const Me& m) {
                     return;
                 }
                 if (g_r.stuck == 1 && g_r.wps[g_r.next].move == Move::Walk && start_nudges(m, to, now)) {
+                    // Lightly, the first time: it may only have caught on something, with the way round a long one. Without a
+                    // mark it walked straight back into a gap too narrow for it (Lumière, 2026-12-30).
+                    keep_away(core::NavGrid::kSlightPenalty);
+                    g_r.anew = true;
                     nudge_frame(m, now);
                     return;
                 }
             }
-            // Look again around here, and keep away from where it stuck: 1.5 m round the point 75 cm
-            // ahead, the whole gap and the player's own spot. With 75 cm the next route went one
-            // cell past the mark's edge, through the same gap (a crate at the Lumière festival,
-            // 2026-12-14: three stalls before a route went the other way round).
-            g_grid.forget_near(p3(m.feet), 300);
-            if (g_r.next < g_r.wps.size()) {
-                const auto& t = g_r.wps[g_r.next].pos;
-                const double d = std::max(1.0, flat(m.feet, t));
-                g_grid.penalize({m.feet.x + (t.x - m.feet.x) / d * 75, m.feet.y + (t.y - m.feet.y) / d * 75, m.feet.z}, 150);
-            }
+            keep_away(core::NavGrid::kPenalty);
+            g_r.anew = false;
             g_r.last_progress = now;
             g_r.stuck_plan = g_scout_off = true;
             if (g_r.partial && resume_search()) {
@@ -5729,6 +5906,16 @@ void route_frame(const Me& m) {
             if (flat(m.feet, g_r.stuck_at) < 30 && g_r.next < g_r.wps.size()) start_nudges(m, g_r.wps[g_r.next].pos, now);
         }
         if (nudge_frame(m, now)) return;
+        if (g_r.anew && !m.falling && !m.custom) {
+            g_r.anew = false;
+            g_r.last_progress = now;
+            g_r.stuck_plan = g_scout_off = true;
+            if (g_r.partial && resume_search()) {
+                input::set_walk_stick(true, 0, 0);
+                return;
+            }
+            start_plan(m, *target);
+        }
         if (g_r.next < g_r.wps.size()) walk_frame(m);
         else if (g_r.partial) input::set_walk_stick(true, 0, 0);  // the end of it: the target isn't this way
         else stick_towards(bearing_to(m, p3(*target)));
@@ -6494,6 +6681,8 @@ void route_anew() {
     g_r.air_way = {};
     g_r.air_at = g_r.air_since = 0;
     g_r.stuck = g_r.failures = 0;
+    g_r.nudges.clear();
+    g_r.anew = false;
 }
 }  // namespace
 
@@ -6510,7 +6699,7 @@ void race_began() {
 
 namespace {
 // An actor target, or a fixed point (a mark) with the facing to turn to on arrival.
-void start_route(engine::Ref target, std::optional<Vec3> point, std::optional<double> face, std::string name, bool walk) {
+void start_route(engine::Ref target, std::optional<Vec3> point, std::optional<double> face, std::string name, bool walk, bool spot = false) {
     const auto m = me();
     if (!m) {
         speech::speak(strings::not_in_world, speech::Kind::Answer);
@@ -6561,6 +6750,7 @@ void start_route(engine::Ref target, std::optional<Vec3> point, std::optional<do
     g_r.walking = walk;
     g_r.target = target;
     g_r.point = point;
+    g_r.unexplored = spot;
     g_r.face_yaw = face;
     g_r.name = std::move(name);
     g_r.doubt = std::move(doubt);
@@ -6586,8 +6776,8 @@ void start_route(engine::Ref target, std::optional<Vec3> point, std::optional<do
 
 void start(engine::Ref target, std::string name, bool walk) { start_route(target, std::nullopt, std::nullopt, std::move(name), walk); }
 
-void start_point(engine::Vec3 at, std::string name, bool walk, std::optional<double> face_yaw) {
-    start_route({}, at, face_yaw, std::move(name), walk);
+void start_point(engine::Vec3 at, std::string name, bool walk, std::optional<double> face_yaw, bool spot) {
+    start_route({}, at, face_yaw, std::move(name), walk, spot);
 }
 
 void stop() {
@@ -6833,124 +7023,8 @@ void bridges_frame(const Me& m) {
 }
 }  // namespace
 
-// A tool for checking the offline copies of levels against the game: paintedaccess_spots.txt next
-// to the mod holds lines "x y label". Once per game, each spot within 80 m of the player gets the
-// game's own collision logged: every surface straight down from 20 m above the feet to 25 m below,
-// with its normal's height, what it belongs to, and "climbable" when the mantle's channel hits it
-// there. Written for the Intact Mine's columns in Flying Waters (2026-12-20), which nobody could
-// stand on to check. Each surface also says whether the body has room on it, and what's in its way.
-// Lines "leg x y z tx ty tz label" are planned one after the other from the first place to the
-// second, once per game, within 80 m of the first: which step of a way the offline copy finds is
-// missing in the game (the Ancient Sanctuary's cage, 2026-12-24). No file, nothing happens.
 namespace {
-struct Spot {
-    double x = 0, y = 0;
-    std::string label;
-    bool done = false;
-};
-std::filesystem::path g_spots_path;
-std::vector<Spot> g_spots;
-bool g_spots_read = false;
-
-struct Leg {
-    P3 from, to;
-    std::string label;
-    bool done = false;
-};
-std::vector<Leg> g_legs;
-core::Planner g_leg_plan;
-int g_leg = -1;  // the one being planned
-
-void legs_frame(const Me& m) {
-    if (g_planning) return;  // the player's own search first
-    if (g_leg < 0) {
-        for (size_t i = 0; i < g_legs.size() && g_leg < 0; ++i) {
-            if (!g_legs[i].done && flat(m.feet, g_legs[i].from) < 8000) g_leg = static_cast<int>(i);
-        }
-        if (g_leg < 0) return;
-        Leg& l = g_legs[static_cast<size_t>(g_leg)];
-        l.done = true;
-        core::PlanRequest r;
-        r.start = l.from;
-        r.set_target(l.to);
-        r.max_range = core::flat_distance(l.from, l.to) + 1500;
-        r.max_expansions = 15000;
-        g_leg_plan.start(g_grid, r);
-    }
-    engine::Tracer t = map_tracer(m);
-    if (!t) return;
-    Probe probe(t, g_grid.settings().limits, Clock::now() + std::chrono::milliseconds(3));
-    if (g_leg_plan.run(probe) == core::PlanStatus::Searching) return;
-    std::string way;
-    for (const auto& w : g_leg_plan.route()) way += std::format(" {}({:.0f} {:.0f} {:.0f})", core::move_id(w.move), w.pos.x, w.pos.y, w.pos.z);
-    log::write("navprobe", std::format("leg {}: {}, {} expansions:{}", g_legs[static_cast<size_t>(g_leg)].label, core::status_id(g_leg_plan.status()),
-                                       g_leg_plan.expansions(), way));
-    g_leg = -1;
-}
-
-void spots_frame(const Me& m) {
-    if (!g_spots_read) {
-        g_spots_read = true;
-        std::ifstream in(g_spots_path);
-        for (std::string line; std::getline(in, line);) {
-            if (line.empty() || line[0] == '#') continue;
-            std::istringstream s(line);
-            if (line.starts_with("leg ")) {
-                std::string word;
-                Leg l;
-                if (s >> word >> l.from.x >> l.from.y >> l.from.z >> l.to.x >> l.to.y >> l.to.z) {
-                    std::getline(s >> std::ws, l.label);
-                    g_legs.push_back(std::move(l));
-                }
-                continue;
-            }
-            Spot p;
-            if (s >> p.x >> p.y) {
-                std::getline(s >> std::ws, p.label);
-                g_spots.push_back(std::move(p));
-            }
-        }
-        if (!g_spots.empty()) log::write("navprobe", std::format("{} spots to check from {}", g_spots.size(), g_spots_path.filename().string()));
-    }
-    if (m.falling || battle::active()) return;
-    if (!g_legs.empty()) legs_frame(m);
-    if (g_spots.empty()) return;
-    engine::Tracer t = tracer(m);
-    if (!t) return;
-    int n = 0;
-    for (auto& p : g_spots) {
-        if (p.done || std::hypot(p.x - m.feet.x, p.y - m.feet.y) > 8000) continue;
-        if (++n > 8) break;  // a few a tick
-        p.done = true;
-        std::string out;
-        double z = m.feet.z + 2000;
-        const double bottom = m.feet.z - 2500;
-        for (int k = 0; k < 12 && z > bottom; ++k) {
-            const auto h = t.line({p.x, p.y, z}, {p.x, p.y, bottom});
-            if (!h || !h->blocking) break;
-            const double hz = h->impact.z;
-            const auto c = t.climbable({p.x, p.y, hz + 30}, {p.x, p.y, hz - 20});
-            std::string room;
-            const auto& l = g_grid.settings().limits;
-            if (!h->start_penetrating && h->normal.z >= l.walkable_floor_z) {
-                const double r = l.capsule_radius * 0.9;
-                const auto [lift, half] = core::body_check(l, 0, r);
-                const Vec3 at{p.x, p.y, hz + lift};
-                const auto fit = t.capsule(at, at, r, half);
-                room = fit && fit->blocking ? " no room, " + engine::name(fit->actor) : " room";
-            }
-            out += std::format(" {:.0f}({:.2f} {}{}{})", hz, h->normal.z, engine::name(h->actor), c && c->blocking ? " climbable" : "", room);
-            z = hz - 20;
-        }
-        log::write("navprobe", std::format("spot {} {:.0f} {:.0f}:{}", p.label, p.x, p.y, out.empty() ? " nothing" : out));
-    }
-}
-}  // namespace
-
-void set_spots_path(const std::filesystem::path& p) { g_spots_path = p; }
-
-namespace {
-// Which of the level's data layers (parts the story turns on and off) the game has active and loaded,
+// Which of the level's data layers (parts the story turns on and off) the game has active and loaded from the start,
 // by their instance names (DataLayer_<guid>, as the level's streaming cells name them), for building
 // the offline copies with only what's there. A copy with every layer had a destroyed-boat layer's rocks
 // by the Intact Mine's columns, which aren't in the game (2026-12-20).
@@ -7035,7 +7109,6 @@ void frame() {
     engine::set_stage("nav: level probe");
     if (slow_tick) probe_frame(*m);
     engine::set_stage("nav: spots");
-    if (slow_tick) spots_frame(*m);
     engine::set_stage("nav: bridges");
     if (slow_tick) bridges_frame(*m);
     engine::set_stage("nav: rides");
@@ -7071,6 +7144,7 @@ void frame() {
     if (slow_tick) trail_frame(*m);
     engine::set_stage("nav: survey");
     survey_frame(*m);
+    if (slow_tick) ground_frame(*m);
     engine::set_stage("nav: rooms");
     if (slow_tick && !m->falling) doors::rooms_frame(m->feet);
     engine::set_stage("nav: ledge guard");
@@ -7131,6 +7205,14 @@ bool surveyed() { return saw_all() || saw_open(); }
 
 void want_ways() { g_ways_wanted = now_ms(); }
 const WaysOn* ways_on() { return g_ways ? &*g_ways : nullptr; }
+bool look_from_free() { return !g_spot_looking && !g_spot_ground && !g_grid.ready() && !g_r.active && !g_planning && (g_has_known || g_surveying); }
+void look_from(const Vec3& at) {
+    g_spot_survey = {};
+    g_spot_survey.start(g_grid, short_look(p3(at)));
+    g_spot_looking = true;
+    g_spot_began = now_ms();
+}
+std::optional<core::Explored::Look> take_ground() { return std::exchange(g_ground, std::nullopt); }
 
 ReachInfo reach_of(Obj target, const engine::Vec3& at) {
     core::PlanRequest r;
@@ -7355,6 +7437,7 @@ std::vector<TraversalPoint> traversal_points(const Body& b) {
     return out;
 }
 
+void maps_changed() { g_maps_changed = true; }
 void play_glossary_cue(size_t index) {
     if (g_cfg.nav.cue_volume == 0) speech::speak(strings::cues_off, speech::Kind::Answer);
     play_glossary_cue_inner(index);

@@ -132,7 +132,8 @@ Result get(std::string_view url, std::string& body, int timeout_ms) {
     });
 }
 
-Result download(std::string_view url, const std::filesystem::path& path, std::string& sha256, int timeout_ms) {
+Result download(std::string_view url, const std::filesystem::path& path, std::string& sha256, int timeout_ms,
+                const std::function<void(size_t)>& came) {
     Sha256 h;
     if (!h.ok()) return {false, 0, "SHA-256 unavailable"};
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -140,11 +141,21 @@ Result download(std::string_view url, const std::filesystem::path& path, std::st
     Result r = fetch(url, timeout_ms, [&](const char* p, size_t n) {
         h.add(p, n);
         out.write(p, static_cast<std::streamsize>(n));
+        if (came) came(n);
         return static_cast<bool>(out);
     });
     out.close();
     if (r.ok) sha256 = h.hex();
     return r;
+}
+
+std::string sha256_of(const std::filesystem::path& path) {
+    Sha256 h;
+    std::ifstream in(path, std::ios::binary);
+    if (!h.ok() || !in) return {};
+    std::vector<char> buf(1024 * 1024);
+    while (in.read(buf.data(), static_cast<std::streamsize>(buf.size())) || in.gcount()) h.add(buf.data(), static_cast<size_t>(in.gcount()));
+    return h.hex();
 }
 
 }  // namespace e33::update::net

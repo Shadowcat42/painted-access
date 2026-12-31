@@ -1428,7 +1428,7 @@ bool supported_param(void* field) {
     if (p.type == "StructProperty") {
         const std::string n = struct_name_of(field);
         return n == "Vector" || n == "Vector2D" || n == "GameplayTag" || n == "Rotator" || n == "LinearColor" || n == "HitResult" || n == "QualifiedFrameTime" ||
-               n == "InputActionValue";
+               n == "InputActionValue" || n == "TimerHandle";
     }
     return false;
 }

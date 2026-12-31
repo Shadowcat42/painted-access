@@ -65,7 +65,7 @@ inline constexpr std::string_view kSumsName = "SHA256SUMS.txt";
 // The lowercase hex SHA-256 listed for `file` in a sha256sum-style list ("<hex>  <name>").
 std::optional<std::string> sha256_for(std::string_view sums, std::string_view file);
 
-// paintedaccess-update.txt in the mod's folder: what the updater remembers between launches.
+// data\update.txt in the mod's folder: what the updater remembers between launches.
 // Not settings (those live in the ini), so the player never needs to edit it.
 struct State {
     std::optional<Version> skipped;     // "Skip this version"

@@ -163,6 +163,12 @@ std::string hp_words(Obj character, double hp, const std::string& max_hp, Obj ma
     return max ? strings::hp_bar(core::bar_percent(hp, *max)) : std::string();
 }
 
+// "Shield 2", or empty without one: the portrait's counter, and an icon for each on an enemy's health bar.
+std::string shield_words(Obj stats) {
+    const int n = engine::int_prop(stats, "CurrentShieldPoints").value_or(0);
+    return n > 0 ? strings::shield(std::to_string(n)) : std::string();
+}
+
 // The targeted fighters. `groups` is the game's own list of what left and right step through, in
 // screen order from the left, so the position is where the player is along it.
 std::string describe_target(const std::vector<Obj>& targets, const std::vector<Obj>& groups, int type, Obj manager) {
@@ -175,7 +181,7 @@ std::string describe_target(const std::vector<Obj>& targets, const std::vector<O
         return mb.build();
     }
     const CharInfo i = info_of(targets[0]);
-    mb.add(i.name).add(hp_words(targets[0], i.hp, i.max_hp, manager));
+    mb.add(i.name).add(hp_words(targets[0], i.hp, i.max_hp, manager)).add(shield_words(stats_of(targets[0])));
     for (size_t k = 0; k < groups.size() && groups.size() > 1; ++k) {
         if (contains(engine::obj_array_prop(groups[k], "Characters"), targets[0])) {
             mb.add(strings::position(static_cast<int>(k), static_cast<int>(groups.size())));
@@ -943,14 +949,11 @@ std::vector<std::string> review_lines(Obj fighter, Obj manager) {
         lines.push_back(strings::ap_line(format_number(i.ap)));
         if (std::string g = gradient_line(manager); !g.empty()) lines.push_back(std::move(g));
     }
-    // The portrait's shield counter shows only when there is a shield.
     if (const auto bmax = engine::int64_prop(stats, "StunBreakBarMax"); bmax && *bmax > 0 && !party) {
         lines.push_back(strings::break_bar(core::bar_percent(
             static_cast<double>(engine::int64_prop(stats, "StunBreakBarCurrent").value_or(0)), static_cast<double>(*bmax))));
     }
-    if (const int shield = engine::int_prop(stats, "CurrentShieldPoints").value_or(0); shield > 0) {
-        lines.push_back(strings::shield(std::to_string(shield)));
-    }
+    if (std::string s = shield_words(stats); !s.empty()) lines.push_back(std::move(s));
     if (party) {
         if (std::string m = mechanic_line(fighter); !m.empty()) lines.push_back(std::move(m));
     }

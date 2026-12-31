@@ -144,7 +144,7 @@ std::string readable_name(std::string_view raw) {
     auto noise = [](std::string t) {
         for (char& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return t == "bp" || t == "jrpg" || t == "npc" || t == "npcs" || t == "sm" || t == "sk" || t == "gpe" ||
-               t == "abp" || t == "jrpgnpcdialog" || t == "dialog" || t == "dialogue" || t == "empty" || t == "character" || t == "camp" || t == "pawn";
+               t == "abp" || t == "jrpgnpcdialog" || t == "dialog" || t == "dialogue" || t == "empty" || t == "empty3" || t == "character" || t == "camp" || t == "pawn";
     };
     std::vector<std::string> kept;
     for (auto& t : tokens) {

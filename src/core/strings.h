@@ -30,6 +30,7 @@ inline constexpr std::string_view feature_settings = "the settings menu";
 inline constexpr std::string_view feature_nav = "navigation";
 inline constexpr std::string_view feature_explore = "explore sounds";
 inline constexpr std::string_view feature_places = "place names";
+inline constexpr std::string_view feature_unexplored = "unexplored spots";
 inline constexpr std::string_view feature_combat_cues = "combat cues";
 inline constexpr std::string_view feature_input_type = "input detection";
 inline constexpr std::string_view feature_focus = "menu reading";
@@ -295,12 +296,13 @@ inline constexpr std::array<std::string_view, 20> xbox_buttons = {
     "right stick up", "right stick down", "right stick left", "right stick right"};
 
 // In core::Command order.
-inline constexpr std::array<std::string_view, 34> command_names = {
+inline constexpr std::array<std::string_view, 35> command_names = {
     "next item", "previous item", "next category", "previous category", "where is it",
     "guide me", "autowalk", "facing", "snap camera to compass", "snap camera left", "snap camera right", "ledge guard", "objective", "help", "settings", "repeat last line", "reset speech",
     "next fighter", "previous fighter", "next detail", "previous detail", "character gauge",
     "explore sounds", "drop mark", "delete mark", "rename mark", "hide or unhide selected item",
-    "buttons on this screen", "what you have to spend", "HP", "AP", "where am I", "describe the weapon or outfit", "travel to the selected entrance"};
+    "buttons on this screen", "what you have to spend", "HP", "AP", "where am I", "describe the weapon or outfit", "travel to the selected entrance",
+    "nearest unexplored spot"};
 
 inline constexpr std::string_view mod_layer = "mod";
 
@@ -412,6 +414,7 @@ inline constexpr std::string_view set_map_travel = "World map: travel to entranc
 inline constexpr std::string_view set_auto_aim = "Autoaim for shots";
 inline constexpr std::string_view set_update_check = "Check for updates when the game starts";
 inline constexpr std::string_view set_check_now = "Check for updates now";
+inline constexpr std::string_view set_download_maps = "Download ready-made maps";
 // In Awareness's order.
 inline constexpr std::array<std::string_view, 3> awareness_values = {"normal", "reduced", "none"};
 // In ExplorePings' order.
@@ -517,6 +520,68 @@ inline constexpr std::string_view entrance_objective = "objective";
 inline constexpr std::string_view smoke_red = "red smoke";
 inline constexpr std::string_view smoke_blue = "blue smoke";
 inline constexpr std::string_view chest = "Chest";
+// Spots that start a conversation with nobody set up there, by their conversation's class: what's seen there, and whether
+// it's a thing or people (docs/navigation.md, "Names from the conversation"). The masks and canvases are deliberately not
+// told apart by what they stand for, which would give it away; nor do the pots say who is in them.
+struct TalkSpot {
+    std::string_view conversation, name;
+    bool thing;
+};
+inline constexpr TalkSpot talk_spots[] = {
+    {"BP_Dialogue_Boulangerie_C", "Bakery stall", true},
+    {"BP_Dialogue_MainPlaza_Furnitures_C", "Abandoned furniture", true},
+    {"BP_Dialogue_FirstPlaza_Flowers_C", "Flower stall", true},
+    {"BP_Dialogue_Harbour_FlowersRemaining_C", "Flower stall", true},
+    {"BP_Dialogue_WayDown_FlowerMarket_C", "Flower market", true},
+    {"BP_Dialogue_Gardens_GustaveFlower_C", "Flower", true},
+    {"BP_Dialogue_Harbour_HotelLove_C", "Hotel", true},
+    {"BP_Dialogue_MainPlaza_Trashcan_C", "Trashcan", true},
+    {"BP_Dialogue_MainPlaza_Trashcan_useless_C", "Trashcan Useless", true},
+    {"BP_Dialogue_Harbour_GommageStarts_C", "Way to the harbour", true},
+    {"BP_Dialogue_LumiereAct3_Exp60Journal_C", "Something in the water", true},
+    {"BP_Dialogue_Lumiere_Act3_EndingChoice_C", "Final choice", true},
+    {"BP_Dialogue_WayDown_Family_C", "Family", false},
+    {"BP_Dialogue_MainPlaza_Arrival_C", "Crowd", false},
+    {"BP_Dialogue_Harbour_Main_C", "Harbour crowd", false},
+    {"BP_Dialogue_Harbour_Crowd_Left_C", "Harbour crowd", false},
+    {"BP_Dialogue_Harbour_CrowdRight_C", "Harbour crowd", false},
+    {"BP_Dialogue_WayDown_ExpeditionRecruiters_C", "Expedition recruiters", false},
+    {"BP_Dialogue_Lumiere_Act3_FacelessBoyEnd_C", "Faceless Boy", false},
+    {"BP_Dialogue_AliciaCanvas_C", "Canvas on an easel", true},
+    {"BP_Dialogue_AliciaFamilyPortrait_C", "Family portrait", true},
+    {"BP_Dialogue_AliciaGallery_C", "Paintings", true},
+    {"BP_Dialogue_AliciaInstruments_C", "Harp and piano", true},
+    {"BP_Dialogue_AliciaManorDoor_C", "Front door", true},
+    {"BP_Dialogue_AliciaPets_C", "Pets by the fire", true},
+    {"BP_Dialogue_AliciaReno_C", "Fire-damaged wall", true},
+    {"BP_Dialogue_ManorCanvasFamily_C", "Picture frame", true},
+    {"BP_Dialogue_Manor_Wardrobe_C", "Wardrobe", true},
+    {"BP_Dialogue_Manor_Obscur_C", "Dead creature", true},
+    {"BP_Dialogue_Mask_Anger_C", "Mask", true},
+    {"BP_Dialogue_Mask_Joy_C", "Mask", true},
+    {"BP_Dialogue_Mask_Sadness_C", "Mask", true},
+    {"BP_Dialog_Frame_CleasTower_C", "Trial frame", true},
+    {"BP_Dialog_AlphaCanvas_CleasTower_Dualliste_C", "Canvas", true},
+    {"BP_Dialog_AlphaCanvas_CleasTower_Clea_C", "Canvas", true},
+    {"BP_Dialog_AlphaCanvas_CleasTower_Lampmaster_C", "Canvas", true},
+    {"BP_Dialog_AlphaCanvas_CleasTower_Simon_C", "Canvas", true},
+    {"BP_Dialogue_CLeaFlyingHouse_MainDoor_C", "Front door", true},
+    {"BP_Dialogue_CleaWorkshop_MainQuest_C", "Statue of a beast", true},
+    {"BP_Dialog_MonolithInterior_TeleportToMonolith_C", "Monolith entrance", true},
+    {"BP_Dialogue_MonolithSmallLevel_CanvasFamily_C", "Family portrait", true},
+    {"BP_Dialogue_MimeChromaZoneEntrance_C", "Chroma door", true},
+    {"BP_Dialogue_RF_Reward_C", "Swirling paint", true},
+    {"BP_Dialogue_ResurrectionGestral_C", "Sacred River", true},
+    {"BP_Dialogue_DarkGestralArena_Pots_C", "Pots", true},
+    {"BP_Dialogue_SireneDress_Gate_C", "Gate", true},
+    {"BP_Dialogue_VD_BirthdayDoor_C", "Birthday cake", true},
+    {"BP_Dialogue_OsquioRematch_C", "Chroma remains", true},
+    {"BP_Dialogue_TheAbyss_SimonP2Rematch_C", "Chroma remains", true},
+    {"BP_Dialogue_Reacher_OrphelinWorkshop_C", "Orphelin", false},
+    {"BP_Dialog_OrangeForest_SapWoman_C", "Lady of Sap", false},
+    {"BP_Dialog_VD_Gestral_Ride_Queue_C", "Queue of gestrals", false},
+    {"BP_DS_VD_OsquioPoem_C", "Osquio", false},
+};
 inline constexpr std::string_view gramophone = "Gramophone";
 inline constexpr std::string_view moving_platform = "Moving platform";
 // Platforms the player rides, by what they look like.
@@ -838,6 +903,14 @@ inline std::string now_hidden(std::string_view name) { return std::format("{} hi
 inline std::string now_unhidden(std::string_view name) { return std::format("{} unhidden", name); }
 inline std::string cant_hide(std::string_view name) { return std::format("{} can't be hidden", name); }
 inline constexpr std::string_view hidden_unsaved = "Couldn't save the hidden items file.";
+// The nearest unexplored spot: "Unexplored spot, 40 metres, ahead left". Pressed again soon: the next nearest.
+inline constexpr std::string_view unexplored_spot = "Unexplored spot";
+// The one selected or guided to counts as explored now, though the player isn't right at it.
+inline constexpr std::string_view unexplored_done = "Spot explored";
+inline constexpr std::string_view unexplored_none = "Nothing unexplored that I know of";
+inline constexpr std::string_view unexplored_looking = "still looking around";
+inline constexpr std::string_view unexplored_not_here = "Unexplored spots aren't kept here";
+inline std::string unexplored_shut(std::string_view what) { return std::format("Unexplored, {}", what); }
 // Travel on the world map (an assist).
 inline constexpr std::string_view travel_off = "Travel is off. It's under Assists in the settings.";
 inline constexpr std::string_view travel_map_only = "Travel only works on the world map.";
@@ -881,6 +954,39 @@ inline std::string update_found(std::string_view latest) {
 inline std::string update_none(std::string_view installed) { return std::format("No newer version. You have {}.", installed); }
 inline constexpr std::string_view update_check_failed = "Couldn't check for updates. The log says why.";
 inline constexpr std::string_view update_dev_build = "This is a development build, which doesn't update.";
+// The ready-made maps (src/update/maps.cpp): the question before the game window, the settings menu's "Download ready-made maps",
+// and what's said as they come.
+inline std::string megabytes(uint64_t bytes) {
+    return bytes < 1'000'000 ? std::string("less than 1 megabyte") : std::format("{} MB", (bytes + 500'000) / 1'000'000);
+}
+inline std::string maps_question(uint64_t bytes) {
+    return std::format(
+        "Painted Access has ready-made maps of the game's levels ({}). With them, guide and autowalk find routes much faster.\n\n"
+        "You can wait for the maps to finish downloading, or start the game now and download them while you play. If you play now, "
+        "each map works as soon as it has arrived, also for the area you're in. Until then, finding routes there is slower.\n\n"
+        "You can also download them later, in the Updates category of the mod's settings.",
+        megabytes(bytes));
+}
+inline constexpr std::string_view maps_wait = "&Download, then start the game";
+inline constexpr std::string_view maps_play = "Download while I &play";
+inline constexpr std::string_view maps_not_now = "&Not now";
+inline constexpr std::string_view maps_start_now = "&Start the game now and keep downloading";
+inline constexpr std::string_view maps_title = "Painted Access maps";
+inline constexpr std::string_view maps_checking = "Checking for maps";
+inline std::string maps_downloading(size_t count, uint64_t bytes) {
+    return std::format("Downloading {} map{}, {}", count, count == 1 ? "" : "s", megabytes(bytes));
+}
+inline std::string maps_percent(int value) { return std::format("downloading, {}", percent(value)); }  // the entry's state
+inline std::string maps_progress(int value, size_t done, size_t wanted) {
+    return std::format("Downloading maps, {}, {} of {} done", percent(value), done, wanted);
+}
+inline constexpr std::string_view maps_done = "Maps downloaded";
+inline constexpr std::string_view maps_up_to_date = "You have all the maps";
+inline std::string maps_failed(size_t count) {
+    return std::format("{} map{} couldn't be downloaded. The log says why.", count, count == 1 ? "" : "s");
+}
+inline constexpr std::string_view maps_no_list = "Couldn't check for maps. The log says why.";
+inline constexpr std::string_view maps_dev_build = "This is a development build, which doesn't download maps.";
 // Spoken at the next start when an update was started but the version didn't change.
 inline std::string update_install_failed(std::string_view wanted, std::string_view running) {
     return std::format(

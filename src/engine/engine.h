@@ -162,7 +162,7 @@ struct ArrayBuffer {
 
 // Calls a UFunction with arguments. Supported parameter types are values that are valid when all
 // zero: numbers, bools, bytes and enums, object and class pointers, FNames (None), TArrays (empty),
-// FText outputs, and the structs FVector, FRotator, FLinearColor, FQualifiedFrameTime and FHitResult; a function with any other parameter
+// FText outputs, and the structs FVector, FRotator, FLinearColor, FQualifiedFrameTime, FHitResult and FTimerHandle; a function with any other parameter
 // makes the Call invalid (false). Arguments not set stay zero (null). Static (library) functions are
 // called through on_class. A Call can be invoked again with new arguments.
 class Call {

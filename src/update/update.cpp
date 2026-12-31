@@ -11,10 +11,12 @@
 #include <sstream>
 #include <thread>
 
+#include "core/saved_file.h"
 #include "core/strings.h"
 #include "core/update.h"
 #include "log.h"
 #include "update/dialog.h"
+#include "update/maps.h"
 #include "update/net.h"
 #include "version.h"
 
@@ -47,6 +49,8 @@ std::mutex g_state_mutex;  // g_saved and its file
 std::string g_message;
 std::atomic<bool> g_checking_now{false};
 bool g_check_enabled = false;  // the player's setting
+bool g_check_updates = false;  // this start looks for a new version
+bool g_long_hold = false;      // the player is waiting for what it does
 
 using CreateWindowExWFn = HWND(WINAPI*)(DWORD, LPCWSTR, LPCWSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);
 CreateWindowExWFn g_real_create = nullptr;
@@ -73,7 +77,9 @@ std::string read_file(const std::filesystem::path& p) {
     return ss.str();
 }
 
-std::filesystem::path state_path() { return g_dir / L"paintedaccess-update.txt"; }
+std::filesystem::path g_state_path;  // data\update.txt
+
+std::filesystem::path state_path() { return g_state_path; }
 
 void save_state() {  // with g_state_mutex held
     std::ofstream out(state_path(), std::ios::binary | std::ios::trunc);
@@ -350,7 +356,13 @@ bool check() {
 DWORD WINAPI check_thread(LPVOID) {
     g_check_thread = GetCurrentThreadId();
     // A real update comes before the joke. A player who turned the check off gets neither.
-    const bool offered = !g_current.dev() && check();
+    bool offered = g_check_updates && check();
+    if (!offered) {
+        offered = maps::ask(g_check_enabled, g_long_hold ? kRequestedTimeoutMs : kCheckTimeoutMs, [] {
+            int expected = Checking;
+            return g_state.compare_exchange_strong(expected, Dialog);
+        });
+    }
     if (!offered && g_check_enabled) april_fools();
     int s = g_state.load();
     while ((s == Checking || s == Dialog) && !g_state.compare_exchange_weak(s, Done)) {
@@ -365,6 +377,9 @@ DWORD WINAPI check_thread(LPVOID) {
 void start(const std::filesystem::path& mod_dir, bool check_enabled) {
     g_dir = mod_dir;
     g_check_enabled = check_enabled;
+    std::string told;
+    g_state_path = core::saved_file(mod_dir, "update.txt", "paintedaccess-update.txt", told);
+    if (!told.empty()) log::info("saved files: {}", told);
     g_current = cu::parse_version(kVersion).value_or(cu::Version{0, 0, 0, "dev"});
     log::info("Painted Access version {}", g_current.str());
     bool requested = false;
@@ -388,7 +403,10 @@ void start(const std::filesystem::path& mod_dir, bool check_enabled) {
         requested = g_saved.requested.has_value();
     }
     if (requested) log::info("updates: the player asked for this check");
-    if (!check_enabled && !requested) {
+    const bool maps_window = maps::has_window(check_enabled);
+    g_check_updates = !g_current.dev() && (check_enabled || requested);
+    g_long_hold = requested || maps::has_window(false);
+    if (!check_enabled && !requested && !maps_window) {
         log::info("updates: checking is off");
         return;
     }
@@ -396,11 +414,11 @@ void start(const std::filesystem::path& mod_dir, bool check_enabled) {
         log::info("updates: dev build; not checking");
         SYSTEMTIME now{};
         GetLocalTime(&now);
-        if (!cu::april_fools(now.wYear, now.wMonth, now.wDay, g_saved) && test_source() != "april") return;
+        if (!cu::april_fools(now.wYear, now.wMonth, now.wDay, g_saved) && test_source() != "april" && !maps_window) return;
     }
     g_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_mod_thread = GetCurrentThreadId();
-    g_deadline = GetTickCount64() + (requested ? kRequestedHoldMs : kHoldMs);
+    g_deadline = GetTickCount64() + (g_long_hold ? kRequestedHoldMs : kHoldMs);
     g_state = Checking;
     if (!g_done || !install_hook()) {
         // Without the hook the dialog would come up over the starting game, so don't ask at all.

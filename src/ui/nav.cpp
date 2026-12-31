@@ -270,9 +270,28 @@ std::unordered_map<std::string, int> g_class_category;
 // from its crates and barrels, but they stand alone, glow, and are what a quest is after. Of the 35 levels copied so far, only that one has them.
 bool rock_crystal(Obj a) { return engine::is_a(a, "BP_EnviroDestructible_Crystal_A_C"); }
 
+// A talking character: people, unless its conversation is one of the things in strings::talk_spots. One class can be both,
+// so each is looked at by itself. Only ever kept in g_class_category: category_of gives the answer.
+constexpr int kTalker = -2;
+
+// The entry for a spot with nobody set up there, by the conversation it starts; null for anyone else.
+const strings::TalkSpot* spot_of(Obj a) {
+    if (!engine::is_a(a, "BP_jRPG_NPC_Dialog_C")) return nullptr;
+    Obj talk = engine::class_prop(a, "DialogueToPlay");
+    if (!talk) return nullptr;
+    const std::string conversation = engine::name(talk);
+    const auto it = std::find_if(std::begin(strings::talk_spots), std::end(strings::talk_spots), [&](const auto& s) { return s.conversation == conversation; });
+    return it == std::end(strings::talk_spots) ? nullptr : it;
+}
+
+int talker_category(Obj a) {
+    const auto* s = spot_of(a);
+    return s && s->thing ? kObjects : kPeople;
+}
+
 int category_of(Obj o) {
     const std::string cls = engine::class_name(o);
-    if (auto it = g_class_category.find(cls); it != g_class_category.end()) return it->second;
+    if (auto it = g_class_category.find(cls); it != g_class_category.end()) return it->second == kTalker ? talker_category(o) : it->second;
     int cat = -1;
     if (engine::is_a(o, "BP_jRPG_Enemy_World_Base_Seamless_C")) cat = kEnemies;
     // Lumière's mime is a dialogue NPC (BP_JrpgNPCDialog_Mime_LumiereAct1, parent BP_jRPG_NPC_Dialog)
@@ -282,6 +301,7 @@ int category_of(Obj o) {
     else if (engine::is_a(o, "BP_jRPG_NPC_CampFire_C") || engine::is_a(o, "BP_GPE_Manor_Gramophone_C")) cat = kObjects;
     // Story trigger zones: invisible, so not objects; their own category, left out of Everything.
     else if (engine::is_a(o, "BP_GameActionTriggerZone_C")) cat = kTriggers;
+    else if (engine::is_a(o, "BP_jRPG_NPC_Dialog_C")) cat = kTalker;
     else if (engine::is_a(o, "BP_jRPG_NPC_Base_C") || engine::is_a(o, "BP_Pawn_AICompanion_C") ||
              engine::is_a(o, "BP_Character_Camp_Maelle_C")) cat = kPeople;  // AI companions walk with or lead the player
     else if (engine::is_a(o, "BP_jRPG_MapTeleportPoint_C")) cat = kExits;
@@ -316,7 +336,7 @@ int category_of(Obj o) {
         }
     }
     g_class_category.emplace(cls, cat);
-    return cat;
+    return cat == kTalker ? talker_category(o) : cat;
 }
 
 // Smashable props (BP_EnviroDestructible_*, BP_Parent_BreakableLamp) carry the interaction interface
@@ -420,7 +440,7 @@ void log_name(const std::string& key, const std::string& name, std::string_view 
 // game's dialogue shows for it (BP_DialogueSystemComponent.GetCurrentSpeakerName reads the same).
 // But each line names its own speaker (StartRichDialogueLines), and many people have no character set, or a plain
 // "Gestral" where the subtitles say "Gestral Gambler" (Gestral Village, 2026-12-25). So who speaks in the conversation
-// counts too: the characters its script mentions, the party's left out.
+// counts too: the characters its script mentions, the party's left out (Gustave's data is called Noah).
 const std::vector<std::string>& conversation_speakers(Obj a) {
     static std::map<std::string, std::vector<std::string>> cache;
     static const std::vector<std::string> none;
@@ -434,7 +454,7 @@ const std::vector<std::string>& conversation_speakers(Obj a) {
         const std::string id = engine::name(who);
         logged += " " + id;
         bool party = false;
-        for (const char* p : {"DA_0_WorldCharacter", "DA_Gustave", "DA_Lune_", "DA_Maelle", "DA_Sciel", "DA_Verso"}) party = party || id.starts_with(p);
+        for (const char* p : {"DA_0_WorldCharacter", "DA_Gustave", "DA_Noah_", "DA_Lune_", "DA_Maelle", "DA_Sciel", "DA_Verso"}) party = party || id.starts_with(p);
         const std::string name = engine::text_prop(who, "CharacterName").value_or("");
         if (!party && !name.empty() && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
     }
@@ -442,7 +462,17 @@ const std::vector<std::string>& conversation_speakers(Obj a) {
     return cache[cls] = std::move(names);
 }
 
+// A spot with nobody standing there that strings::talk_spots doesn't have: goes by its class, not by who speaks
+// (docs/navigation.md, "Names from the conversation"). Only the kinds made for one such thing: the plain one has no name of its own to go by, and
+// is also put where somebody does stand (the Gestral Gambler).
+bool unnamed_spot(Obj a) { return engine::is_a(a, "BP_NPC_Dialogue_Empty_C") && engine::class_name(a) != "BP_NPC_Dialogue_Empty_C"; }
+
 std::string dialogue_name(Obj a) {
+    if (const auto* s = spot_of(a)) {
+        log_name(engine::name(a), std::string(s->name), "spot, by its conversation");
+        return std::string(s->name);
+    }
+    if (unnamed_spot(a)) return {};
     Obj data = engine::obj_prop(a, "DialogueCharacter");
     const std::string own = data ? engine::text_prop(data, "CharacterName").value_or("") : std::string();
     const std::string name = core::talker_name(own, conversation_speakers(a));
@@ -695,6 +725,10 @@ std::string label_for(Obj a, int cat, bool prompt = true) {
             break;
         }
         case kObjects: {
+            if (spot_of(a)) {
+                mb.add(g_numbers.label(level_name(), hidden_id(a), person_name(a)));
+                break;
+            }
             if (engine::is_a(a, "BP_Holds_C")) {
                 mb.add(strings::climbing_wall);
                 break;
@@ -847,6 +881,8 @@ engine::Ref g_selected;
 int g_selected_mark = -1;  // a mark is selected (g_selected is then empty)
 std::string g_selected_place;  // a named place is selected (g_selected is its actor)
 
+bool g_unexplored_anew = false;  // something else was looked through: the next unexplored spot is the nearest again
+
 // ---- Marks ----
 
 core::Marks g_marks;
@@ -949,12 +985,31 @@ bool lock_in_sight(Obj a) { return a && (engine::is_a(a, "BP_FreeAimTarget_Butto
 
 size_t g_reachable = 0;  // of g_items
 
+// An unexplored spot as the selected place: this, then where it is.
+constexpr std::string_view kUnexplored = "unexplored:";
+std::string unexplored_id(const core::Explored::Spot& s) { return std::format("{}{:.0f} {:.0f} {:.0f}", kUnexplored, s.at.x, s.at.y, s.at.z); }
+
+// What shuts the way at the spot, where that's loaded.
+Obj spot_thing(const core::Explored::Spot& s, const Player& p) {
+    if (s.thing.empty()) return {};
+    for (Obj a : engine::actors_of_class(p.pawn, "BP_BoulderBreak_Lvl1_C")) {
+        if (nav::lasting_id_of(a) == s.thing) return a;
+    }
+    return {};
+}
+
+std::string spot_name(const core::Explored::Spot& s, const Player& p) {
+    if (s.thing.empty()) return std::string(strings::unexplored_spot);
+    Obj a = spot_thing(s, p);
+    return strings::unexplored_shut(a ? label_for(a, kObjects) : std::string(strings::painted_boulder));
+}
+
 // Gives people who share a name their numbers, the nearest first: everyone the scanner could list in any category and
 // at any distance, the ones the player hid too.
 void number_people(const Player& p, const std::vector<Obj>& actors) {
     std::vector<std::pair<double, core::NameNumbers::Person>> met;
     for (Obj a : actors) {
-        if (category_of(a) != kPeople || engine::bool_prop(a, "bHidden").value_or(false) || !talks(a)) continue;
+        if ((category_of(a) != kPeople && !spot_of(a)) || engine::bool_prop(a, "bHidden").value_or(false) || !talks(a)) continue;
         const auto tp = find_target_point(a, p.pos);
         if (tp) met.push_back({flat_distance(p.pos, tp->pos), {hidden_id(a), person_name(a)}});
     }
@@ -996,9 +1051,14 @@ void scan(const Player& p) {
         g_items.clear();
         g_reachable = 0;
         const std::string level = level_name();
-        if (!g_hidden.any_in(level)) return;
+        for (const auto& s : unexplored::spots()) {
+            if (!s.hidden) continue;
+            Item it{{}, kHidden, spot_name(s, p), flat_distance(p.pos, {s.at.x, s.at.y, s.at.z})};
+            it.place = unexplored_id(s);
+            g_items.push_back(std::move(it));
+        }
         std::unordered_map<std::string, Obj> loaded;
-        for (Obj a : actors) {
+        for (Obj a : g_hidden.any_in(level) ? actors : std::vector<Obj>{}) {
             if (category_of(a) >= 0 && nav::hidden_by_player(a)) loaded.emplace(hidden_id(a), a);
         }
         for (const auto& h : g_hidden.all()) {
@@ -1070,7 +1130,7 @@ void scan(const Player& p) {
         if (nav::hidden_by_player(a)) continue;
         // Nothing to say: of no use to the player, so left out (the user's call, 2026-12-25). Asked on every scan, so
         // someone the story gives a conversation is listed from then on. Logged once each.
-        if (cat == kPeople && !talks(a)) {
+        if ((cat == kPeople || spot_of(a)) && !talks(a)) {
             static std::set<std::string> logged_silent;
             if (logged_silent.insert(engine::name(a)).second) {
                 log::write("nav", std::format("nothing to say, left out: {} [{}] at {:.0f} m", engine::name(a), engine::class_name(a), d / 100));
@@ -1176,9 +1236,23 @@ int selected_index() {
     return -1;
 }
 
+std::optional<Vec3> unexplored_pos(std::string_view id) {
+    if (!id.starts_with(kUnexplored)) return std::nullopt;
+    std::istringstream in{std::string(id.substr(kUnexplored.size()))};
+    Vec3 at;
+    return in >> at.x >> at.y >> at.z ? std::optional(at) : std::nullopt;
+}
+
+// The unexplored spot selected counts as explored since. (What shuts a way has an actor, and goes as any other thing.)
+bool selected_explored() {
+    const auto at = g_selected.p ? std::nullopt : unexplored_pos(g_selected_place);
+    return at && unexplored::explored(*at);
+}
+
 // Where a named place is, its actor loaded or not.
 std::optional<Vec3> place_pos(const std::string& id) {
     if (id.empty()) return std::nullopt;
+    if (const auto at = unexplored_pos(id)) return at;
     if (const auto* h = hidden_place(id)) return Vec3{h->x, h->y, h->z};
     for (const auto& pl : places::known()) {
         if (pl.id == id) return pl.at;
@@ -1569,6 +1643,14 @@ void arrival_frame() {
 
 // The selected person, object or exit: out of the lists, or back in them.
 void hide_item(const Player& p) {
+    if (const auto at = unexplored_pos(g_selected_place)) {
+        if (const int i = selected_index(); i >= 0) g_gap = i;
+        const auto hidden = unexplored::hide(*at);
+        log::write("hidden", std::format("unexplored spot at {:.0f} {:.0f} {:.0f}: {}", at->x, at->y, at->z, !hidden ? "gone" : *hidden ? "hidden" : "unhidden"));
+        speech::speak(!hidden ? std::string(strings::target_gone) : *hidden ? strings::now_hidden(g_selected_name) : strings::now_unhidden(g_selected_name),
+                      speech::Kind::Answer);
+        return;
+    }
     Obj a = engine::resolve(g_selected);
     std::string id;
     if (g_selected_place.starts_with(kHiddenPlace)) id = g_selected_place.substr(kHiddenPlace.size());
@@ -1596,6 +1678,76 @@ void hide_item(const Player& p) {
     if (const int i = selected_index(); i >= 0) g_gap = i;
     log::write("hidden", std::format("{} \"{}\" in {}: {}", back ? "unhid" : "hid", name, level, id));
     if (save_hidden()) speech::speak(back ? strings::now_unhidden(name) : strings::now_hidden(name), speech::Kind::Answer);
+}
+
+// The nearest place in the level the player hasn't walked to, selected as the target. Again within a few seconds: the
+// next nearest, and after the last the first again. After looking at anything else in the scanner, the nearest again.
+void next_unexplored(const Player& p) {
+    static std::vector<std::string> given;  // by the presses in a row
+    static std::chrono::steady_clock::time_point last;
+    const auto now = std::chrono::steady_clock::now();
+    if (std::exchange(g_unexplored_anew, false) || now - last > std::chrono::seconds(8)) given.clear();
+    last = now;
+    if (!unexplored::kept()) {
+        speech::speak(strings::unexplored_not_here, speech::Kind::Answer);
+        return;
+    }
+    struct One {
+        const core::Explored::Spot* spot;
+        int rank;
+        double order;
+        std::string id;
+        std::string note;
+    };
+    std::vector<One> all;
+    for (const auto& s : unexplored::spots()) {
+        if (s.hidden) continue;
+        const Vec3 at{s.at.x, s.at.y, s.at.z};
+        const double d = std::hypot(flat_distance(p.pos, at), at.z - p.pos.z);
+        One o{&s, 1, d, unexplored_id(s), {}};
+        // What shuts the way itself is reached at its edge, which reach_of asks nothing of.
+        const auto r = s.thing.empty() ? route::reach_of({}, at) : route::ReachInfo{};
+        if (r.reach == route::Reach::Yes) {
+            o.rank = 0;
+            o.order = std::max(d, r.cost);
+        } else if (r.reach == route::Reach::Shut) {
+            Obj shut = engine::resolve(r.door);
+            o.rank = 2;
+            o.note = shut ? doors::behind(shut) : strings::no_way;
+        } else if (r.reach == route::Reach::No) {
+            o.rank = 3;
+            o.note = strings::no_way;
+        }
+        all.push_back(std::move(o));
+    }
+    std::sort(all.begin(), all.end(), [](const One& a, const One& b) { return std::tie(a.rank, a.order) < std::tie(b.rank, b.order); });
+    log::write("nav", std::format("unexplored: {} spots, {}", all.size(), route::surveyed() ? "looked all round" : "still looking"));
+    for (size_t i = 0; i < std::min<size_t>(all.size(), 12); ++i) {
+        log::write("nav", std::format("  {} rank {}, {:.0f} m {}{}", all[i].id, all[i].rank, all[i].order / 100, all[i].note, all[i].spot->thing));
+    }
+    core::MessageBuilder mb;
+    if (all.empty()) {
+        mb.add(strings::unexplored_none);
+        mb.add_if(!route::surveyed(), strings::unexplored_looking);
+        speech::speak(mb.build(), speech::Kind::Answer);
+        return;
+    }
+    auto it = std::find_if(all.begin(), all.end(), [&](const One& o) { return std::find(given.begin(), given.end(), o.id) == given.end(); });
+    if (it == all.end()) {
+        given.clear();
+        it = all.begin();
+    }
+    given.push_back(it->id);
+    Obj thing = spot_thing(*it->spot, p);
+    g_selected = thing ? engine::ref(thing) : engine::Ref{};
+    g_selected_mark = -1;
+    g_selected_place = it->id;
+    g_selected_name = spot_name(*it->spot, p);
+    g_selected_category = kObjects;
+    mb.add(g_selected_name);
+    mb.add(it->note);
+    mb.add(offset_words(p, {it->spot->at.x, it->spot->at.y, it->spot->at.z}));
+    speech::speak(mb.build(), speech::Kind::Answer);
 }
 
 // On the world map: the nearest entrance the game's map marks as the objective, selected as the
@@ -1722,6 +1874,13 @@ void on_command(Command c) {
         return;
     }
     if (world_map::open() && map_command(*p, c)) return;
+    if (c == Command::NextItem || c == Command::PreviousItem || c == Command::NextCategory || c == Command::PreviousCategory || c == Command::Objective) {
+        g_unexplored_anew = true;
+    }
+    if ((c == Command::WhereIsItem || ((c == Command::Guide || c == Command::AutoWalk) && !route::active())) && selected_explored()) {
+        speech::speak(strings::unexplored_done, speech::Kind::Answer);
+        return;
+    }
     switch (c) {
         case Command::NextItem:
         case Command::PreviousItem: {
@@ -1780,7 +1939,7 @@ void on_command(Command c) {
                 break;
             }
             Obj target = engine::resolve(g_selected);
-            if (const auto at = target ? std::nullopt : place_pos(g_selected_place)) route::start_point(*at, g_selected_name, walk, std::nullopt);
+            if (const auto at = target ? std::nullopt : place_pos(g_selected_place)) route::start_point(*at, g_selected_name, walk, std::nullopt, unexplored_pos(g_selected_place).has_value());
             else if (!target) speech::speak(g_selected.p ? strings::target_gone : strings::nothing_selected, speech::Kind::Answer);
             else route::start(g_selected, g_selected_name, walk);
             break;
@@ -1790,6 +1949,9 @@ void on_command(Command c) {
             break;
         case Command::Objective:
             objective(*p);
+            break;
+        case Command::Unexplored:
+            next_unexplored(*p);
             break;
         case Command::SnapCamera:
             snap_camera(*p, 0);
@@ -2003,7 +2165,7 @@ std::optional<Pingable> pingable(Obj a, const engine::Vec3& from, bool interacta
     if (cat != kPeople && cat != kObjects && cat != kExits && cat != kEnemies) return std::nullopt;
     if (cat == kEnemies && petank::is(a)) return std::nullopt;  // its own sounds (explore.cpp, petanks_frame)
     if (engine::bool_prop(a, "bHidden").value_or(false)) return std::nullopt;  // parity: not seen
-    if (cat == kPeople && !talks(a)) return std::nullopt;
+    if ((cat == kPeople || spot_of(a)) && !talks(a)) return std::nullopt;
     const std::string cls = engine::class_name(a);
     if (cat == kObjects) {
         if (engine::is_a(a, "BP_Holds_C")) return std::nullopt;

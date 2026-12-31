@@ -239,7 +239,7 @@ Select an entrance in the scanner, then hold D-pad right with Select (or B), twi
 - **Been there** (`core/travel.h`): the level is in the game's visited list, and the entrance is in a part of the map that's
   been discovered (`IsLocationInUnlockedSection`). The visited list is by level, and the five beaches are one level, so
   where a level has several entrances the mod must have seen the player at this one: walking into its box, or coming out
-  at its arrival point. Kept in `paintedaccess_entrances.txt`, one file for all saves.
+  at its arrival point. Kept in `data\entrances.txt`, one file for all saves.
 - First try (2026-12-28): every place was turned down. `Call` refuses functions with a parameter type it doesn't know, and
   neither the 2D position of the discovered test nor the tag of the map change was on its list; the refusal counted as
   "not discovered". Both are now (`supported_param`), and a question that can't be asked says "Travel didn't work".

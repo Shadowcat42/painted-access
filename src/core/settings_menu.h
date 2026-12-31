@@ -27,6 +27,7 @@ struct MenuReply {
     bool closed = false;    // the menu closed itself (Back at the top)
     bool help = false;      // speak the help (the Help entry)
     bool check_updates = false;  // look for a new version now
+    bool download_maps = false;  // fetch the ready-made maps now
     int play_cue = -1;      // play this sound cue (an index into strings::cue_names): the glossary
 };
 
@@ -52,6 +53,10 @@ public:
     // Ends a capture without change (the other device's cancel: Escape while a button is wanted).
     MenuReply cancel();
 
+    // Each frame: how far the maps' download is, in percent, or nothing when there's none. What to say: with the cursor on
+    // that entry, each further tenth, at most every 3 seconds.
+    std::string map_download(std::optional<int> percent, uint64_t now_ms);
+
     Capture capture() const { return capture_; }
     const Config& config() const { return cfg_; }
     void set_config(const Config& c) { cfg_ = c; }
@@ -63,7 +68,7 @@ private:
         Dialogue, Subtitles, RepeatSkills, PromptTargets, CutsceneSounds, GlossaryCue,
         Explore, ExplorePings, ExploreWalls, ExploreThings, ExplorePeople, ExploreExits, ExploreTraversal, ExploreEnemies, ExploreBreakables, ExploreWays,
         WiderWindows, PressCue, PressLead, StrikeReach, StrikePing, EnemiesStay, Awareness, JumpHelp, MapTravel, AutoAim,
-        UpdateCheck, CheckNow
+        UpdateCheck, CheckNow, DownloadMaps
     };
     struct Item {
         Id id;
@@ -98,6 +103,9 @@ private:
     Capture capture_ = Capture::None;
     std::optional<Button> down_;  // the button going to be bound, while it isn't clear if it's held
     uint64_t down_at_ = 0;
+    std::optional<int> download_;  // percent
+    int download_said_ = -1;       // the tenth last heard, -1 with the cursor elsewhere
+    uint64_t download_said_at_ = 0;
 };
 
 }  // namespace e33::core

@@ -88,7 +88,7 @@ inline constexpr double kAirBrake = 500;
 double jump_height_at(const MoveLimits& m, double t);
 
 // The highest ledge a climb reaches, above the floor: the grounded mantle's MaxLedgeHeight, or a
-// jump's apex plus the in-air mantle's (ALS checks for a ledge every tick in the air while there's
+// jump's height in play plus the in-air mantle's (ALS checks for a ledge every tick in the air while there's
 // movement input), whichever is higher. Only climbable ledges; see WorldOracle::climbable.
 double climb_max(const MoveLimits& m);
 

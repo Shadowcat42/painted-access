@@ -79,6 +79,11 @@ uint64_t look_input_age_ms();
 // How many times the interact button has gone down on the player's controller as the game sees it (the player's or the
 // mod's press), for the log.
 uint32_t interact_presses();
+// A button of the game's, on the controller (a bit each) and the keyboard (virtual keys), watched for taps as the game
+// would see them; the mod's own chords don't count. For where the game keeps a press to itself (a CommonUI prompt).
+void watch_button(uint32_t buttons, std::vector<int> keys);
+uint64_t take_watched_tap();  // when the last tap since the last call began (GetTickCount64); 0: none
+bool watched_held();
 // The keyboard's: the game's interact key (its presses are counted too), and those that move the character.
 void set_game_keys(int interact, int jump, std::vector<core::MoveKey> movement);
 int key_from_engine(std::string_view name);  // "Tilde" -> its virtual key on this keyboard layout; 0 if it isn't a key

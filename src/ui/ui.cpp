@@ -11,6 +11,7 @@
 
 #include "audio/audio.h"
 #include "core/play_state.h"
+#include "core/saved_file.h"
 #include "core/settings_menu.h"
 #include "core/strings.h"
 #include "core/text_entry.h"
@@ -18,6 +19,7 @@
 #include "log.h"
 #include "speech/speech.h"
 #include "ui/modules.h"
+#include "update/maps.h"
 #include "update/update.h"
 
 namespace e33::ui {
@@ -348,6 +350,7 @@ void menu_frame() {
         return;
     }
     if (!g_menu_open) return;
+    if (const auto said = g_menu.map_download(update::maps::progress(), GetTickCount64()); !said.empty()) speech::speak(said, speech::Kind::Answer);
     if (const core::MenuReply r = g_menu.pad_time(GetTickCount64()); r.changed || !r.speech.empty()) {
         if (r.changed) apply_settings(g_menu.config());
         speech::speak(r.speech, speech::Kind::Answer);
@@ -365,6 +368,9 @@ void menu_frame() {
             if (update::check_now([](const std::string& said) { speech::speak(said, speech::Kind::Event); })) {
                 speech::speak(strings::update_checking, speech::Kind::Answer);
             }
+        }
+        if (r.download_maps) {
+            speech::speak(update::maps::fetch_now([](const std::string& said) { speech::speak(said, speech::Kind::Event); }), speech::Kind::Answer);
         }
         if (r.help) speak_help();
         else if (!r.speech.empty()) speech::speak(r.speech, speech::Kind::Answer);
@@ -475,6 +481,10 @@ void run_commands() {
                 if (module_off("places")) speech::speak(strings::feature_fault(strings::feature_places), speech::Kind::Answer);
                 else places::where_am_i();
                 break;
+            case core::Command::Unexplored:
+                if (module_off("unexplored")) speech::speak(strings::feature_fault(strings::feature_unexplored), speech::Kind::Answer);
+                else nav::on_command(c);
+                break;
             case core::Command::Explore:
                 if (module_off("explore")) speech::speak(strings::feature_fault(strings::feature_explore), speech::Kind::Answer);
                 else explore::toggle();
@@ -532,6 +542,7 @@ void on_tick() {
     timed("drive", strings::feature_nav, [] { drive::frame(); });  // after it: passes its stick on
     timed("explore", strings::feature_explore, [] { explore::frame(); });
     timed("places", strings::feature_places, [] { places::frame(); });
+    timed("unexplored", strings::feature_unexplored, [] { unexplored::frame(); });
     timed("combat cues", strings::feature_combat_cues, [] { cues::frame(); });
     timed("press cue", strings::feature_press_cue, [] { press_cue::frame(); });
     timed("assists", strings::feature_assists, [] { assists::frame(); });
@@ -589,12 +600,18 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     cutscenes::set_config(config);
     press_cue::set_config(config);
     nav::set_config(config);
-    nav::set_marks_path(ini_path.parent_path() / "paintedaccess_marks.txt");
-    nav::set_hidden_path(ini_path.parent_path() / "paintedaccess_hidden.txt");
-    nav::set_travel_path(ini_path.parent_path() / "paintedaccess_entrances.txt");
-    nav::set_numbers_path(ini_path.parent_path() / "paintedaccess_numbers.txt");
-    places::set_known_path(ini_path.parent_path() / "paintedaccess_places.txt");
-    route::set_spots_path(ini_path.parent_path() / "paintedaccess_spots.txt");
+    const auto saved = [&](std::string_view name, std::string_view old_name) {
+        std::string told;
+        const auto path = core::saved_file(ini_path.parent_path(), name, old_name, told);
+        if (!told.empty()) log::info("saved files: {}", told);
+        return path;
+    };
+    nav::set_marks_path(saved("marks.txt", "paintedaccess_marks.txt"));
+    nav::set_hidden_path(saved("hidden.txt", "paintedaccess_hidden.txt"));
+    nav::set_travel_path(saved("entrances.txt", "paintedaccess_entrances.txt"));
+    nav::set_numbers_path(saved("numbers.txt", "paintedaccess_numbers.txt"));
+    places::set_known_path(saved("places.txt", "paintedaccess_places.txt"));
+    unexplored::set_folder(ini_path.parent_path() / "explored");
     engine::watch_function("BP_OnFocusReceived", kFocusReceived);
     engine::watch_function("BP_OnActivated", kActivated);
     engine::watch_function("BP_OnDeactivated", kDeactivated);

@@ -294,6 +294,16 @@ std::string resolve_icon(std::string_view tag) {
     return words;
 }
 
+void watch_action(std::string_view action) {
+    uint32_t buttons = 0;
+    std::vector<int> keys;
+    for (const std::string& k : keys_of(action)) {
+        if (const auto b = core::button_from_engine_key(k)) buttons |= core::bit(*b);
+        else if (const int vk = on_pad(k) ? 0 : input::key_from_engine(k)) keys.push_back(vk);
+    }
+    input::watch_button(buttons, std::move(keys));
+}
+
 int interact_key() { return input::key_from_engine(deed_key(Deed::Interact, false)); }
 Obj input_subsystem() { return engine::resolve(g_enhanced); }
 

@@ -268,7 +268,7 @@ const NavGrid::Try* NavGrid::tried(uint64_t a, uint64_t b, bool pillar) const {
 }
 
 void NavGrid::set_tried(const Try& t) {
-    if (try_count_ > 300000) {
+    if (try_count_ > 300000 && !all_tries_) {
         tries_.clear();
         try_count_ = 0;
     }
@@ -596,15 +596,15 @@ void NavGrid::forget_columns(const std::vector<uint64_t>& columns) {
     lines_.clear();
 }
 
-void NavGrid::penalize(const P3& p, double radius) {
+void NavGrid::penalize(const P3& p, double radius, double cost) {
     if (penalties_.size() >= 32) penalties_.erase(penalties_.begin());
-    penalties_.push_back({p, radius});
+    penalties_.push_back({p, radius, cost});
 }
 
 double NavGrid::penalty_at(const P3& p) const {
     double total = 0;
     for (const auto& q : penalties_) {
-        if (flat_distance(p, q.p) <= q.radius && std::fabs(p.z - q.p.z) < 200) total += 2000;
+        if (flat_distance(p, q.p) <= q.radius && std::fabs(p.z - q.p.z) < 200) total += q.cost;
     }
     if (person_at(p)) total += kPersonCost;
     if (away_.radius > 0 && flat_distance(p, away_.p) <= away_.radius && std::fabs(p.z - away_.p.z) < 400) total += kPersonCost;
@@ -2021,6 +2021,16 @@ std::vector<Planner::Spot> Planner::spots(std::vector<std::pair<int, int>>& join
         if (i != index.end() && j != index.end()) joined.push_back({i->second, j->second});
     }
     return out;
+}
+
+bool Planner::ground(size_t& bucket, size_t count, std::vector<Ground>& out) const {
+    for (const size_t end = std::min(nodes_.bucket_count(), bucket + count); bucket < end; ++bucket) {
+        for (auto it = nodes_.begin(bucket); it != nodes_.end(bucket); ++it) {
+            const Node& n = it->second;
+            out.push_back({it->first, n.parent, pos(n), n.g, n.ix, n.iy, n.has_parent, n.move == Move::Walk, n.closed});
+        }
+    }
+    return bucket < nodes_.bucket_count();
 }
 
 std::optional<Planner::Reach> Planner::reached(const P3& at, double radius, double height) const {

@@ -55,6 +55,7 @@ add_library(e33core STATIC
     src/core/ascent.cpp
     src/core/ways.cpp
     src/core/places.cpp
+    src/core/explored.cpp
     src/core/climb.cpp
     src/core/boulders.cpp
     src/core/herd.cpp
@@ -67,6 +68,8 @@ add_library(e33core STATIC
     src/core/text_entry.cpp
     src/core/json.cpp
     src/core/update.cpp
+    src/core/map_list.cpp
+    src/core/saved_file.cpp
     src/core/wav.cpp
     src/core/weapon_looks.cpp
     src/core/wardrobe_looks.cpp
@@ -84,6 +87,7 @@ add_executable(e33core_tests
     tests/test_play_state.cpp
     tests/test_announce_gate.cpp
     tests/test_input.cpp
+    tests/test_tap.cpp
     tests/test_sony_pad.cpp
     tests/test_nav.cpp
     tests/test_ready.cpp
@@ -103,7 +107,10 @@ add_executable(e33core_tests
     tests/test_volley.cpp
     tests/test_race.cpp
     tests/test_ways.cpp
+    tests/test_explored.cpp
     tests/test_update.cpp
+    tests/test_map_list.cpp
+    tests/test_saved_file.cpp
     tests/test_wav.cpp
     tests/test_weapon_looks.cpp
     tests/test_wardrobe_looks.cpp
@@ -163,6 +170,7 @@ add_library(paintedaccess SHARED
     src/ui/ready_file.cpp
     src/ui/explore.cpp
     src/ui/places.cpp
+    src/ui/unexplored.cpp
     src/ui/assists.cpp
     src/ui/press_cue.cpp
     src/audio/audio.cpp
@@ -173,6 +181,7 @@ add_library(paintedaccess SHARED
     src/update/update.cpp
     src/update/net.cpp
     src/update/dialog.cpp
+    src/update/maps.cpp
     ${PA_GENERATED}/version.rc
 )
 set_target_properties(paintedaccess PROPERTIES OUTPUT_NAME version)
@@ -184,6 +193,11 @@ target_link_options(paintedaccess PRIVATE "$<$<CONFIG:Release>:/DEBUG;/OPT:REF;/
 # ---- Dev tool: speech without the game ----
 add_executable(speech_test tools/speech_test.cpp src/log.cpp src/speech/speech.cpp)
 target_include_directories(speech_test PRIVATE src)
+
+# ---- Dev tool: the published maps' list, and fetching them without the game ----
+add_executable(maps_tool tools/maps_tool.cpp src/log.cpp src/update/maps.cpp src/update/net.cpp src/update/dialog.cpp)
+target_include_directories(maps_tool PRIVATE ${PA_GENERATED})
+target_link_libraries(maps_tool PRIVATE e33core winhttp bcrypt)
 
 # ---- The shipped sounds: the mod's own tones as WAV files in <build>/sounds, with their readme.
 # It stops the build if the readme doesn't name every sound. ----

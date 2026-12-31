@@ -236,6 +236,32 @@ TEST_CASE("a spot marked stuck stays out of the smoothed route") {
     }
 }
 
+// The first time autowalk is stuck it may only have caught on something: round it, but not a long way round. Never shut: with no
+// other way, through it again.
+TEST_CASE("a spot marked lightly is only gone round when that isn't far") {
+    const auto through = [](double wall, double cost) {
+        TestWorld w;
+        const Box below{480, -wall, -100, 520, 0, 1000}, above{480, 100, -100, 520, wall, 1000};
+        w.solids = {below, above};
+        w.floors_at = [&](double x, double y) {
+            for (const Box& b : {below, above}) {
+                if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return std::vector<double>{};
+            }
+            return std::fabs(y) < 5000 ? std::vector<double>{0} : std::vector<double>{};
+        };
+        NavGrid g;
+        Planner p;
+        if (cost > 0) g.penalize({500, 50, 0}, 150, cost);
+        REQUIRE(plan(w, g, p, {25, 25, 0}, {1025, 25, 0}) == PlanStatus::Found);
+        return std::none_of(p.route().begin(), p.route().end(), [&](const auto& s) { return std::fabs(s.pos.y) > wall; });
+    };
+    CHECK(through(1000, 0));
+    CHECK_FALSE(through(1000, NavGrid::kSlightPenalty));  // 13 m longer
+    CHECK(through(3000, NavGrid::kSlightPenalty));        // 50 m longer
+    CHECK_FALSE(through(3000, NavGrid::kPenalty));
+    CHECK(through(6000, NavGrid::kPenalty));  // no way round at all
+}
+
 // A crate beside a low wall at the Lumière festival left a gap the thin lines passed and the body
 // didn't (2026-12-14). Here a wall with a 50 cm slot, the body 70 cm wide: the route goes round.
 TEST_CASE("doesn't route through a gap narrower than the body") {
@@ -748,8 +774,8 @@ TEST_CASE("jumps over things in the way only when there's no way round, and says
     CHECK(j->over);
 }
 
-TEST_CASE("the lumber stacks: a jump-climb onto 2.6 m, then a running jump to the higher stack") {
-    // Lumière's harbour chest (2026-12-09): a climbable stack 2.6 m tall, ground for a column, a
+TEST_CASE("the lumber stacks: a climb onto 2.5 m, then a running jump to the higher stack") {
+    // Lumière's harbour chest (2026-12-09): a climbable stack 2.6 m tall by the map, climbed from ground where it's 2.49, ground for a column, a
     // slope (no floor), then a climbable stack 3.23 m tall with the chest on it. This game's values.
     auto limits = [](double air_max) {
         NavSettings s;
@@ -764,15 +790,15 @@ TEST_CASE("the lumber stacks: a jump-climb onto 2.6 m, then a running jump to th
         l.air_mantle_max = air_max;
         return s;
     };
-    auto world = [] {
+    auto world = [](double top = 249) {
         TestWorld w;
-        w.floors_at = [](double x, double) {
-            if (x >= 300 && x < 500) return std::vector<double>{260};
+        w.floors_at = [top](double x, double) {
+            if (x >= 300 && x < 500) return std::vector<double>{top};
             if (x >= 550 && x < 600) return std::vector<double>{};  // the sloped edge
             if (x >= 600) return std::vector<double>{323};
             return std::vector<double>{0};
         };
-        w.solids.push_back({300, -10000, -100, 500, 10000, 260});
+        w.solids.push_back({300, -10000, -100, 500, 10000, top});
         w.solids.push_back({550, -10000, -100, 10000, 10000, 323});
         return w;
     };
@@ -784,8 +810,8 @@ TEST_CASE("the lumber stacks: a jump-climb onto 2.6 m, then a running jump to th
         CHECK(has_move(p.route(), Move::Mantle));
     }
     {
-        TestWorld w = world();
-        NavGrid g(limits(0));  // without the in-air mantle 2.6 m is out of reach (grounded: 2.5 m)
+        TestWorld w = world(260);  // 2.6 m was never climbed in play (2026-12-30)
+        NavGrid g(limits(150));
         Planner p;
         CHECK(plan(w, g, p, {10, 10, 0}, {800, 10, 323}) != PlanStatus::Found);
     }

@@ -7,7 +7,7 @@
 // "Activated" is something else: whether its pole is shown.
 //
 // Exits count as places once they've been in sight, or the scanner has named them. Where they are is kept in
-// paintedaccess_places.txt: the game loads a level in parts, so a used flag far off isn't there to ask, and after
+// data\places.txt: the game loads a level in parts, so a used flag far off isn't there to ask, and after
 // every reload they were missing from the list until the player came near again (2026-12-30).
 #include <algorithm>
 #include <chrono>

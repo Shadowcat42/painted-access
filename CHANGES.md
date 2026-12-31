@@ -4,19 +4,41 @@ Player-facing changes, newest first.
 
 ## Unreleased
 
+### Ready-made maps
+
+You can now download maps of the game's levels, so guide and autowalk find routes much faster. These are optional, but highly recommended. The mod asks about them when the game starts, and you can also get them later: Download ready-made maps, in the Updates category of the mod's settings.
+
+What you should notice. Until now, the mod had to work out the ground around you in every area, which could take minutes. With a working map:
+
+- The scanner knows what you can and can't get to within seconds of entering an area.
+- Guide and autowalk find a route in a few seconds at most, even a very long one.
+- You don't have to stand still in a new place and wait for the mod to catch up.
+
+Please expect some problems. The maps cover nearly every area, but they were made from the game's files, not by walking through it. So far, 8 of the 68 have been tried in play. The others passed the checks we can do outside the game, but some may be incomplete or wrong. The mod compares each map with the real game around you and corrects what it can, and an area without a usable map works as it did before.
+
+If something seems wrong, such as a route that leads nowhere, autowalk getting stuck in the same spot, or an area that's as slow as before, please open an issue at https://github.com/Shadowcat42/painted-access/issues/new/choose - say where you were and what you were trying to reach, and attach paintedaccess.log as always. A map can be fixed on its own, and you'll get the new one without updating the mod.
+
+### Everything else
+
+- The mod's saved files now have a folder of their own, and are moved there for you.
+- New: hold Select and hold D-pad left, or Shift+N, for the nearest spot you haven't explored yet.
 - New setting: Scanner range, from 25 to 150 metres. If you're updating, it stays at 150.
 - Fixed: flags you've used could be missing from the scanner.
+- Fixed: some objects were named after a person, or gave away what you'd find there.
 - Exits you've found stay in the scanner at any distance.
 - The scanner's Places category is now Flags. Exits and marks have their own.
 - Exits in the same level now have different names.
 - Explore sounds keep playing while you use guide or autowalk.
 - New sound when you reach a waypoint while using guide.
 - The sound glossary is now a mixer: left and right change a sound's volume. The volume for all sounds is there too.
+- Choosing a target in battle also says its shields.
+- Expedition Status (Triangle or Q while exploring) is now read, and stays up longer. Tap again to close it.
 - Beeps when a cutscene starts and when you have control again. You can turn them off in Verbosity.
 - The scanner sorts things sooner as you walk about.
 - Autowalk gets stuck less and finds routes faster.
 - Better routes through narrow and layered places.
 - Fewer false "no way found" messages.
+- Routes no longer try ledges that are too high to climb.
 - The scanner lists some things to shoot for a side quest that it used to miss.
 - The scanner no longer lists two chests before they're there.
 - The dodge and parry cue covers 29 more attacks. Most are untested in fights.

@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 
+#include "core/tap.h"
 #include "core/hold_or_tap.h"
 #include "core/key_presses.h"
 #include "core/moving.h"
@@ -166,6 +167,17 @@ std::atomic<uint64_t> g_look_at{0};
 std::atomic<uint32_t> g_interact_presses{0};
 std::atomic<uint32_t> g_jump_mask{core::bit(Button::Cross)}, g_interact_mask{core::bit(Button::Square)};
 bool g_interact_down = false;  // under g_pad_mutex
+
+// The watched button (watch_button).
+std::atomic<uint32_t> g_watch_mask{0};
+std::mutex g_watch_mutex;
+std::vector<int> g_watch_keys;  // under g_watch_mutex
+std::atomic<uint64_t> g_watch_tap{0};
+std::atomic<bool> g_watch_pad_down{false}, g_watch_key_down{false};
+void watch_state(core::TapWatch& watch, std::atomic<bool>& held, bool down) {
+    held = down;
+    if (const uint64_t began = watch.update(down, GetTickCount64())) g_watch_tap = began;
+}
 std::atomic<uint64_t> g_pad_read_at{0};
 constexpr int kRightStickDeadzone = 8689;  // XInput's right-stick dead zone
 
@@ -305,6 +317,8 @@ void process(size_t source, XINPUT_GAMEPAD& g) {
     const bool interact = to_mask(g) & g_interact_mask.load();
     if (interact && !g_interact_down) ++g_interact_presses;
     g_interact_down = interact;
+    static core::TapWatch watched;  // under g_pad_mutex
+    watch_state(watched, g_watch_pad_down, to_mask(g) & g_watch_mask.load());
 
     if (out.entered_by_hold && g_config.announce_mod_layer) speech::speak(strings::mod_layer, speech::Kind::Answer);
     // Every command on the button; the game thread keeps the one for the current context.
@@ -668,6 +682,13 @@ DWORD WINAPI keyboard_thread(LPVOID) {
             return game_now[k] && !game_down[k];
         };
         if (game_press(g_interact_key.load())) ++g_interact_presses;
+        {
+            static core::TapWatch watched;
+            std::lock_guard lock(g_watch_mutex);
+            watch_state(watched, g_watch_key_down, !menu && std::any_of(g_watch_keys.begin(), g_watch_keys.end(), [&](int vk) {
+                return vk > 0 && vk < 255 && any_down[static_cast<size_t>(vk)];
+            }));
+        }
         for (const core::MoveKey& k : moves)
             if (game_press(k.vk) && !menu) g_move_pressed = true;
         game_down = game_now;
@@ -751,6 +772,14 @@ bool take_jump_hold() {
 }
 
 uint32_t interact_presses() { return g_interact_presses.load(); }
+
+void watch_button(uint32_t buttons, std::vector<int> keys) {
+    g_watch_mask = buttons;
+    std::lock_guard lock(g_watch_mutex);
+    g_watch_keys = std::move(keys);
+}
+uint64_t take_watched_tap() { return g_watch_tap.exchange(0); }
+bool watched_held() { return !g_menu_on.load() && (g_watch_pad_down.load() || g_watch_key_down.load()); }
 
 void set_game_buttons(std::optional<Button> jump, std::optional<Button> interact) {
     g_jump_mask = jump ? core::bit(*jump) : 0;

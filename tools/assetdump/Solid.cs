@@ -244,6 +244,11 @@ static class Solid {
             var actor = e.Outer as UObject;
             var on = actor?.ExportType ?? "";
             if (actor != null && !Get(Chain(actor), "bActorEnableCollision", true)) { Note("actors with collision switched off: " + on); continue; }
+            // A ride's walls are up only while it moves: its script takes them away when the level starts and at each end.
+            if (on is "BP_GPE_Lift_Reacher_C" or "BP_GPE_Lift_Elevator_C" ? e.Name.StartsWith("InvisibleWall") : on == "BP_GPE_MovingLocomotive_C" ? e.Name is "InvisibleWall1" or "Cube_FloorCollision" : on == "BP_GPE_Jellyfish_C" && e.Name == "SM_Cylinder_InvisibleWall_Cylinder") {
+                Note("a ride's wall, there only on the way: " + on);
+                continue;
+            }
             var chain = Chain(e);
             UStaticMeshAndBody? sm = null;
             Profile prof;
@@ -393,12 +398,13 @@ static class Solid {
         foreach (var e in pkg.GetExports()) {
             var type = e.ExportType;
             if (e.Outer?.Name != "PersistentLevel" || !type.EndsWith("_C")) continue;
+            if (type != "BP_GrapplePoint_C" && Kin(e).Contains("BP_GrapplePoint_C")) type = "BP_GrapplePoint_C";  // Verso's Draft has its own kind
             if (type.Contains("Ladder")) Note("a ladder, not read: " + type);
-            bool door = type.StartsWith("BP_GPE_") && type.Contains("Door");
+            bool door = type.StartsWith("BP_GPE_") && type.Contains("Door"), ride = Kin(e).Contains("BP_GPE_InteractibleMovingPlatform_C");
             // What the scanner lists (nav.cpp's category_of): not for the map, but it has to be reachable on it.
             if (Kin(e).Select(k => Goals.GetValueOrDefault(k)).FirstOrDefault(g => g != null) is { } goal && !door && e.GetOrDefault<UObject?>("RootComponent") is { } root)
                 yield return new("goal", e.Name, cell, goal, World(root).L, World(root).L, 0, type);
-            if (type is not ("BP_GrapplePoint_C" or "BP_GPE_Rope_C" or "BP_Holds_C" or "BP_ShortJumper_C" or "BP_jRPG_MapSpawnPoint_C" or "BP_jRPG_MapTeleportPoint_C") && !door) continue;
+            if (type is not ("BP_GrapplePoint_C" or "BP_GPE_Rope_C" or "BP_Holds_C" or "BP_ShortJumper_C" or "BP_jRPG_MapSpawnPoint_C" or "BP_jRPG_MapTeleportPoint_C" or "BP_DeadZone_C" or "BP_GPE_GestralRace_DeadZone_C") && !door && !ride) continue;
             var chain = Chain(e);
             Pose? Part(string name) {
                 var c = e.GetOrDefault<UObject?>(name);
@@ -406,7 +412,19 @@ static class Solid {
                 return c == null ? null : World(c);
             }
             string Words(params string[] flags) => string.Join(' ', flags.Where(f => Get(chain, f, false)));
-            if (type == "BP_GrapplePoint_C") {
+            if (ride) {
+                // From where the player gets on to the same place at the track's other end, as the mod does it (collect_links).
+                var track = e.GetOrDefault<UObject?>("MovingSpline");
+                if (Part("InteractionRange") is not { } board || Part("AttachPoint") is not { } on || track == null) continue;
+                var curve = Get<FStructFallback?>(Chain(track), "SplineCurves", null)?.GetOrDefault<FStructFallback?>("position", null)?.GetOrDefault("Points", Array.Empty<FStructFallback>());
+                if (curve == null || curve.Length < 2) { Note("a ride whose track wasn't found: " + type); continue; }
+                var t = World(track);
+                P3 End(FStructFallback p) => At(t, P(p.GetOrDefault("OutVal", new FVector(0, 0, 0))));
+                P3 a = End(curve[0]), b = End(curve[^1]);
+                double Far(P3 p) => Math.Pow(p.X - on.L.X, 2) + Math.Pow(p.Y - on.L.Y, 2) + Math.Pow(p.Z - on.L.Z, 2);
+                if (Far(b) < Far(a)) (a, b) = (b, a);
+                yield return new("ride", e.Name, cell, "", board.L, new(board.L.X + b.X - a.X, board.L.Y + b.Y - a.Y, board.L.Z + b.Z - a.Z), 100, "");
+            } else if (type == "BP_GrapplePoint_C") {
                 var ball = e.GetOrDefault<UObject?>("InteractionRange");
                 if (Part("InteractionRange") is not { } at || Part("LandingSpot") is not { } to) continue;
                 double r = Get(Chain(ball!), "SphereRadius", 32f) * Math.Min(Math.Abs(at.S.X), Math.Min(Math.Abs(at.S.Y), Math.Abs(at.S.Z)));
@@ -417,11 +435,13 @@ static class Solid {
             } else if (type == "BP_ShortJumper_C") {
                 if (Part("Box") is not { } at || Part("JumpLandingLocationArrow") is not { } to) continue;
                 yield return new("short_jump", e.Name, cell, "", at.L, to.L, 100, "");
-            } else if (type == "BP_jRPG_MapTeleportPoint_C") {
-                // Touched, it leaves the level: the middle, half the size, and the yaw in place of the radius.
-                if (Part("TeleportBox") is not { } at) continue;
-                var h = P(Get(Chain(e.GetOrDefault<UObject?>("TeleportBox")!), "BoxExtent", new FVector(32, 32, 32)));
-                yield return new("exit", e.Name, cell, "", at.L, new(Math.Abs(at.S.X) * h.X, Math.Abs(at.S.Y) * h.Y, Math.Abs(at.S.Z) * h.Z), Math.Atan2(at.R[1], at.R[0]) * 180 / Math.PI, "");
+            } else if (type is "BP_jRPG_MapTeleportPoint_C" or "BP_DeadZone_C" or "BP_GPE_GestralRace_DeadZone_C") {
+                // Touched, the first leaves the level and the second sends the player back ("fall"): the middle, half the size, and
+                // the yaw in place of the radius.
+                var box = type == "BP_DeadZone_C" ? "TriggerBox" : type == "BP_GPE_GestralRace_DeadZone_C" ? "DeadZone" : "TeleportBox";
+                if (Part(box) is not { } at) continue;
+                var h = P(Get(Chain(e.GetOrDefault<UObject?>(box)!), "BoxExtent", new FVector(32, 32, 32)));
+                yield return new(type == "BP_jRPG_MapTeleportPoint_C" ? "exit" : "fall", e.Name, cell, "", at.L, new(Math.Abs(at.S.X) * h.X, Math.Abs(at.S.Y) * h.Y, Math.Abs(at.S.Z) * h.Z), Math.Atan2(at.R[1], at.R[0]) * 180 / Math.PI, "");
             } else {
                 if (Part("RootComponent") is not { } at) continue;
                 if (type == "BP_jRPG_MapSpawnPoint_C") { yield return new("spawn", e.Name, cell, "", at.L, at.L, 0, ""); continue; }
