@@ -85,6 +85,7 @@ Type: files; Name: "{app}\{#BinDir}\paintedaccess\LICENSE-EXCEPTION.md"
 [Code]
 var
   UninstallButton: TNewButton;
+  MapsPanel: TPanel;
   MapsBefore, MapsPlaying, MapsNo: TNewRadioButton;  { one answer about the ready-made maps }
   Removed: Boolean;
   ChangedSounds: String;  { "|edge.wav|jump.wav|": the ones the player changed, set as installing starts }
@@ -367,13 +368,13 @@ end;
 function AddMapsButton(Caption: String; Row: Integer): TNewRadioButton;
 begin
   Result := TNewRadioButton.Create(WizardForm);
-  Result.Parent := WizardForm.SelectDirPage;
+  Result.Parent := MapsPanel;
   Result.Caption := Caption;
-  Result.Left := WizardForm.DirEdit.Left;
-  Result.Top := WizardForm.DirEdit.Top + WizardForm.DirEdit.Height + ScaleY(12 + 20 * Row);
-  Result.Width := WizardForm.SelectDirPage.Width - Result.Left;
+  Result.Left := 0;
+  Result.Top := ScaleY(20 * Row);
+  Result.Width := MapsPanel.Width;
   Result.Height := ScaleY(17);
-  Result.TabOrder := WizardForm.DirBrowseButton.TabOrder + 1 + Row;
+  Result.TabOrder := Row;
 end;
 
 procedure InitializeWizard();
@@ -392,6 +393,17 @@ begin
   UninstallButton.Height := WizardForm.BackButton.Height;
   UninstallButton.OnClick := @UninstallButtonClick;
   { Why, and what the difference is: the mod's window explains it, and the readme. The captions have to do here. }
+  { In a panel of their own: the arrow keys go round everything with the same parent, so on the page itself they went on to the
+    folder's text box and Browse. }
+  MapsPanel := TPanel.Create(WizardForm);
+  MapsPanel.Parent := WizardForm.SelectDirPage;
+  MapsPanel.BevelOuter := bvNone;
+  MapsPanel.Caption := '';
+  MapsPanel.Left := WizardForm.DirEdit.Left;
+  MapsPanel.Top := WizardForm.DirEdit.Top + WizardForm.DirEdit.Height + ScaleY(12);
+  MapsPanel.Width := WizardForm.SelectDirPage.Width - MapsPanel.Left;
+  MapsPanel.Height := ScaleY(60);
+  MapsPanel.TabOrder := WizardForm.DirBrowseButton.TabOrder + 1;
   MapsBefore := AddMapsButton('Download ready-made &maps before the game first starts (about 120 MB)', 0);
   MapsPlaying := AddMapsButton('Download the maps while you &play', 1);
   MapsNo := AddMapsButton('Don''t &download maps', 2);
