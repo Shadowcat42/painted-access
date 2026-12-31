@@ -739,6 +739,12 @@ std::vector<uint8_t> byte_array_prop(Obj o, std::string_view prop) {
     return out;
 }
 
+std::vector<bool> bool_array_prop(Obj o, std::string_view prop) {
+    std::vector<bool> out;
+    for_each_array_element(o, prop, "BoolProperty", [&](const uint8_t* e) { out.push_back(*e != 0); });
+    return out;
+}
+
 std::vector<std::string> text_array_prop(Obj o, std::string_view prop) {
     std::vector<std::string> out;
     for_each_array_element(o, prop, "TextProperty", [&](const uint8_t* e) { out.push_back(text_to_string(e)); });

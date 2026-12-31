@@ -41,7 +41,8 @@ presses came 35 to 70 ms before the hit. Play log of 2026-12-20: 66 cues over 11
 Bruler, Cruler, Giant Bruler, Troubadour), each hit 17 ms early to 33 ms late; Cruler's jump attack
 was jumped 3 times of 5. Its one keyframe-timed attack (Cruler_JumpAOE) worked. The Mime's two
 attacks had no cue then; traced afterwards, they predict its logged hits to within 32 ms.
-**Untested in play**: gradient cues, script-timed attacks, and most keyframe-timed attacks.
+By 2026-12-30 the saved logs hold real hits for 65 attacks, about a tenth of the table, among them the script-timed
+Volester and Luster. **Untested in play**: gradient cues, the Gestral Dragoon, and most of the rest.
 
 The game has no "parry now" signal. A press starts a short window on the party member, and the hit
 (`ReceiveDamage` on the target) checks whether it's still open when it lands. The cue plays
@@ -109,7 +110,13 @@ The game has no "parry now" signal. A press starts a short window on the party m
   old tools follow a wait that never runs, so until 2026-12-29 those cues came 1.37 s late. The two methods disagreeing
   showed it. Neither has been met in a log.
 - **Not covered.** The Braseleur's drones (they wait a random time), the Troubadour's trial (some of its projectiles are meant to
-  hit you), Simon's following swords, which repeat his hits 0.4 s later, more of them in each phase, and attacks with no marker.
+  hit you), and attacks with no marker.
+- **Simon's following swords** (2026-12-30, `with_following_swords`, not in the table: they depend on his phase). His script
+  (`TriggerExtraHit`) repeats hits 0.4 s apart. The three combos: once in phase 2, twice in 3, three times in 4 and 5, never the
+  hit to jump. The ultimate sword (third to sixth hits) and light speed (all but the last): once, from phase 4. Full contact: never.
+  The normal Simon goes from 1 to 3; the Divergent Star starts at 4 and has `UseRandomSwords`, so which swords strike is read
+  from `RandomSwordsUsageArray` when the cue is due. Checked against 24 repeats in the log of 2026-12-30 (long combo, phase 2);
+  the cues work in play (same day, phase 2: 95 hits over his six attacks, 17 ms early to 48 ms late). Phase 3 and the Divergent Star are untested.
 - **Where the attack is now.** `BP_EpicBattleSequenceActor_C` -> `LevelSequenceActor` ->
   `GetSequencePlayer` -> `GetCurrentTime`, each frame, so pauses and slow motion are followed. The
   curve only matters for the last stretch. Checked offline against event times in the log of

@@ -43,6 +43,7 @@ struct Playing {
     std::optional<double> clock_start;  // a script-timed attack: the game time it began
     bool timeline = false;              // `actor` is a Blueprint timeline component of the enemy
     Clock::time_point stopped{};        // when that timeline was first seen stopped
+    std::vector<core::TimedHit> repeated;  // Simon with his following swords: the hits `cues` runs on
     std::optional<core::HitCues> cues;  // empty: not in the table
     std::vector<bool> met;              // per hit: something landed or was avoided near it
     double time = 0;
@@ -122,11 +123,27 @@ void start(Playing p, double time) {
     const core::Attack* a = core::find_attack(own);
     if (!a) a = core::find_attack(p.name);
     if (a) {
-        p.cues.emplace(*a);
-        p.met.assign(a->hits.size(), false);
+        core::Attack attack = *a;
+        if (a->name.starts_with("SEQ_Simon_")) {
+            Obj simon = engine::resolve(p.source);
+            const int phase = engine::int_prop(simon, "CurrentPhase").value_or(0);
+            p.repeated = core::with_following_swords(*a, phase);
+            if (!p.repeated.empty()) attack.hits = p.repeated;
+            log::write("presscue", std::format("Simon in phase {}: {} hits from his following swords", phase, attack.hits.size() - a->hits.size()));
+        }
+        p.cues.emplace(attack);
+        p.met.assign(attack.hits.size(), false);
     }
     log::write("presscue", std::format("{} starts, {}, at {:.2f} s", p.name, p.cues ? std::format("{} hits known", p.met.size()) : "not in the table", time));
     g_playing.push_back(std::move(p));
+}
+
+// The Divergent Star picks at random, as each attack brings his swords out, which of them strike
+// (CreateRandomSwordsUsage); a sword left out still takes up its 0.4 s.
+bool sword_strikes(Obj simon, uint8_t sword) {
+    if (!engine::bool_prop(simon, "UseRandomSwords").value_or(false)) return true;
+    const auto used = engine::bool_array_prop(simon, "RandomSwordsUsageArray");
+    return sword > used.size() || used[sword - 1];
 }
 
 void cue_if_due(Playing& p, double time) {
@@ -138,6 +155,11 @@ void cue_if_due(Playing& p, double time) {
     if (!hit.needs.empty() && !engine::bool_prop(engine::resolve(p.source), hit.needs).value_or(true)) {
         p.met[*i] = true;  // nothing is coming: its pot was shot off
         log::write("presscue", std::format("no hit at {:.3f} s of {}: {} is off", hit.time, p.name, hit.needs));
+        return;
+    }
+    if (hit.sword && !sword_strikes(engine::resolve(p.source), hit.sword)) {
+        p.met[*i] = true;
+        log::write("presscue", std::format("no hit at {:.3f} s of {}: sword {} isn't used", hit.time, p.name, hit.sword));
         return;
     }
     play_for(hit.kind);

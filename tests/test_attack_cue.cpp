@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <ostream>
 
 #include "core/attack_cue.h"
@@ -138,6 +139,45 @@ TEST_CASE("timeline attacks: the Potier's pots and the Braseleur's trail") {
     CHECK(real_seconds(trail->speeds, 0, trail->hits[0].time) == doctest::Approx(0.378).epsilon(0.01));
     HitCues jump(*trail);
     CHECK(jump.due(0.02, 0.4) == 0u);
+}
+
+TEST_CASE("Simon's following swords") {
+    // In play (log of 2026-12-30, phase 2) each hit of the long combo came again 0.37 to 0.43 s later.
+    const Attack* combo = find_attack("SEQ_Simon_Skill_1_LongCombo");
+    REQUIRE(combo);
+    CHECK(with_following_swords(*combo, 1).empty());
+    const auto two = with_following_swords(*combo, 2);
+    REQUIRE(two.size() == 12);
+    const double seen[] = {3.278, 3.648, 4.214, 4.584, 5.114, 5.492, 5.892, 6.262, 6.568, 6.968, 7.544, 7.944};
+    for (size_t i = 0; i < 12; ++i) CHECK(std::abs(seen[i] - two[i].time) < 0.06);
+    // Every one of them gets its cue.
+    HitCues cues(Attack{combo->name, two, combo->speeds});
+    size_t cued = 0;
+    for (double t = 0; t < 9; t += 1 / 60.0) cued += cues.due(t, 0.4).has_value();
+    CHECK(cued == 12);
+    CHECK(two[0].sword == 0);
+    CHECK(two[1].sword == 1);
+
+    // The sequences of later phases leave room for the longer chains.
+    struct { const char* name; int phase; size_t hits; } const rows[] = {
+        {"SEQ_Simon_Skill_1_LongComboP3", 3, 18},  {"SEQ_Simon_Skill_1_LongComboP4", 4, 24},     {"SEQ_Simon_Skill_2_ShortCombo", 2, 7},
+        {"SEQ_Simon_Skill_2_ShortComboP3", 3, 10}, {"SEQ_Simon_Skill_2_ShortComboP4", 5, 13},    {"SEQ_Simon_Skill_4_SpeedCombo", 2, 6},
+        {"SEQ_Simon_Skill_4_SpeedComboP3", 3, 9},  {"SEQ_Simon_Skill_3_UltimateSword_P3", 4, 11}, {"SEQ_Simon_Skill_7_LightSpeedP4", 4, 19},
+    };
+    for (const auto& r : rows) {
+        const Attack* a = find_attack(r.name);
+        REQUIRE(a);
+        const auto hits = with_following_swords(*a, r.phase);
+        CAPTURE(r.name);
+        CHECK(hits.size() == r.hits);
+        for (size_t i = 1; i < hits.size(); ++i) CHECK(hits[i].time - hits[i - 1].time > 0.25f);
+    }
+    for (const char* name : {"SEQ_Simon_Skill_6_FullContact", "SEQ_Simon_Skill_7_LightSpeed", "SEQ_Simon_Skill_3_UltimateSword"}) {
+        const Attack* a = find_attack(name);
+        REQUIRE(a);
+        CHECK(with_following_swords(*a, 3).empty());
+    }
+    CHECK(with_following_swords(*find_attack("SEQ_Lancelier_AttackFast"), 5).empty());
 }
 
 TEST_CASE("hit cues: one each, at the lead time") {

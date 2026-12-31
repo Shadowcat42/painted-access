@@ -62,6 +62,7 @@ std::vector<Obj> obj_array_prop(Obj o, std::string_view prop);
 std::vector<std::string> text_array_prop(Obj o, std::string_view prop);
 std::vector<std::string> name_array_prop(Obj o, std::string_view prop);  // TArray<FName>
 std::vector<uint8_t> byte_array_prop(Obj o, std::string_view prop);   // bytes or Blueprint enums
+std::vector<bool> bool_array_prop(Obj o, std::string_view prop);
 std::optional<std::string> name_prop(Obj o, std::string_view prop);   // FName
 // Writes, for the assists that change the game's own values (double or float; bool). False if the
 // property is missing or of another type.
