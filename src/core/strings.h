@@ -359,15 +359,17 @@ inline constexpr std::string_view settings_title = "Settings";
 inline constexpr std::string_view settings_closed = "Settings closed";
 inline constexpr std::string_view settings_help = "Help";
 inline constexpr std::string_view cat_speech = "Speech";
-inline constexpr std::string_view cat_verbosity = "Verbosity";
 inline constexpr std::string_view cat_controller = "Controller";
-inline constexpr std::string_view cat_combat = "Combat";
+inline constexpr std::string_view group_speech_battle = "Battle";
 inline constexpr std::string_view cat_navigation = "Navigation";
 inline constexpr std::string_view cat_assists = "Assists";
 inline constexpr std::string_view cat_pad_commands = "Controller commands";
 inline constexpr std::string_view cat_key_commands = "Keyboard commands";
 inline constexpr std::string_view cat_glossary = "Sound glossary and volumes";
 inline constexpr std::string_view cat_updates = "Updates";
+// The sound glossary's groups.
+inline constexpr std::string_view sounds_guide = "Guide and autowalk", sounds_ground = "Edges, climbing and platforms", sounds_explore = "Explore",
+                                  sounds_battle = "Battle and aiming", sounds_volley = "Beach volleyball", sounds_cutscenes = "Cutscenes";
 // The command categories' groups.
 inline constexpr std::string_view group_navigation = "Navigation";
 inline constexpr std::string_view group_explore = "Explore and marks";
@@ -377,7 +379,12 @@ inline constexpr std::string_view set_dialogue = "Read conversations";
 inline constexpr std::string_view set_subtitles = "Read subtitles";
 inline constexpr std::string_view set_repeat_skills = "Read skills and items every time you open them";
 inline constexpr std::string_view set_prompt_targets = "Interaction prompts say what they're for";
-inline constexpr std::string_view set_cutscene_sounds = "Sounds when a cutscene starts and ends";
+inline constexpr std::string_view set_say_distance = "Distance left while guiding";
+inline constexpr std::string_view set_say_search = "Route search updates";
+inline constexpr std::string_view set_say_facing = "New direction when the game turns the camera";
+inline constexpr std::string_view set_say_pace = "Walking and running";
+inline constexpr std::string_view set_say_ride_camp = "Esquie and camp prompts";
+inline constexpr std::string_view set_say_flags = "Names of flags you come near";
 inline constexpr std::string_view set_character_switch = "Say who you switch to while exploring";
 inline constexpr std::string_view nothing_to_repeat = "Nothing to repeat";
 inline constexpr std::string_view set_announce_layer = "Say mod when the mod button is held";
@@ -387,7 +394,7 @@ inline constexpr std::string_view set_hold_ms = "Mod button hold time";
 inline constexpr std::string_view set_damage = "Damage numbers";
 inline constexpr std::string_view set_auto_moves = "Autowalk does jumps and climbs";
 inline constexpr std::string_view set_ledge_guard = "Ledge guard";
-inline constexpr std::string_view set_beacon = "Guide beacon";
+inline constexpr std::string_view set_guide_directions = "Guide directions";
 inline constexpr std::string_view set_directions = "Direction words";
 inline constexpr std::string_view directions_camera = "camera";
 inline constexpr std::string_view directions_compass = "compass";
@@ -421,6 +428,8 @@ inline constexpr std::string_view set_download_maps = "Download ready-made maps"
 inline constexpr std::array<std::string_view, 3> awareness_values = {"normal", "reduced", "none"};
 // In ExplorePings' order.
 inline constexpr std::array<std::string_view, 2> explore_pings_values = {"all together", "one at a time"};
+// In GuideDirections' order.
+inline constexpr std::array<std::string_view, 3> guide_directions_values = {"speech and sound", "speech", "sound"};
 // In ClimbGuide's order.
 inline constexpr std::array<std::string_view, 4> climb_guide_values = {"speech and sounds", "speech", "sounds", "off"};
 inline constexpr std::string_view names_playstation = "PlayStation";
@@ -848,28 +857,29 @@ inline std::string now(std::string_view what) { return std::format("Now: {}", wh
 inline constexpr std::string_view ledge_guard_on = "Ledge guard on.";
 inline constexpr std::string_view ledge_guard_off = "Ledge guard off.";
 inline constexpr std::string_view cues_off = "Navigation sounds are off in the settings.";
+// Without the group they're listed in (SettingsMenu, sound_groups).
 inline constexpr std::array<std::string_view, 42> cue_names = {
     "edge warning", "warning for a drop that sends you back to a checkpoint", "jump coming up", "ladder, rope, grapple or climbing wall coming up",
     "beacon, towards the next turn", "arrived",
-    "climbing wall: a way on from your handhold, one each, panned left or right and higher for up",
-    "battle: gradient attack, counter it",
-    "battle: jump counter, press now", "battle: Q T E, window open", "battle: Q T E, perfect zone, press now",
+    "a climbing wall: a way on from your handhold, one each, panned left or right and higher for up",
+    "gradient attack, counter it",
+    "jump counter, press now", "Q T E, window open", "Q T E, perfect zone, press now",
     "free aim: tone from the nearest target, higher when it's above, quicker when you're close", "free aim: on target",
-    "explore: wall ahead", "explore: wall to the right", "explore: wall to the left", "explore: wall behind",
-    "explore: loot", "explore: something to use", "explore: a person", "explore: an exit",
-    "explore: a crate, barrel or lamp to smash",
-    "explore: a Pétank, quicker while it runs", "explore: a Pétank's glowing base",
+    "wall ahead", "wall to the right", "wall to the left", "wall behind",
+    "loot", "something to use", "a person", "an exit",
+    "a crate, barrel or lamp to smash",
+    "a Pétank, quicker while it runs", "a Pétank's glowing base",
     "an enemy, from its direction: slow in explore, quicker from the assist once it's within strike reach",
-    "assist: dodge or parry now", "battle: an attack to jump, now with the dodge and parry cue on, in about a second with it off",
-    "explore: a fork, one for each way on, from its direction",
+    "assist: dodge or parry now", "an attack to jump, now with the dodge and parry cue on, in about a second with it off",
+    "a fork, one for each way on, from its direction",
     "narrow ground: the side you're drifting to, higher towards the edge", "a moving platform within a jump", "a moving platform leaving",
-    "climbing: a boulder falling from above, from the side it's on; its pitch drops until it reaches you", "climbing: a boulder has gone past you",
-    "beach volleyball: a ball on its way, from the side it will land on", "beach volleyball: a fireball, twice the damage",
-    "beach volleyball: four beats as the ball comes, the last as it comes into reach",
-    "beach volleyball: a beat with you in place to strike it straight ahead",
-    "explore, on the world map: rough ground, in place of a wall", "explore, on the world map: water, in place of a wall",
+    "a boulder falling from above, from the side it's on; its pitch drops until it reaches you", "a boulder has gone past you",
+    "a ball on its way, from the side it will land on", "a fireball, twice the damage",
+    "four beats as the ball comes, the last as it comes into reach",
+    "a beat with you in place to strike it straight ahead",
+    "on the world map: rough ground, in place of a wall", "on the world map: water, in place of a wall",
     "a cutscene starts", "a cutscene is over and you have control again",
-    "guide: waypoint reached, a turn or a jump or climb done"};
+    "waypoint reached, a turn or a jump or climb done"};
 
 // ---- Beach volleyball ----
 inline std::string volley_start(int mine, int theirs) { return std::format("Your raft {}, enemy raft {}", mine, theirs); }

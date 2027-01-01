@@ -56,6 +56,7 @@ uint64_t now_ms() {
 
 engine::Ref g_world;
 std::vector<Place> g_places;
+bool g_say_flags = true;    // [speech] say_flags
 core::HiddenThings g_kept;  // of every level
 std::filesystem::path g_kept_path;
 uint64_t g_restored = 0;
@@ -303,6 +304,8 @@ std::optional<std::string> ways_words(const route::Body& b) {
 
 }  // namespace
 
+void set_config(const core::Config& c) { g_say_flags = c.say_flags; }
+
 const std::vector<Place>& known() { return g_places; }
 
 bool knows(const std::string& id) {
@@ -400,7 +403,10 @@ void frame() {
     for (const Place& p : g_places) {
         if (p.flag) flags.push_back({p.name, distance(*b, p.at)});
     }
-    if (const std::string name = g_nearest.update(flags); !name.empty()) speech::speak(strings::near_place(name), speech::Kind::Event);
+    if (const std::string name = g_nearest.update(flags); !name.empty()) {
+        if (g_say_flags) speech::speak(strings::near_place(name), speech::Kind::Event);
+        else log::write("places", std::format("not said, turned off: {}", strings::near_place(name)));
+    }
 }
 
 }  // namespace e33::ui::places

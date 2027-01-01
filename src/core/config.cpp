@@ -187,6 +187,10 @@ std::string_view climb_guide_id(ClimbGuide g) {
     }
 }
 
+std::string_view guide_directions_id(GuideDirections g) {
+    return g == GuideDirections::Speech ? "speech" : g == GuideDirections::Sound ? "sound" : "both";
+}
+
 std::string_view awareness_id(Awareness a) {
     switch (a) {
         case Awareness::Reduced: return "reduced";
@@ -362,6 +366,7 @@ Config default_config() {
 
 Config parse_config(std::string_view text) {
     Config c = default_config();
+    bool no_cutscene_sounds = false;
     std::vector<Line> lines;
     std::string section;
     int number = 0;
@@ -426,18 +431,34 @@ Config parse_config(std::string_view text) {
             } else {
                 bad(l, "unknown setting");
             }
-        } else if (l.section == "speech") {
-            if (key == "dialogue" || key == "subtitles") {
-                if (auto v = parse_bool(l.value)) (key == "dialogue" ? c.read_dialogue : c.read_subtitles) = *v;
+        } else if (l.section == "speech" || l.section == "verbosity" || l.section == "combat") {  // three sections up to 0.3.0
+            static constexpr std::pair<std::string_view, bool Config::*> kFlags[] = {
+                {"dialogue", &Config::read_dialogue},
+                {"subtitles", &Config::read_subtitles},
+                {"repeatskills", &Config::repeat_skills},
+                {"prompttargets", &Config::prompt_targets},
+                {"characterswitch", &Config::character_switch},
+                {"saydistance", &Config::say_distance},
+                {"saysearch", &Config::say_search},
+                {"sayfacing", &Config::say_facing},
+                {"saypace", &Config::say_pace},
+                {"sayridecamp", &Config::say_ride_camp},
+                {"sayflags", &Config::say_flags},
+            };
+            const auto it = std::find_if(std::begin(kFlags), std::end(kFlags), [&](const auto& f) { return f.first == key; });
+            if (it != std::end(kFlags)) {
+                if (auto v = parse_bool(l.value)) c.*(it->second) = *v;
                 else bad(l, "use true or false");
-            } else {
-                bad(l, "unknown setting");
-            }
-        } else if (l.section == "verbosity") {
-            if (key == "repeatskills" || key == "prompttargets" || key == "cutscenesounds" || key == "characterswitch") {
-                bool& to = key == "repeatskills" ? c.repeat_skills : key == "prompttargets" ? c.prompt_targets : key == "cutscenesounds" ? c.cutscene_sounds : c.character_switch;
-                if (auto v = parse_bool(l.value)) to = *v;
+            } else if (key == "cutscenesounds") {  // up to 0.3.0: their volumes do this now
+                if (auto v = parse_bool(l.value)) no_cutscene_sounds = !*v;
                 else bad(l, "use true or false");
+            } else if (key == "damage") {
+                std::string v = l.value;
+                for (auto& ch : v) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (v == "each") c.damage = DamageMode::Each;
+                else if (v == "total") c.damage = DamageMode::Total;
+                else if (v == "instant") c.damage = DamageMode::Instant;
+                else bad(l, "use each, total or instant");
             } else {
                 bad(l, "unknown setting");
             }
@@ -457,17 +478,6 @@ Config parse_config(std::string_view text) {
             }
             c.sound_volumes[i] = std::clamp(v, 0, kSoundVolumeMax);
             if (v != c.sound_volumes[i]) bad(l, std::format("kept between 0 and {}", kSoundVolumeMax));
-        } else if (l.section == "combat") {
-            if (key == "damage") {
-                std::string v = l.value;
-                for (auto& ch : v) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                if (v == "each") c.damage = DamageMode::Each;
-                else if (v == "total") c.damage = DamageMode::Total;
-                else if (v == "instant") c.damage = DamageMode::Instant;
-                else bad(l, "use each, total or instant");
-            } else {
-                bad(l, "unknown setting");
-            }
         } else if (l.section == "navigation") {
             auto set_number = [&](int& out, int lo, int hi) {
                 int v = 0;
@@ -487,7 +497,19 @@ Config parse_config(std::string_view text) {
             auto& n = c.nav;
             if (key == "automoves") set_flag(n.auto_moves);
             else if (key == "ledgeguard") set_flag(n.ledge_guard);
-            else if (key == "beacon") set_flag(n.beacon);
+            else if (key == "guidedirections") {
+                std::string v = l.value;
+                for (auto& ch : v) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (v == "both") n.guide = GuideDirections::Both;
+                else if (v == "speech") n.guide = GuideDirections::Speech;
+                else if (v == "sound") n.guide = GuideDirections::Sound;
+                else bad(l, "use both, speech or sound");
+            }
+            else if (key == "beacon") {  // a file from up to 0.3.0: the beacon on or off
+                bool on = true;
+                set_flag(on);
+                n.guide = on ? GuideDirections::Both : GuideDirections::Speech;
+            }
             else if (key == "cuevolume") set_number(n.cue_volume, 0, 100);
             else if (key == "scanrange") set_number(n.scan_range, kScanRangeStep, kScanRangeMax);
             else if (key == "directions") {
@@ -610,6 +632,7 @@ Config parse_config(std::string_view text) {
             }
         }
     }
+    if (no_cutscene_sounds) c.sound_volumes[sound_index("control_lost")] = c.sound_volumes[sound_index("control_back")] = 0;
     return c;
 }
 
@@ -640,32 +663,38 @@ std::string config_text(const Config& d) {
         "button_names = " + (d.names == ButtonNames::Xbox ? "xbox" : "playstation") + "\n"
         "\n"
         "[speech]\n"
-        "# Read conversation boxes (who speaks and their line) as they appear.\n"
+        "# Read conversation boxes (who speaks and their line) as they appear. Off: only lines with no sound are read.\n"
         "dialogue = " + flag(d.read_dialogue) + "\n"
         "# Read subtitles: lines spoken without a conversation box, in battle and cutscenes.\n"
         "subtitles = " + flag(d.read_subtitles) + "\n"
-        "\n"
-        "[verbosity]\n"
         "# In battle, read your skills, items and gradient attacks every time you open them. false: once per\n"
         "# battle, and again only when something in them has changed.\n"
         "repeat_skills = " + flag(d.repeat_skills) + "\n"
-        "# Interaction prompts also say what they're for: \"Square, Interact, Expedition flag\".\n"
+        "# Damage numbers. each: when the target's health settles, every hit together, as the game\n"
+        "# showed them (2, 2, 1). total: the same, added up (5). instant: each number the moment it\n"
+        "# appears; review the target for its health.\n"
+        "damage = " + damage + "\n"
+        "# While exploring. Interaction prompts also say what they're for: \"Square, Interact, Expedition flag\".\n"
         "prompt_targets = " + flag(d.prompt_targets) + "\n"
-        "# Two beeps when a cutscene starts, high then low, and low then high when you have control again.\n"
-        "cutscene_sounds = " + flag(d.cutscene_sounds) + "\n"
-        "# Say the name of the character you switch to while exploring.\n"
+        "# The name of the character you switch to.\n"
         "character_switch = " + flag(d.character_switch) + "\n"
+        "# Guide: the metres left, counted down.\n"
+        "say_distance = " + flag(d.say_distance) + "\n"
+        "# Guide and autowalk: how the search for a route is going.\n"
+        "say_search = " + flag(d.say_search) + "\n"
+        "# \"Facing north\" when the game turns the camera by itself.\n"
+        "say_facing = " + flag(d.say_facing) + "\n"
+        "# \"Walking\" and \"Running\" when the pace changes.\n"
+        "say_pace = " + flag(d.say_pace) + "\n"
+        "# On the world map: when camping, and riding with Esquie, become possible or stop being so.\n"
+        "say_ride_camp = " + flag(d.say_ride_camp) + "\n"
+        "# \"Near ...\" as the player comes to a flag.\n"
+        "say_flags = " + flag(d.say_flags) + "\n"
         "\n"
         "[sound_volumes]\n"
         "# Each sound's own volume, 0 to 200 percent, on top of cue_volume below. The names are the files' in\n"
         "# the sounds folder.\n" +
         volumes + "\n"
-        "[combat]\n"
-        "# Damage numbers. each: when the target's health settles, every hit together, as the game\n"
-        "# showed them (2, 2, 1). total: the same, added up (5). instant: each number the moment it\n"
-        "# appears; review the target for its health.\n"
-        "damage = " + damage + "\n"
-        "\n"
         "[navigation]\n"
         "# Autowalk does the jumps, climbs and traversal points itself. false: it stops before each\n"
         "# one and tells you what to press.\n"
@@ -673,8 +702,9 @@ std::string config_text(const Config& d) {
         "# Ledge guard: a warning sound when you walk towards a drop, and the stick held back at the edge.\n"
         "# Keep pushing for 2 seconds to drop anyway. Also toggled by its command.\n"
         "ledge_guard = " + flag(d.nav.ledge_guard) + "\n"
-        "# While guiding: a tick from the direction of the next turn.\n"
-        "beacon = " + flag(d.nav.beacon) + "\n"
+        "# How guide says which way to go and how far. speech: in words. sound: a tick from the direction of the\n"
+        "# next turn. both. What to do, such as a jump or a climb, is always said.\n"
+        "guide_directions = " + std::string(guide_directions_id(d.nav.guide)) + "\n"
         "# Sound cues, navigation and battle, 0 to 100 (0 = none). They're files in the sounds\n"
         "# folder next to this file; swap any for your own (the readme.txt there says how).\n"
         "cue_volume = " + std::to_string(d.nav.cue_volume) + "\n"

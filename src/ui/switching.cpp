@@ -1,4 +1,4 @@
-// Says who the player has switched to while exploring ([verbosity] character_switch).
+// Says who the player has switched to while exploring ([speech] character_switch).
 //
 // BP_jRPG_Character_World's switch button calls CharacterSwitch, which, if switching is allowed just then, writes the
 // new character to the game instance (CurrentCharacterWorld, CurrentCharacterWorldEnum) at once. Cutscenes and some
@@ -45,10 +45,10 @@ void frame() {
     const auto who = gi ? engine::byte_prop(gi, "CurrentCharacterWorldEnum") : std::nullopt;
     if (!who) return;
     const int now = static_cast<int>(*who);
-    if (!g_switch.update(now_ms(), now) || !g_on) return;
+    if (!g_switch.update(now_ms(), now)) return;
     const std::string name = name_of(gi, now);
-    log::write("switch", std::format("now character {}: \"{}\"", now, name));
-    if (!name.empty()) speech::speak(name, speech::Kind::Answer);
+    log::write("switch", std::format("now character {}: \"{}\"{}", now, name, g_on ? "" : ", not said: turned off"));
+    if (g_on && !name.empty()) speech::speak(name, speech::Kind::Answer);
 }
 
 }  // namespace e33::ui::switching

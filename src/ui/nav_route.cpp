@@ -3271,6 +3271,12 @@ void at_blocker(const Me& m, const Vec3& target) {
     else speech::speak(say, speech::Kind::Event);
 }
 
+// How the search for a route is going ([speech] say_search).
+void say_search(std::string_view news) {
+    if (g_cfg.say_search) speech::speak(news, speech::Kind::Event);
+    else log::write("nav", std::format("not said, turned off: {}", news));
+}
+
 void adopt_route(const Me& m, const Vec3& target, core::PlanStatus st) {
     std::string pts;
     for (const auto& w : g_past.blocker.p ? g_past.route : g_plan.route()) pts += std::format(" {}({:.0f} {:.0f} {:.0f})", core::move_id(w.move), w.pos.x, w.pos.y, w.pos.z);
@@ -3334,16 +3340,17 @@ void adopt_route(const Me& m, const Vec3& target, core::PlanStatus st) {
         } else if (g_r.partial && !g_r.said_partial && !g_lead) {
             g_r.said_partial = true;
             core::MessageBuilder mb;
-            mb.add(g_looking_on ? strings::route_partial_looking : strings::route_partial);
+            const std::string_view news = g_looking_on ? strings::route_partial_looking : strings::route_partial;
+            if (g_cfg.say_search) mb.add(news);
+            else log::write("nav", std::format("not said, turned off: {}", news));
             const bool at_end = flat(m.feet, g_r.wps.back().pos) < 150;  // said below, then
             if (const auto what = past_words(past_to(m, g_plan_request)); !what.empty() && !g_r.said_past && !at_end) {
                 g_r.said_past = true;
                 mb.add(strings::route_past(what));
             }
-            speech::speak(mb.build(), speech::Kind::Event);
+            if (const std::string text = mb.build(); !text.empty()) speech::speak(text, speech::Kind::Event);
         }
-        if (g_r.announce_shorter && st == core::PlanStatus::Found) speech::speak(strings::route_shorter, speech::Kind::Event);
-        else if (g_r.announce_found && st == core::PlanStatus::Found) speech::speak(strings::route_full_found, speech::Kind::Event);
+        if ((g_r.announce_shorter || g_r.announce_found) && st == core::PlanStatus::Found) say_search(g_r.announce_shorter ? strings::route_shorter : strings::route_full_found);
     }
     g_r.announce_found = g_r.announce_shorter = false;
     g_r.next = 1;
@@ -3631,7 +3638,7 @@ void plan_frame(const Me& m, const Vec3& target) {
     }
     if (searching > 2000 && g_r.wps.empty() && (g_r.said_searching == 0 || now_ms() - g_r.said_searching > 15000)) {
         g_r.said_searching = now_ms();
-        speech::speak(strings::route_searching, speech::Kind::Event);
+        say_search(strings::route_searching);
     }
     // While there's no route yet the player is waiting on it, so the search gets more of each frame.
     const int budget = g_r.wps.empty() ? kWaitBudgetMs : kMapBudgetMs;
@@ -5244,7 +5251,7 @@ bool moving_guide_frame(const Me& m) {
         if (const std::string words = move_words(l->index, true); !words.empty()) speech::speak(strings::now(words), speech::Kind::Event);
         g_r.now_at = g_r.ahead_at = l->from;
     }
-    if (g_cfg.nav.beacon && now - g_r.last_beacon > 600) {
+    if (g_cfg.nav.guide_ticks() && now - g_r.last_beacon > 600) {
         g_r.last_beacon = now;
         cue(audio::Cue::Beacon, pan_for(bearing_to(m, aim)), core::ping_pitch(bearing_to(m, aim), aim.z - m.feet.z));
     }
@@ -5312,26 +5319,32 @@ void guide_frame(const Me& m, const Vec3& target) {
     if (m.falling || m.custom) g_r.landed_at = now;
     if (now - g_r.landed_at < 400) return;
     // The beacon goes on under 2 m too: only the words wait (it was skipped with them).
-    if (g_cfg.nav.beacon && now - g_r.last_beacon > (racing ? 700u : 1200u) && beacon_allowed(m)) {
+    if (g_cfg.nav.guide_ticks() && now - g_r.last_beacon > (racing ? 700u : 1200u) && beacon_allowed(m)) {
         g_r.last_beacon = now;
         cue(audio::Cue::Beacon, pan_for(bearing), core::ping_pitch(bearing, aim.z - m.feet.z));  // lower behind, like explore's
     }
+    // The way in words and the distance each have a setting; turned back on, they begin afresh.
+    const bool ways = g_cfg.nav.guide_speaks(), metres_too = g_cfg.say_distance;
+    if (!ways) g_r.gate.reset();
+    if (!metres_too) g_r.said_distance = false;
+    if (!ways && !metres_too) return;
     // At a tight corner the last 2 m are the ones that matter, so there the words go on to 60 cm.
     const bool tight = g_r.next < g_r.wps.size() && core::tight_corner(g_r.wps, g_r.next);
     if (flat(m.feet, aim) < (tight ? 60 : !at_end && g_r.aim_short ? 80 : 200)) return;
-    const int sector = g_r.gate.update(now, word);
+    const int sector = ways ? g_r.gate.update(now, word) : -1;
     int count = g_r.countdown.update(remaining / 100);
-    if (sector >= 0 && !g_r.said_distance) count = -1;  // this sentence says the distance itself
-    if (sector >= 0) {
+    const bool first = metres_too && !g_r.said_distance && (sector >= 0 || !ways);
+    if (first) count = -1;  // this sentence says the distance itself
+    if (sector >= 0 || first) {
         core::MessageBuilder mb;
-        mb.add(compass() ? strings::compass_points[static_cast<size_t>(sector)] : strings::directions[static_cast<size_t>(sector)]);
-        if (!g_r.said_distance) {
+        if (sector >= 0) mb.add(compass() ? strings::compass_points[static_cast<size_t>(sector)] : strings::directions[static_cast<size_t>(sector)]);
+        if (first) {
             const int metres = static_cast<int>(std::lround(remaining / 100));
             mb.add(strings::metres(metres));
             g_r.countdown.said(metres);
+            g_r.said_distance = true;
         }
-        g_r.said_distance = true;
-        log::write("nav", std::format("direction {}{}: bearing {:.0f}, movement yaw {:.0f}, north {:.0f}, aim {:.0f} {:.0f} {:.0f} ({:.1f} m){}", sector, compass() ? " (compass)" : "", word, m.yaw, north_yaw(),
+        if (sector >= 0) log::write("nav", std::format("direction {}{}: bearing {:.0f}, movement yaw {:.0f}, north {:.0f}, aim {:.0f} {:.0f} {:.0f} ({:.1f} m){}", sector, compass() ? " (compass)" : "", word, m.yaw, north_yaw(),
                                       aim.x, aim.y, aim.z, flat(m.feet, aim) / 100,
                                       at_end ? "" : g_r.aim_short ? ", closer: no clear way to the usual point" : g_r.aim_shut ? ", no clear way to it" : ""));
         speech::speak(mb.build(), speech::Kind::Event);
@@ -5562,7 +5575,7 @@ void fly_frame(const Me& m, const Vec3& target) {
             log::write("nav", "in the air: " + height_word);
         }
     }
-    if (g_cfg.nav.beacon && now - g_r.last_beacon > 1200) {
+    if (g_cfg.nav.guide_ticks() && now - g_r.last_beacon > 1200) {
         g_r.last_beacon = now;
         // High while there's something to climb over, else by the target's own height.
         const double lift = g_r.air_way.kind == core::AirWay::Kind::Up ? 0.4 : std::clamp(rise / 100.0, -0.4, 0.4);
@@ -5577,9 +5590,13 @@ void fly_frame(const Me& m, const Vec3& target) {
     const auto say = g_r.flight.update(far);
     if (say == core::FlightTalk::Say::Over) mb.add(strings::flying_over(g_r.name));
     // Over it the bearing swings round: no directions there.
-    const int sector = far > core::FlightTalk::kLeft ? g_r.gate.update(now, word_bearing(m, aim)) : -1;
+    // What's in the way and being over it are always said; the way in words and how far have a setting each.
+    const bool ways = g_cfg.nav.guide_speaks(), metres_too = g_cfg.say_distance;
+    if (!ways) g_r.gate.reset();
+    if (!metres_too) g_r.said_distance = false;
+    const int sector = ways && far > core::FlightTalk::kLeft ? g_r.gate.update(now, word_bearing(m, aim)) : -1;
     if (sector >= 0) mb.add(compass() ? strings::compass_points[static_cast<size_t>(sector)] : strings::directions[static_cast<size_t>(sector)]);
-    const bool distance = say == core::FlightTalk::Say::Distance || (sector >= 0 && !g_r.said_distance);
+    const bool distance = metres_too && (say == core::FlightTalk::Say::Distance || (!g_r.said_distance && (sector >= 0 || !ways)));
     if (distance) {
         mb.add(strings::metres(static_cast<int>(std::lround(far))));
         g_r.said_distance = true;
@@ -6100,7 +6117,7 @@ void pace_frame(const Me& m) {
     const auto say = watch.frame(*pace, g_r.walking || m.custom || m.falling || !beacon_allowed(m), now_ms());
     if (!say) return;
     log::write("nav", std::format("the game's pace: {}, speed {:.0f}", *say ? "walking" : "running", speed(m)));
-    speech::speak(strings::pace(*say), speech::Kind::Event);
+    if (g_cfg.say_pace) speech::speak(strings::pace(*say), speech::Kind::Event);
 }
 
 void guard_frame(const Me& m) {
@@ -6442,7 +6459,9 @@ void probe_frame(const Me& m) {
 }
 
 // Says the new facing when the game turns the camera by itself (see core::CameraTurnWatch). Not in
-// battle, and not across a level change (a new level starts from wherever its spawn faces).
+// battle, and not across a level change (a new level starts from wherever its spawn faces). In a
+// conversation too, which turns it to whoever speaks: [speech] say_facing decides, and "repeat last line" reads
+// the box whatever was said since (the user's call, 2026-12-31, after a day with conversations left out).
 core::CameraTurnWatch g_cam_watch;
 
 // Diagnostic (the player, 2026-12-14: after autowalk arrived, Square did nothing until they turned
@@ -6588,7 +6607,7 @@ void camera_watch_frame(const Me& m) {
     if (g_cam_watch.update(now_ms(), *yaw, input::look_input_age_ms())) {
         const int k = core::compass_sector(*yaw - north_yaw());
         log::write("nav", std::format("camera turned by the game: yaw {:.0f}, {}", *yaw, strings::compass_points[static_cast<size_t>(k)]));
-        speech::speak(strings::facing(strings::compass_points[static_cast<size_t>(k)], camera_fixed()), speech::Kind::Event);  // the game turned it
+        if (g_cfg.say_facing) speech::speak(strings::facing(strings::compass_points[static_cast<size_t>(k)], camera_fixed()), speech::Kind::Event);  // the game turned it
     }
 }
 

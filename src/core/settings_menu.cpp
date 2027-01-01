@@ -28,12 +28,15 @@ std::string command_label(Command c) {
 
 SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
     cats_.push_back({std::string(strings::cat_speech),
-                     {{Id::Dialogue}, {Id::Subtitles}, {Id::AnnounceLayer}, {Id::ButtonNames}}});
-    cats_.push_back({std::string(strings::cat_verbosity), {{Id::RepeatSkills}, {Id::PromptTargets}, {Id::CutsceneSounds}, {Id::CharacterSwitch}}});
+                     {},
+                     {{std::string(strings::group_general), {{Id::Dialogue}, {Id::Subtitles}, {Id::AnnounceLayer}, {Id::ButtonNames}}, {}},
+                      {std::string(strings::group_speech_battle), {{Id::RepeatSkills}, {Id::Damage}}, {}},
+                      {std::string(strings::cat_navigation),
+                       {{Id::SayDistance}, {Id::SaySearch}, {Id::SayFacing}, {Id::SayPace}, {Id::SayRideCamp}, {Id::SayFlags}, {Id::PromptTargets}, {Id::CharacterSwitch}},
+                       {}}}});
     cats_.push_back({std::string(strings::cat_controller), {{Id::ModButton}, {Id::HoldMs}}});
-    cats_.push_back({std::string(strings::cat_combat), {{Id::Damage}}});
     cats_.push_back({std::string(strings::cat_navigation),
-                     {{Id::AutoMoves}, {Id::LedgeGuard}, {Id::Beacon}, {Id::ScanRange}, {Id::Directions}, {Id::ClimbGuide},
+                     {{Id::AutoMoves}, {Id::LedgeGuard}, {Id::GuideDirections}, {Id::ScanRange}, {Id::Directions}, {Id::ClimbGuide},
                       {Id::Explore}, {Id::ExplorePings}, {Id::ExploreWalls}, {Id::ExploreThings}, {Id::ExplorePeople}, {Id::ExploreExits},
                       {Id::ExploreWays}, {Id::ExploreEnemies}, {Id::ExploreTraversal}, {Id::ExploreBreakables}}});
     cats_.push_back({std::string(strings::cat_assists), {{Id::WiderWindows}, {Id::PressCue}, {Id::PressLead}, {Id::StrikeReach}, {Id::StrikePing}, {Id::EnemiesStay}, {Id::Awareness}, {Id::JumpHelp}, {Id::MapTravel}, {Id::AutoAim}}});
@@ -61,10 +64,26 @@ SettingsMenu::SettingsMenu(Config c) : cfg_(std::move(c)) {
         }
         cats_.push_back(std::move(cat));
     }
-    // The volume for all sounds, then every sound cue by name: Confirm plays it, left and right change its volume.
+    // The volume for all sounds, then every sound cue by name, in groups: Confirm plays it, left and right change its volume.
     static_assert(glossary_sounds.size() == strings::cue_names.size());
     Category glossary{std::string(strings::cat_glossary), {{Id::CueVolume}}, {}};
-    for (size_t i = 0; i < strings::cue_names.size(); ++i) glossary.items.push_back({Id::GlossaryCue, Command::Count, i});
+    struct Sounds {
+        std::string_view name;
+        std::vector<size_t> cues;  // indexes into cue_names
+    };
+    const std::vector<Sounds> sound_groups = {
+        {strings::sounds_guide, {4, 41, 5, 2, 3}},
+        {strings::sounds_ground, {0, 1, 28, 29, 30, 6, 31, 32}},
+        {strings::sounds_explore, {17, 18, 19, 20, 27, 24, 21, 22, 23, 13, 14, 15, 16, 37, 38}},
+        {strings::sounds_battle, {7, 8, 9, 10, 25, 26, 11, 12}},
+        {strings::sounds_volley, {33, 34, 35, 36}},
+        {strings::sounds_cutscenes, {39, 40}},
+    };
+    for (const auto& g : sound_groups) {
+        Category sub{std::string(g.name), {}, {}};
+        for (const size_t i : g.cues) sub.items.push_back({Id::GlossaryCue, Command::Count, i});
+        glossary.groups.push_back(std::move(sub));
+    }
     cats_.push_back(std::move(glossary));
     cats_.push_back({std::string(strings::cat_updates), {{Id::UpdateCheck}, {Id::CheckNow}, {Id::DownloadMaps}}});
 }
@@ -76,7 +95,12 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::Subtitles: return std::string(strings::set_subtitles);
         case Id::RepeatSkills: return std::string(strings::set_repeat_skills);
         case Id::PromptTargets: return std::string(strings::set_prompt_targets);
-        case Id::CutsceneSounds: return std::string(strings::set_cutscene_sounds);
+        case Id::SayDistance: return std::string(strings::set_say_distance);
+        case Id::SaySearch: return std::string(strings::set_say_search);
+        case Id::SayFacing: return std::string(strings::set_say_facing);
+        case Id::SayPace: return std::string(strings::set_say_pace);
+        case Id::SayRideCamp: return std::string(strings::set_say_ride_camp);
+        case Id::SayFlags: return std::string(strings::set_say_flags);
         case Id::CharacterSwitch: return std::string(strings::set_character_switch);
         case Id::GlossaryCue: {
             std::string s(strings::cue_names[it.cue]);
@@ -89,7 +113,7 @@ std::string SettingsMenu::label(const Item& it) const {
         case Id::Damage: return std::string(strings::set_damage);
         case Id::AutoMoves: return std::string(strings::set_auto_moves);
         case Id::LedgeGuard: return std::string(strings::set_ledge_guard);
-        case Id::Beacon: return std::string(strings::set_beacon);
+        case Id::GuideDirections: return std::string(strings::set_guide_directions);
         case Id::CueVolume: return std::string(strings::set_cue_volume);
         case Id::ScanRange: return std::string(strings::set_scan_range);
         case Id::Directions: return std::string(strings::set_directions);
@@ -131,7 +155,12 @@ std::string SettingsMenu::value(const Item& it) const {
         case Id::Subtitles: return onoff(cfg_.read_subtitles);
         case Id::RepeatSkills: return onoff(cfg_.repeat_skills);
         case Id::PromptTargets: return onoff(cfg_.prompt_targets);
-        case Id::CutsceneSounds: return onoff(cfg_.cutscene_sounds);
+        case Id::SayDistance: return onoff(cfg_.say_distance);
+        case Id::SaySearch: return onoff(cfg_.say_search);
+        case Id::SayFacing: return onoff(cfg_.say_facing);
+        case Id::SayPace: return onoff(cfg_.say_pace);
+        case Id::SayRideCamp: return onoff(cfg_.say_ride_camp);
+        case Id::SayFlags: return onoff(cfg_.say_flags);
         case Id::CharacterSwitch: return onoff(cfg_.character_switch);
         case Id::GlossaryCue: {
             const int v = cfg_.sound_volumes[sound_index(glossary_sounds[it.cue])];
@@ -147,7 +176,7 @@ std::string SettingsMenu::value(const Item& it) const {
                                                                     : strings::damage_each);
         case Id::AutoMoves: return onoff(cfg_.nav.auto_moves);
         case Id::LedgeGuard: return onoff(cfg_.nav.ledge_guard);
-        case Id::Beacon: return onoff(cfg_.nav.beacon);
+        case Id::GuideDirections: return std::string(strings::guide_directions_values[static_cast<size_t>(cfg_.nav.guide)]);
         case Id::CueVolume:
             if (cfg_.nav.cue_volume == 0) return std::string(strings::state_off);
             return strings::percent(cfg_.nav.cue_volume);
@@ -192,12 +221,16 @@ std::string SettingsMenu::value(const Item& it) const {
 
 const SettingsMenu::Category& SettingsMenu::current() const {
     const Category& c = cats_[cat_];
-    return c.groups.empty() ? c : c.groups[grp_];
+    return in_group_ ? c.groups[grp_ - c.items.size()] : c;
 }
 
 std::string SettingsMenu::describe_group(size_t i) const {
-    const auto& g = cats_[cat_].groups;
-    return MessageBuilder().add(g[i].name).add(strings::position(static_cast<int>(i), static_cast<int>(g.size()))).build();
+    const Category& c = cats_[cat_];
+    if (i < c.items.size()) return describe_item(i);
+    return MessageBuilder()
+        .add(c.groups[i - c.items.size()].name)
+        .add(strings::position(static_cast<int>(i), static_cast<int>(c.items.size() + c.groups.size())))
+        .build();
 }
 
 std::string SettingsMenu::map_download(std::optional<int> percent, uint64_t now_ms) {
@@ -224,7 +257,7 @@ std::string SettingsMenu::describe_item(size_t i) const {
     return MessageBuilder()
         .add(label(items[i]))
         .add(value(items[i]))
-        .add(strings::position(static_cast<int>(i), static_cast<int>(items.size())))
+        .add(strings::position(static_cast<int>(i), static_cast<int>(items.size() + current().groups.size())))
         .build();
 }
 
@@ -272,9 +305,13 @@ MenuReply SettingsMenu::press(MenuKey k) {
             default: return {};
         }
     }
-    // A category's list of groups.
-    if (!cats_[cat_].groups.empty() && !in_group_) {
-        const size_t count = cats_[cat_].groups.size();
+    // A category's list of groups, after the items of its own if it has any.
+    const size_t own = cats_[cat_].items.size();
+    const bool listed = !cats_[cat_].groups.empty() && !in_group_;
+    const bool on_own = listed && grp_ < own;
+    if (on_own) item_ = grp_;
+    if (listed && (!on_own || k == MenuKey::Up || k == MenuKey::Down || k == MenuKey::Back)) {
+        const size_t count = own + cats_[cat_].groups.size();
         switch (k) {
             case MenuKey::Up:
                 if (grp_ > 0) --grp_;
@@ -345,7 +382,12 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
         case Id::Subtitles: cfg_.read_subtitles = !cfg_.read_subtitles; break;
         case Id::RepeatSkills: cfg_.repeat_skills = !cfg_.repeat_skills; break;
         case Id::PromptTargets: cfg_.prompt_targets = !cfg_.prompt_targets; break;
-        case Id::CutsceneSounds: cfg_.cutscene_sounds = !cfg_.cutscene_sounds; break;
+        case Id::SayDistance: cfg_.say_distance = !cfg_.say_distance; break;
+        case Id::SaySearch: cfg_.say_search = !cfg_.say_search; break;
+        case Id::SayFacing: cfg_.say_facing = !cfg_.say_facing; break;
+        case Id::SayPace: cfg_.say_pace = !cfg_.say_pace; break;
+        case Id::SayRideCamp: cfg_.say_ride_camp = !cfg_.say_ride_camp; break;
+        case Id::SayFlags: cfg_.say_flags = !cfg_.say_flags; break;
         case Id::CharacterSwitch: cfg_.character_switch = !cfg_.character_switch; break;
         case Id::GlossaryCue: {
             // Heard at each step, at the end of the scale too.
@@ -376,7 +418,9 @@ MenuReply SettingsMenu::adjust(const Item& it, int dir) {
         }
         case Id::AutoMoves: cfg_.nav.auto_moves = !cfg_.nav.auto_moves; break;
         case Id::LedgeGuard: cfg_.nav.ledge_guard = !cfg_.nav.ledge_guard; break;
-        case Id::Beacon: cfg_.nav.beacon = !cfg_.nav.beacon; break;
+        case Id::GuideDirections:
+            cfg_.nav.guide = static_cast<core::GuideDirections>((static_cast<int>(cfg_.nav.guide) + dir + 3) % 3);
+            break;
         case Id::UpdateCheck: cfg_.update_check = !cfg_.update_check; break;
         case Id::Explore: cfg_.nav.explore = !cfg_.nav.explore; break;
         case Id::ExploreWalls: cfg_.nav.explore_walls = !cfg_.nav.explore_walls; break;

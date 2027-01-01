@@ -100,9 +100,13 @@ In-world lines
 "[nav] sounds: quiet, <reason>" and "sounds: playing" when it changes.
 Looted chests are left out of the scanner: `GetObjectInteractionState` on the chest (the game's
 InteractedObjects record, set by the chest when looted).
-With `beacon = true` a tick plays every 1.2 s from the direction of the next route point, pitched
+With `guide_directions` at `both` or `sound` a tick (the beacon) plays every 1.2 s from the direction of the next route point, pitched
 like explore's pings (`core::ping_pitch`): down to 0.7 straight behind, up to 0.1 either way for height (the user's
 choice, 2026-12-29). While flying the pitch is height only, up to 0.4 either way.
+At `sound` the direction words aren't said. The metres left have a switch of their own (`[speech] say_distance`), as do the
+search's progress (`say_search`), "Facing" when the game turns the camera (`say_facing`), the pace (`say_pace`), the world map's
+camp and Esquie prompts (`say_ride_camp`) and "Near" a flag (`say_flags`). A line kept quiet by most of these is logged as "not said". No switch, on purpose: moves ("In 5 metres, climb the
+ledge"), what's in the way, no way found or any further, arriving, and in the air what to fly over or round. Played 2026-12-31: sound alone, distance off, pace off and facing off; the rest untested.
 
 ### Auto-walk
 
@@ -177,7 +181,7 @@ Only player preferences are settings; how the map and routes work isn't.
 | `auto_moves` | `true` | auto-walk does the moves itself; `false`: it stops and tells you what to press |
 | `scan_range` | `100` (150 where the file has no such line: from before 2026-12-30) | how far the scanner lists things, metres, 25 to 150 (not marks, used flags, known exits, hidden things, the race's finish or the world map's known entrances) |
 | `ledge_guard` | `true` | ledge guard on at start (its command toggles it) |
-| `beacon` | `true` | the guide's direction tick |
+| `guide_directions` | `both` | guide's direction words: `both`, `speech` or `sound` (the beacon). Replaced `beacon = true/false` after 0.3.0; a file's old `false` is read as `speech` |
 | `cue_volume` | `80` | 0–100, 0 = no navigation sounds |
 | `directions` | `camera` | direction words: `camera` or `compass` |
 | `climb_guide` | `both` | on a climbing wall, each hold's ways on: `both`, `speech`, `sounds` or `off` |

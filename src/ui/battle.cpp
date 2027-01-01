@@ -54,7 +54,7 @@ struct HpWatch {
     bool break_full = false;
 };
 core::DamageMode g_damage_mode = core::DamageMode::Each;
-bool g_repeat_skills = false;  // [verbosity] repeat_skills
+bool g_repeat_skills = false;  // [speech] repeat_skills
 // Instant mode: who the last number was spoken for, and when, so a burst on one fighter names it once.
 void* g_instant_who = nullptr;
 std::chrono::steady_clock::time_point g_instant_at{};

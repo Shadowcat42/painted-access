@@ -8,8 +8,15 @@ Player-facing changes, newest first.
 - The dodge and parry cue now covers the repeated hits of one late boss.
 - Fixed: explore often had no sound for exits.
 - Exits you've used now stay in the scanner too. In 0.3.0, an exit was only remembered once the mod had it in view or the scanner had read it out to you, so the one you came in by could be missing. Now arriving or leaving through an exit is enough, and so is having it listed under Exits. Exits you used before updating are remembered the next time you use, see or list them.
-- The mod now says who you switch to while exploring. You can turn this off under Verbosity.
+- The mod now says who you switch to while exploring. You can turn this off under Speech, Navigation.
 - Fixed: Ctrl hotkeys of other programs, such as recorders, didn't work in the mod's menus.
+- With Read conversations off, conversation lines without any sound are now still read.
+- During a conversation, repeat last line now always reads the conversation box and the reply in focus.
+- New setting: Guide directions, by speech, sound or both. It replaces the Guide beacon setting.
+- New settings under Speech, Navigation: turn off single things the mod says while exploring, such as the distance left.
+- The Verbosity and Combat settings are now part of Speech.
+- To turn off the cutscene beeps, set their volume to 0 in the sound glossary.
+- The sound glossary is now split into groups.
 
 ## 0.3.0 (2026-12-30)
 

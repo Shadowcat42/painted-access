@@ -15,7 +15,6 @@ namespace e33::ui::cutscenes {
 
 namespace {
 
-bool g_on = true;  // [verbosity] cutscene_sounds
 core::ControlCue g_cue(300);
 
 uint64_t now_ms() {
@@ -32,8 +31,6 @@ bool has_control() {
 
 }  // namespace
 
-void set_config(const core::Config& c) { g_on = c.cutscene_sounds; }
-
 void on_title() { g_cue.reset(); }
 
 void frame() {
@@ -46,7 +43,7 @@ void frame() {
     if (change == core::ControlCue::Change::None) return;
     const bool lost = change == core::ControlCue::Change::Lost;
     log::write("cutscene", lost ? "started" : "over, controls back");
-    if (g_on && input::game_in_front()) audio::play(lost ? audio::Cue::ControlLost : audio::Cue::ControlBack);
+    if (input::game_in_front()) audio::play(lost ? audio::Cue::ControlLost : audio::Cue::ControlBack);
 }
 
 }  // namespace e33::ui::cutscenes

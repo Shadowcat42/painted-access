@@ -40,7 +40,7 @@ struct Spec {
     bool immediate = false;
 };
 
-bool g_prompt_targets = true;  // [verbosity] prompt_targets
+bool g_prompt_targets = true;  // [speech] prompt_targets
 
 // World interaction prompts show as a bare point while far away; their text is ActionText.
 // The prompt itself doesn't say what it's for: a sighted player sees that. The interaction system on the controller
@@ -487,6 +487,18 @@ std::string read(Obj w, const Spec& spec) {
     return mb.build();
 }
 
+// The sound of the conversation line on screen; null if it has none (narration, prompts). For each line,
+// BP_DialogueSystemComponent.PlayNextDialogueLine sets the text, empties the last speaker's Audio_Dialogue
+// (StopSoundForCharacter), and gives the new speaker's the line's sound, if it has one, all in one call. The
+// sound stays there after it has played (scripts read 2026-12-31). Only BP_jRPG_NPC_Dialog and
+// BP_jRPG_Character_World can speak, and both have Audio_Dialogue; with any other speaker nothing plays.
+Obj conversation_sound() {
+    Obj system = engine::obj_prop(engine::player_controller(), "BP_DialogueSystemComponent");
+    Obj speaker = system ? engine::obj_prop(system, "CurrentSpeakerActor") : Obj{};
+    Obj audio = speaker ? engine::obj_prop(speaker, "Audio_Dialogue") : Obj{};
+    return audio ? engine::obj_prop(audio, "Sound") : Obj{};
+}
+
 void check(Watch& w, Obj obj) {
     if (Clock::now() < w.not_before) return;
     std::string text = read(obj, *w.spec);
@@ -515,8 +527,11 @@ void check(Watch& w, Obj obj) {
         else g_character_said = std::move(now);
     }
     const bool conversation = engine::is_a(obj, "WBP_DialogueContainer_C");
-    // Turned off by the player: not said, but kept for "repeat last line".
-    if ((!g_read_dialogue && conversation) || (!g_read_subtitles && engine::is_a(obj, "WBP_DialogNotifLine_C"))) {
+    const Obj sound = conversation ? conversation_sound() : Obj{};
+    if (conversation) log::write("screen", std::format("line's sound: {}", sound ? engine::name(sound) : "none"));
+    // Turned off by the player: not said, but kept for "repeat last line". A conversation line with no sound is
+    // still said, or nothing would tell the player it's there; a gestral's noises do (the user's call, 2026-12-31).
+    if ((!g_read_dialogue && conversation && sound) || (!g_read_subtitles && engine::is_a(obj, "WBP_DialogNotifLine_C"))) {
         speech::remember(text);
         return;
     }
@@ -585,6 +600,27 @@ void set_config(const core::Config& c) {
     g_read_dialogue = c.read_dialogue;
     g_read_subtitles = c.read_subtitles;
     g_prompt_targets = c.prompt_targets;
+}
+
+// "Repeat last line" says this first, whatever was said since. Not while a shop opened from the conversation is
+// up (MerchantWindow), nor while the script has put the box away (ActionPauseDialogue hides DialogueUI).
+std::string conversation_line() {
+    Obj system = engine::obj_prop(engine::player_controller(), "BP_DialogueSystemComponent");
+    if (!system || !engine::obj_prop(system, "ActiveDialogue") || engine::obj_prop(system, "MerchantWindow")) return {};
+    Obj overlay = engine::obj_prop(system, "DialogueUI");
+    if (!overlay || hidden(overlay)) return {};
+    for (const auto& w : g_watches) {
+        Obj o = engine::resolve(w.ref);
+        if (!o || !engine::is_a(o, "WBP_DialogueContainer_C")) continue;
+        core::MessageBuilder mb;
+        mb.add(w.last);
+        // The reply in focus too: often there's only one, so moving to it again can't bring it back.
+        Obj reply = engine::obj_prop(o, "Focused Option Widget");
+        for (Obj c : engine::obj_array_prop(o, "CurrentChoiceWidgets"))
+            if (reply && c.p == reply.p) mb.add(text_of_prop(c, "ChoiceText"));
+        return mb.build();
+    }
+    return {};
 }
 
 void on_subtitle(Obj widget) {

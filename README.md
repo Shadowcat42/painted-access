@@ -15,6 +15,8 @@ edges, more of them the further you get. See [What to expect](#what-to-expect).
   each item's value and position. Details can be reviewed a line at a time.
 - **Conversations:** dialogue, choices, subtitles, the party's talk while exploring, tutorials and
   notifications. Conversations and subtitles can be turned off, if you'd rather hear only the voices.
+  With conversations off, lines without any sound are still read. Some characters, such as gestrals, only make
+  noises: repeat last line (hold Select and press Circle, or the grave accent key) reads what they say.
 - **Battles:** whose turn it is, targets, skills and their costs, damage, critical hits, weaknesses
   and status effects. Review every fighter, the turn order and a log of the hits. Sounds mark
   quick time events, aiming, and attacks that need a gradient counter or a jump.
@@ -143,14 +145,16 @@ Hold Select and press Start, or press F2. Move with the D-pad or the arrow keys.
 category or changes a setting, left and right change it too, and Circle or Escape goes back. Changes
 take effect at once and are saved.
 
-- **Speech:** turn conversations or subtitles off, and choose PlayStation or Xbox button names.
-- **Verbosity:** whether your skills and items are read every time you open them in battle or once per battle, whether
-  interaction prompts say what they're for, the beeps when a cutscene starts and ends, and whether the name of the
-  character you switch to while exploring is said.
+- **Speech**, in three parts:
+  - General: turn conversations or subtitles off, and choose PlayStation or Xbox button names.
+  - Battle: whether your skills and items are read every time you open them or once per battle, and damage numbers
+    hit by hit, added up, or each one the moment it appears.
+  - Navigation: turn off any of these: the distance left while guiding, route search updates, the new direction when
+    the game turns the camera, walking and running, Esquie and camp prompts, names of flags you come near, what interaction
+    prompts are for, and who you switch to. What to do on the way, such as a jump, is always said.
 - **Controller:** which button is the mod button, and how long to hold it.
-- **Combat:** damage numbers hit by hit, added up, or each one the moment it appears.
-- **Navigation:** whether autowalk does jumps and climbs itself, the ledge guard, the guide's
-  beacon, how far the scanner lists things (25 to 150 metres), directions by camera or by compass, help on climbing walls, and which
+- **Navigation:** whether autowalk does jumps and climbs itself, the ledge guard, whether guide
+  gives directions by speech, sound or both, how far the scanner lists things (25 to 150 metres), directions by camera or by compass, help on climbing walls, and which
   explore sounds you hear.
 - **Assists**, all off at first:
   - Wider dodge and parry windows, as on Story difficulty.
@@ -167,7 +171,8 @@ take effect at once and are saved.
 - **Controller commands** and **Keyboard commands:** change any command. On the keyboard, Control, Alt and
   Shift can be part of it, and with them the arrows.
 - **Sound glossary and volumes:** plays each of the mod's sounds by name. Left and right make that one quieter or louder, from
-  off to 200 percent. The first entry is the volume for all of them.
+  off to 200 percent. The first entry is the volume for all of them; the sounds
+  come after it in groups, such as Explore or Battle and aiming.
 - **Updates:** turn the check at the start off, or check now.
 - **Help:** says all the commands.
 

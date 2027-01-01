@@ -77,7 +77,7 @@ The lists are rebuilt from live data on every press, so they are never stale.
 ## 3. Skills
 
 - When the skill wheel opens, each skill is read with its button, AP cost, stock and availability: once per battle and when
-  something changed, or every time with `[verbosity] repeat_skills` (2026-12-29).
+  something changed, or every time with `[speech] repeat_skills` (2026-12-29).
   Fixed in this build: the reader was looking up the wrong widget name.
 - Descriptions: while a skill wheel is open, Share + the skill's button reads its description
   instead of using the skill. The mod hides the button from the game while Share is held. Logged

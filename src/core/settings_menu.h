@@ -64,8 +64,8 @@ public:
 private:
     enum class Id : uint8_t {
         AnnounceLayer, ButtonNames, ModButton, HoldMs, Damage,
-        AutoMoves, LedgeGuard, Beacon, CueVolume, ScanRange, Directions, ClimbGuide, PadCommand, KeyCommand,
-        Dialogue, Subtitles, RepeatSkills, PromptTargets, CutsceneSounds, CharacterSwitch, GlossaryCue,
+        AutoMoves, LedgeGuard, GuideDirections, CueVolume, ScanRange, Directions, ClimbGuide, PadCommand, KeyCommand,
+        Dialogue, Subtitles, RepeatSkills, PromptTargets, CharacterSwitch, SayDistance, SaySearch, SayFacing, SayPace, SayRideCamp, SayFlags, GlossaryCue,
         Explore, ExplorePings, ExploreWalls, ExploreThings, ExplorePeople, ExploreExits, ExploreTraversal, ExploreEnemies, ExploreBreakables, ExploreWays,
         WiderWindows, PressCue, PressLead, StrikeReach, StrikePing, EnemiesStay, Awareness, JumpHelp, MapTravel, AutoAim,
         UpdateCheck, CheckNow, DownloadMaps
@@ -78,14 +78,14 @@ private:
     struct Category {
         std::string name;
         std::vector<Item> items;
-        std::vector<Category> groups;  // instead of items: a level of groups, each with its items
+        std::vector<Category> groups;  // after the items, if any: a level of groups, each with its items
     };
 
     std::string label(const Item& it) const;
     std::string value(const Item& it) const;
     std::string describe_item(size_t i) const;
     std::string describe_category(size_t i) const;
-    std::string describe_group(size_t i) const;
+    std::string describe_group(size_t i) const;  // an entry of a category with groups: its own items, then the groups
     const Category& current() const;  // the category or group whose items are listed
     MenuReply adjust(const Item& it, int dir);
     MenuReply start_capture(const Item& it);
@@ -98,7 +98,7 @@ private:
     bool in_category_ = false;
     bool in_group_ = false;  // in a group's items (the category has groups)
     size_t cat_ = 0;
-    size_t grp_ = 0;
+    size_t grp_ = 0;  // the entry in a category with groups, counted from its own items
     size_t item_ = 0;
     Capture capture_ = Capture::None;
     std::optional<Button> down_;  // the button going to be bound, while it isn't clear if it's held

@@ -230,8 +230,9 @@ void apply_settings(const core::Config& c) {
     explore::set_config(c);
     assists::set_config(c);
     volley::set_config(c);
-    cutscenes::set_config(c);
     switching::set_config(c);
+    places::set_config(c);
+    world_map::set_config(c);
     press_cue::set_config(c);
     nav::set_config(c);
     audio::set_volume(c.nav.cue_volume / 100.0);
@@ -439,7 +440,9 @@ void run_commands() {
                 speak_help([now](core::Command other) { return applies_in(other, now); });
                 break;
             case core::Command::RepeatLast: {
-                const std::string last = speech::last_line();
+                // A conversation box on screen first, whatever was said since (the user's call, 2026-12-31).
+                std::string last = g_menu_open || battle::active() ? std::string() : screens::conversation_line();
+                if (last.empty()) last = speech::last_line();
                 speech::speak(last.empty() ? std::string(strings::nothing_to_repeat) : last, speech::Kind::Answer);
                 break;
             }
@@ -603,8 +606,9 @@ void register_with_engine(const core::Config& config, const std::filesystem::pat
     explore::set_config(config);
     assists::set_config(config);
     volley::set_config(config);
-    cutscenes::set_config(config);
     switching::set_config(config);
+    places::set_config(config);
+    world_map::set_config(config);
     press_cue::set_config(config);
     nav::set_config(config);
     const auto saved = [&](std::string_view name, std::string_view old_name) {

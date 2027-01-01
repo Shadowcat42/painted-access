@@ -74,6 +74,9 @@ enum class DirectionWords : uint8_t { Camera, Compass };
 // [navigation] climb_guide: on a climbing wall, the ways on from each handhold, as words, sounds
 // (one per way: panned across, pitched by height), both, or neither.
 enum class ClimbGuide : uint8_t { Both, Speech, Sounds, Off };
+// [navigation] guide_directions: how guide says which way to go and how far: words, the beacon (a tick from that
+// way), or both. What to do (a jump, a climb, what's in the way) is always said.
+enum class GuideDirections : uint8_t { Both, Speech, Sound };
 // [navigation] explore_pings: everything on one beat, or one thing after another.
 enum class ExplorePings : uint8_t { Together, InTurn };
 
@@ -85,7 +88,9 @@ inline constexpr int kScanRangeStep = 25, kScanRangeMax = 150;
 struct NavConfig {
     bool auto_moves = true;   // auto-walk jumps, climbs and uses traversal points itself
     bool ledge_guard = true;  // also toggled by its command
-    bool beacon = true;       // guide mode: a tick towards the next turn
+    GuideDirections guide = GuideDirections::Both;
+    bool guide_speaks() const { return guide != GuideDirections::Sound; }
+    bool guide_ticks() const { return guide != GuideDirections::Speech; }
     int scan_range = 100;     // metres: how far the scanner lists things; 150 for a file from before it could be set
     int cue_volume = 80;      // percent; 0 = no sound cues (navigation and battle)
     DirectionWords directions = DirectionWords::Camera;
@@ -103,7 +108,7 @@ struct NavConfig {
     bool explore_breakables = true;  // crates, barrels and lamps that can be smashed (quieter)
 };
 
-// [combat] damage: how the damage numbers the game pops up are spoken.
+// [speech] damage: how the damage numbers the game pops up are spoken.
 //   Each: once the target's HP settles, every hit's number together ("Goblu, 25, 30").
 //   Total: the same, with the hits added up ("Goblu, 55").
 //   Instant: each number as it appears; no health line after (the review lists have it).
@@ -137,14 +142,20 @@ struct Config {
     ButtonNames names = ButtonNames::PlayStation;  // the preset button_names was set from
     int hold_ms = 100;
     bool announce_mod_layer = false;
-    DamageMode damage = DamageMode::Each;  // [combat] damage = each | total | instant
-    bool read_dialogue = true;   // [speech] dialogue: conversation boxes are read as they appear
+    DamageMode damage = DamageMode::Each;  // [speech] damage = each | total | instant
+    bool read_dialogue = true;   // [speech] dialogue: conversation boxes are read as they appear; off: only lines with no sound
     bool read_subtitles = true;  // [speech] subtitles: lines spoken with no box (in battle, cutscenes)
-    // [verbosity]: how much is said where either way is reasonable.
+    // Also [speech]: how much is said where either way is reasonable. What to do on the way (a jump, what's blocking it,
+    // no way any further, arriving) and answers to commands have no switch.
     bool repeat_skills = false;  // the skill, item and gradient wheels are read in full each time they open
     bool prompt_targets = true;  // an interaction prompt also says what it's for ("Square, Interact, Expedition flag")
-    bool cutscene_sounds = true;  // two beeps when a cutscene takes the controls, and when they're back
     bool character_switch = true;  // the name of who the player switches to while exploring
+    bool say_distance = true;  // guide: the metres left, counted down
+    bool say_search = true;  // guide and autowalk: how the search for a route is going
+    bool say_facing = true;  // "Facing north" when the game turns the camera by itself
+    bool say_pace = true;  // "Walking" and "Running" when the pace changes
+    bool say_ride_camp = true;  // on the world map: when camping, and riding with Esquie, become possible or stop being so
+    bool say_flags = true;  // "Near ..." as the player comes to a flag
     SoundVolumes sound_volumes = default_sound_volumes();  // [sound_volumes], percent, by sound
     NavConfig nav;
     AssistConfig assists;
@@ -189,6 +200,7 @@ constexpr bool arrow_key(int key) { return key_code(key) >= 0x25 && key_code(key
 std::string_view command_id(Command c);
 std::string_view button_id(Button b);
 std::string_view climb_guide_id(ClimbGuide g);  // its ini value
+std::string_view guide_directions_id(GuideDirections g);
 std::string_view awareness_id(Awareness a);     // its ini value
 std::optional<Button> parse_button(std::string_view name);  // PlayStation or Xbox names
 std::string chord_id(Chord c);                              // "cross", "hold cross"

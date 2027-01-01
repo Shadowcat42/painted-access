@@ -34,6 +34,7 @@ Clock::time_point g_opened{};
 std::string g_hover;          // the icon under the reticle, as last seen
 std::string g_hover_said;     // ...and as last said
 Clock::time_point g_hover_since{};
+bool g_say_prompts = true;    // [speech] say_ride_camp
 
 Obj live_map() {
     Obj m = engine::resolve(g_map);
@@ -89,6 +90,10 @@ std::optional<bool> prompt_frame(Prompt& p, const route::Body& body, uint64_t no
 }
 
 void say_prompt(Prompt& p, std::string_view words, bool with_button) {
+    if (!g_say_prompts) {
+        log::write("map", std::format("not said, turned off: {}", words));
+        return;
+    }
     std::string text(words);
     if (with_button && !p.button_said) {
         p.button_said = true;
@@ -122,7 +127,7 @@ void prompts_tick() {
         swapped = now;
         g_ride.flag.reset();
         g_land.flag.reset();
-        if (flying && !fly_buttons) {  // the HUD's two prompts for the air, the first time
+        if (flying && !fly_buttons && g_say_prompts) {  // the HUD's two prompts for the air, the first time
             const std::string up = bindings::for_action("WorldMap_FlyMovementUpAction"), down = bindings::for_action("WorldMap_FlyMovementDownAction");
             if (!up.empty() && !down.empty()) {
                 fly_buttons = true;
@@ -146,6 +151,8 @@ void prompts_tick() {
 }
 
 }  // namespace
+
+void set_config(const core::Config& c) { g_say_prompts = c.say_ride_camp; }
 
 void on_activated(Obj screen) {
     if (!engine::is_a(screen, "WBP_MiniMap_Main_C")) return;

@@ -114,8 +114,8 @@ sibling field named after it (`ContinueButton` -> `ContinueText` / `ContinueText
 | Dialogue | `WBP_DialogueContainer_C` | speaker + line, watched for changes; choices `WBP_Dialogue_ChoiceOption_C` via generic focus | untested |
 | Tutorials | `WBP_TutorialCard_C` (activated), `WBP_TutorialHint_C` (never activated: read from its `OnAppearAnimationFinished`, each time one shows) | title + description; the hint's text, watched | cards read in play; hints untested |
 | Notifications | `WBP_FullScreenNotification_Generic_C`, `WBP_HUD_LevelNameAnnounce_C` | header + description; area name (queued) | untested |
-| World prompts | `WBP_ExplorationPrompt_C` | prompt text, queued, with what it's for from `BP_InteractionSystem.ActiveInteraction` ([verbosity] prompt_targets) | text read in play; the name too, 2026-12-29 |
-| Switching character while exploring | game instance `CurrentCharacterWorldEnum`, after `InpActEvt_CharacterSwitchAction` | the new character's name, unless [verbosity] character_switch is off (`src/ui/switching.cpp`); a cutscene's own change isn't said | works in play 2026-12-31 |
+| World prompts | `WBP_ExplorationPrompt_C` | prompt text, queued, with what it's for from `BP_InteractionSystem.ActiveInteraction` ([speech] prompt_targets) | text read in play; the name too, 2026-12-29 |
+| Switching character while exploring | game instance `CurrentCharacterWorldEnum`, after `InpActEvt_CharacterSwitchAction` | the new character's name, unless [speech] character_switch is off (`src/ui/switching.cpp`); a cutscene's own change isn't said | works in play 2026-12-31 |
 | Battle turns | `AC_jRPG_BattleManager_C` | polled: `CurrentCharacter`+`TurnCount`, name/HP/AP from `AC_jRPG_CharacterStats` | untested |
 | Battle targets | same | polled `CurrentHoveredCharacter`: name, HP, position | untested; may be mouse-only |
 | Battle HP | same | HP per character, spoken once steady for 0.5 s | untested |

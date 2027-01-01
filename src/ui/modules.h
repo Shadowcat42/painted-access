@@ -43,6 +43,7 @@ void tick();
 void on_preconstruct(Obj widget);
 void on_appeared(Obj widget);  // a widget's appear animation finished (tutorial hints)
 void set_config(const core::Config& c);  // read_dialogue, read_subtitles
+std::string conversation_line();  // the line in the conversation box on screen (also while it asks for a choice), else empty
 // Starts reading a widget with a spec that's never activated, unless it's already read.
 void watch(Obj widget);
 // The subtitle widget made a line (SF_SubtitlesWidget.OnSubtitleWidgetCreated_BP): its lines are read.
@@ -138,7 +139,6 @@ void forget();
 
 // Two beeps as a cutscene takes the controls, two when the player has them back. (cutscenes.cpp)
 namespace cutscenes {
-void set_config(const core::Config& config);
 void on_title();  // the title screen came up: whatever was playing is gone
 void frame();
 }  // namespace cutscenes
@@ -215,6 +215,7 @@ struct Place {
     bool objective = false;
     bool hovered = false;  // under the reticle
 };
+void set_config(const core::Config& config);
 void on_activated(Obj screen);
 bool open();
 std::vector<Place> places();
@@ -380,6 +381,7 @@ struct Place {
     engine::Ref actor;  // may have unloaded: `at` still holds
     bool flag = false;
 };
+void set_config(const core::Config& config);
 const std::vector<Place>& known();  // seen now or in an earlier visit, loaded or not
 bool knows(const std::string& id);
 void learn_exit(Obj exit, const std::string& name, const engine::Vec3& at);  // the scanner told the player of it

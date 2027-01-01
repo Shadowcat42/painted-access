@@ -439,7 +439,6 @@ TEST_CASE("verbosity settings") {
     const Config d = default_config();
     CHECK_FALSE(d.repeat_skills);
     CHECK(d.prompt_targets);
-    CHECK(d.cutscene_sounds);
     CHECK(d.character_switch);
     const Config c = parse_config("[verbosity]\nrepeat_skills = on\nprompt_targets = off\ncutscene_sounds = off\ncharacter_switch = off\n");
     CHECK(c.problems.empty());
@@ -449,7 +448,12 @@ TEST_CASE("verbosity settings") {
     CHECK(r.problems.empty());
     CHECK(r.repeat_skills);
     CHECK_FALSE(r.prompt_targets);
-    CHECK_FALSE(r.cutscene_sounds);
+    // The beeps' own switch, up to 0.3.0: now their volumes, whatever the file says of those after it.
+    CHECK(r.sound_volumes[sound_index("control_lost")] == 0);
+    CHECK(r.sound_volumes[sound_index("control_back")] == 0);
+    CHECK(parse_config("[verbosity]\ncutscene_sounds = false\n[sound_volumes]\ncontrol_lost = 100\n").sound_volumes[sound_index("control_lost")] == 0);
+    CHECK(parse_config("[verbosity]\ncutscene_sounds = true\n").sound_volumes == default_sound_volumes());
+    CHECK(parse_config("[speech]\ndamage = total\nrepeat_skills = on\n").repeat_skills);
     CHECK_FALSE(r.character_switch);
     CHECK(parse_config("[verbosity]\nrepeat_skills = maybe\nchatty = yes\n").problems.size() == 2);
 }
@@ -458,13 +462,16 @@ TEST_CASE("navigation settings") {
     const Config d = default_config();
     CHECK(d.nav.auto_moves);
     CHECK(d.nav.ledge_guard);
-    CHECK(d.nav.beacon);
+    CHECK(d.nav.guide == GuideDirections::Both);
     const Config c = parse_config(
         "[navigation]\nledge_guard = off\ncue_volume = 140\nauto_moves = no\nbeacon = false\nrouter = grid\n");
     CHECK_FALSE(c.nav.ledge_guard);
     CHECK(c.nav.cue_volume == 100);  // clamped, and reported
     CHECK_FALSE(c.nav.auto_moves);
-    CHECK_FALSE(c.nav.beacon);
+    CHECK(c.nav.guide == GuideDirections::Speech);  // the beacon's own switch, up to 0.3.0
+    CHECK(parse_config("[navigation]\nbeacon = true\n").nav.guide == GuideDirections::Both);
+    CHECK(parse_config("[navigation]\nguide_directions = Sound\n").nav.guide == GuideDirections::Sound);
+    CHECK(parse_config("[navigation]\nguide_directions = loud\n").problems.size() == 1);
     CHECK(c.problems.size() == 2);  // the clamp, and router (no longer a setting)
     const Config t = parse_config(default_config_text());
     CHECK(t.problems.empty());
